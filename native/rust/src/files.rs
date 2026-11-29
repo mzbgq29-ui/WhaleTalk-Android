@@ -551,7 +551,12 @@ pub extern "system" fn Java_io_astrbot_android_core_NativeFiles_scanBatchesNativ
             // A Java consumer exception stays pending and stops delivery immediately.
             env.with_local_frame(4, |env| -> jni::errors::Result<()> {
                 let value = JObject::from(env.new_string(json)?);
-                env.call_method(&consumer, "accept", "(Ljava/lang/String;)V", &[JValue::Object(&value)])?;
+                env.call_method(
+                    &consumer,
+                    "accept",
+                    "(Ljava/lang/String;)V",
+                    &[JValue::Object(&value)],
+                )?;
                 Ok(())
             })
             .map_err(|error| error.to_string())
@@ -771,17 +776,26 @@ mod tests {
             lengths.push(batch.len());
             names.extend(batch.iter().map(|entry| entry.name.clone()));
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         assert_eq!(lengths, [512, 512, 277]);
-        assert_eq!(names, (0..1301).map(|index| format!("{index:05}")).collect::<Vec<_>>());
+        assert_eq!(
+            names,
+            (0..1301)
+                .map(|index| format!("{index:05}"))
+                .collect::<Vec<_>>()
+        );
 
-        let values = (0..1301).map(|index| Entry::directory(index.to_string(), 0)).collect();
+        let values = (0..1301)
+            .map(|index| Entry::directory(index.to_string(), 0))
+            .collect();
         let mut calls = 0;
         assert!(emit_batches(values, &cancel, |_| {
             calls += 1;
             cancel.store(true, Ordering::Release);
             Ok(())
-        }).is_err());
+        })
+        .is_err());
         assert_eq!(calls, 1);
     }
 }
