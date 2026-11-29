@@ -412,7 +412,43 @@ import java.util.zip.ZipInputStream
     }, confirmButton = { TextButton(onClick = { content = null }) { Text("关闭") } }) }
 }
 
+@Composable private fun WorkbenchTasks() {
+    val context = LocalContext.current
+    val directory = remember { java.io.File(context.filesDir, "persistent/manager/workbench") }
+    var job by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("等待任务") }
+    var error by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(directory) {
+        while (isActive) {
+            val record = withContext(Dispatchers.IO) {
+                runCatching { JSONObject(java.io.File(directory, "status.json").readText()) }.getOrNull()
+            }
+            job = record?.optString("id").orEmpty()
+            status = record?.optString("state") ?: "等待任务"
+            delay(800)
+        }
+    }
+    StudioCard("鱼鱼工作台", "在主人 QQ 私聊中让鱼鱼检查 Linux、处理文件或逛 B 站。") {
+        Text(status)
+        LiquidOutlinedButton(onClick = {
+            val selected = job
+            scope.launch {
+                error = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val tmp = java.io.File.createTempFile("cancel-", ".tmp", directory)
+                        tmp.writeText(selected)
+                        android.system.Os.rename(tmp.path, java.io.File(directory, "cancel").path)
+                    }.exceptionOrNull()?.let { "停止请求写入失败" }.orEmpty()
+                }
+            }
+        }, enabled = job.isNotEmpty() && status in setOf("待确认", "运行中")) { Text("停止鱼鱼任务") }
+        if (error.isNotEmpty()) Text(error)
+    }
+}
+
 @Composable private fun StudioTerminal(vm: StudioModel, state: ManagerState, command: (String, ServiceId?) -> Unit) {
+    WorkbenchTasks()
     val terminal by TerminalStore.state.collectAsStateWithLifecycle()
     var input by remember { mutableStateOf("") }
     var text by remember { mutableStateOf("") }

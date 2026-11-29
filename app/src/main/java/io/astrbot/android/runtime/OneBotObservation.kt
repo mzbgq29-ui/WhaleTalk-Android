@@ -21,7 +21,9 @@ internal class OneBotObservation(private val context: Context) {
 
     fun prepareLaunch(): String {
         nonce = null
-        installObserver()
+        installManagedPlugin("observer", "astrbot_plugin_android_observer", listOf("main.py", "metadata.yaml"))
+        installManagedPlugin("workbench", "astrbot_plugin_whaletalk_workbench",
+            listOf("main.py", "tasks.py", "bili.py", "metadata.yaml"))
         return UUID.randomUUID().toString().also { nonce = it }
     }
 
@@ -53,14 +55,14 @@ internal class OneBotObservation(private val context: Context) {
         OneBotState.DISCONNECTED
     }.getOrDefault(OneBotState.UNKNOWN)
 
-    private fun installObserver() {
+    private fun installManagedPlugin(assetFolder: String, plugin: String, files: List<String>) {
         runCatching {
-            val directory = File(context.filesDir, "persistent/astrbot/data/plugins/astrbot_plugin_android_observer")
+            val directory = File(context.filesDir, "persistent/astrbot/data/plugins/$plugin")
             require(!Files.isSymbolicLink(directory.toPath()))
             // Android aliases /data/user/0 to /data/data on this device.
             require(directory.canonicalFile.toPath().startsWith(File(context.filesDir, "persistent").canonicalFile.toPath()))
             val marker = File(directory, ".android-manager-owned.json")
-            val assets = listOf("main.py", "metadata.yaml").associateWith { context.assets.open("observer/$it").use { input -> input.readBytes() } }
+            val assets = files.associateWith { context.assets.open("$assetFolder/$it").use { input -> input.readBytes() } }
             if (directory.exists()) {
                 require(marker.isFile && marker.length() <= 4096)
                 val previous = JSONObject(marker.readText())
@@ -78,7 +80,7 @@ internal class OneBotObservation(private val context: Context) {
             }
             DurableFiles.write(marker, JSONObject().apply { assets.forEach { (name, content) -> put(name, sha256(content)) } })
         }.onFailure {
-            RuntimeStore.log(context, LogCategory.MANAGER).append(AppText.get(R.string.ui_the_connection_observer_plugin_is_missing_or_modified_connection))
+            RuntimeStore.log(context, LogCategory.MANAGER).append(if (assetFolder == "observer") AppText.get(R.string.ui_the_connection_observer_plugin_is_missing_or_modified_connection) else "鱼鱼工作台插件安装失败，请检查插件目录。")
         }
     }
 

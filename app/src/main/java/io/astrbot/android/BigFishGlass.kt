@@ -20,6 +20,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.snap
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -36,7 +47,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
@@ -167,22 +177,15 @@ internal val LocalBigFishCompact = staticCompositionLocalOf { false }
     val currentSelected by rememberUpdatedState(selected)
     val currentOnSelect by rememberUpdatedState(onSelect)
 
-    val springIndex by animateFloatAsState(
-        targetValue = selectedIndex.toFloat(),
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-        label = "liquidGlassLensIndex",
+    val activeIndex by animateFloatAsState(
+        targetValue = if (dragging) dragIndex else selectedIndex.toFloat(),
+        animationSpec = if (dragging) snap() else spring(dampingRatio = 0.74f, stiffness = 440f),
+        label = "glassPosition",
     )
-    val activeIndex = if (dragging) dragIndex else springIndex
-    val velocityDeform = (abs(selectedIndex.toFloat() - springIndex) * 0.14f).coerceAtMost(0.08f)
-    val lensScaleX by animateFloatAsState(
-        targetValue = if (dragging) 1.07f else 1f + velocityDeform,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
-        label = "liquidGlassScaleX",
-    )
-    val lensScaleY by animateFloatAsState(
-        targetValue = if (dragging) 1.04f else 1f + velocityDeform * 0.4f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
-        label = "liquidGlassScaleY",
+    val pressure by animateFloatAsState(
+        targetValue = if (dragging) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "glassPressure",
     )
 
     val dockGradient = if (dark) {
@@ -191,7 +194,7 @@ internal val LocalBigFishCompact = staticCompositionLocalOf { false }
         )
     } else {
         Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.93f), Color(0xFFEEF3FA).copy(alpha = 0.84f)),
+            listOf(Color.White.copy(alpha = 0.94f), Color(0xFFF9FAFD).copy(alpha = 0.86f)),
         )
     }
     val dockRim = if (dark) {
@@ -203,25 +206,6 @@ internal val LocalBigFishCompact = staticCompositionLocalOf { false }
             listOf(Color.White.copy(alpha = 0.98f), Color(0xFFC8D5E8).copy(alpha = 0.68f)),
         )
     }
-    val lensFill = if (dark) {
-        Brush.verticalGradient(
-            listOf(colors.primary.copy(alpha = 0.28f), Color.White.copy(alpha = 0.07f)),
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.96f), colors.primaryContainer.copy(alpha = 0.82f)),
-        )
-    }
-    val lensRim = if (dark) {
-        Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.34f), colors.primary.copy(alpha = 0.20f)),
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(Color.White, colors.primary.copy(alpha = 0.16f)),
-        )
-    }
-
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -235,12 +219,12 @@ internal val LocalBigFishCompact = staticCompositionLocalOf { false }
                 .fillMaxWidth()
                 .height(64.dp)
                 .shadow(
-                    elevation = if (dark) 18.dp else 14.dp,
+                    elevation = 3.dp,
+                    clip = false,
                     shape = CircleShape,
                     ambientColor = if (dark) Color.Black else colors.primary.copy(alpha = 0.18f),
                     spotColor = if (dark) Color.Black else Color(0xFF0F172A).copy(alpha = 0.22f),
                 )
-                .clip(CircleShape)
                 .background(dockGradient, CircleShape)
                 .border(1.dp, dockRim, CircleShape),
         ) {
@@ -284,64 +268,39 @@ internal val LocalBigFishCompact = staticCompositionLocalOf { false }
                                 if (hovered != lastHapticIndex) {
                                     lastHapticIndex = hovered
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val targetItem = currentItems[hovered]
-                                    if (targetItem != currentSelected) {
-                                        currentOnSelect(targetItem)
-                                    }
                                 }
                             },
                         )
                     },
             ) {
-                // Sliding specular Liquid Glass lens
-                Box(
-                    modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                x = (padPx + activeIndex * slotPx).roundToInt(),
-                                y = 0,
-                            )
-                        }
-                        .width(slotWidth)
-                        .fillMaxHeight()
-                        .padding(vertical = 5.dp, horizontal = 2.dp)
-                        .graphicsLayer {
-                            scaleX = lensScaleX
-                            scaleY = lensScaleY
-                        }
-                        .shadow(
-                            elevation = if (dark) 4.dp else 6.dp,
-                            shape = CircleShape,
-                            ambientColor = if (dark) Color.Black.copy(alpha = 0.5f) else colors.primary.copy(alpha = 0.16f),
-                            spotColor = if (dark) Color.Black.copy(alpha = 0.5f) else colors.primary.copy(alpha = 0.14f),
-                        )
-                        .clip(CircleShape)
-                        .background(lensFill, CircleShape)
-                        .border(0.9.dp, lensRim, CircleShape),
-                ) {
-                    // Top internal specular highlight
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth(0.76f)
-                            .padding(top = 2.dp)
-                            .height(10.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = if (dark) 0.16f else 0.72f),
-                                        Color.Transparent,
-                                    ),
-                                ),
-                                shape = CircleShape,
-                            ),
-                    )
-                }
-
-                // Foreground tab items
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
+                        .drawWithContent {
+                            val center = Offset(padPx + (activeIndex + 0.5f) * slotPx, size.height / 2)
+                            val stretch = if (dragging) abs(dragIndex - dragIndex.roundToInt()) else 0f
+                            val halfWidth = slotPx * (0.48f + 0.07f * pressure + 0.22f * stretch)
+                            val halfHeight = size.height * (0.44f + 0.12f * pressure)
+                            val rect = Rect(center.x - halfWidth, center.y - halfHeight,
+                                center.x + halfWidth, center.y + halfHeight)
+                            val lens = Path().apply {
+                                addRoundRect(RoundRect(rect, CornerRadius(halfHeight)))
+                            }
+                            clipPath(lens, ClipOp.Difference) { this@drawWithContent.drawContent() }
+                            clipPath(lens) {
+                                drawRect(Brush.verticalGradient(
+                                    listOf(if (dark) Color.White.copy(alpha = 0.18f) else Color(0x33778493),
+                                        Color.Transparent, Color.White.copy(alpha = 0.28f)),
+                                    startY = rect.top, endY = rect.bottom))
+                                scale(1.10f + 0.20f * pressure, 1.10f + 0.24f * pressure, center) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                            drawPath(lens, Brush.linearGradient(listOf(
+                                Color.White.copy(alpha = 0.92f), colors.primary.copy(alpha = 0.27f),
+                                Color.Transparent, Color.White.copy(alpha = 0.84f)),
+                                rect.topLeft, rect.bottomRight), style = Stroke(1.dp.toPx()))
+                        }
                         .padding(horizontal = horizontalPad)
                         .selectableGroup(),
                     verticalAlignment = Alignment.CenterVertically,
