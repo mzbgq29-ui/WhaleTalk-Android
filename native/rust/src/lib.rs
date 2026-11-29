@@ -38,8 +38,28 @@ pub(crate) fn check_cancelled(cancelled: &AtomicBool) -> Result<(), String> {
     }
 }
 
+pub(crate) trait JniFailureValue {
+    fn failure_value() -> Self;
+}
+
+impl JniFailureValue for () {
+    fn failure_value() {}
+}
+
+impl JniFailureValue for jlong {
+    fn failure_value() -> Self {
+        0
+    }
+}
+
+impl<T> JniFailureValue for *mut T {
+    fn failure_value() -> Self {
+        std::ptr::null_mut()
+    }
+}
+
 /// No Rust panic or second exception may cross an existing Java exception.
-pub(crate) fn jni_call<'local, T: Default>(
+pub(crate) fn jni_call<'local, T: JniFailureValue>(
     env: &mut JNIEnv<'local>,
     operation: impl FnOnce(&mut JNIEnv<'local>) -> Result<T, String>,
 ) -> T {
@@ -54,7 +74,7 @@ pub(crate) fn jni_call<'local, T: Default>(
             if !env.exception_check().unwrap_or(true) {
                 let _ = env.throw_new("java/io/IOException", message);
             }
-            T::default()
+            T::failure_value()
         }
     }
 }

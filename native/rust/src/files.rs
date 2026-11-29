@@ -100,9 +100,26 @@ fn shared_excluded(name: &str) -> bool {
     }
     let parts: Vec<_> = normalized.split('/').map(str::to_lowercase).collect();
     let skipped = [
-        "cache", "code cache", "code_cache", "gpucache", "gpu_cache", "dawncache", "shadercache",
-        "crash_files", "crashpad", "logs", "log", "tmp", "temp", ".cache", "cachestorage",
-        "service worker", "service-worker", "cacheddata", "cached data", "thumbnails",
+        "cache",
+        "code cache",
+        "code_cache",
+        "gpucache",
+        "gpu_cache",
+        "dawncache",
+        "shadercache",
+        "crash_files",
+        "crashpad",
+        "logs",
+        "log",
+        "tmp",
+        "temp",
+        ".cache",
+        "cachestorage",
+        "service worker",
+        "service-worker",
+        "cacheddata",
+        "cached data",
+        "thumbnails",
     ];
     if parts.iter().any(|part| skipped.contains(&part.as_str())) {
         return true;
@@ -174,7 +191,12 @@ fn open_regular(path: &Path) -> Result<File, String> {
     Ok(input)
 }
 
-fn hash_file(path: &Path, expected: u64, buffer: &mut [u8], cancel: &AtomicBool) -> Result<String, String> {
+fn hash_file(
+    path: &Path,
+    expected: u64,
+    buffer: &mut [u8],
+    cancel: &AtomicBool,
+) -> Result<String, String> {
     let mut input = open_regular(path)?;
     let mut digest = Sha256::new();
     let mut length = 0_u64;
@@ -230,14 +252,17 @@ enum ScanStep {
 
 fn scan(root: &Path, mode: ScanMode, cancel: &AtomicBool) -> Result<Vec<Entry>, String> {
     crate::check_cancelled(cancel)?;
-    let root_metadata = fs::symlink_metadata(root).map_err(|error| failure("read backup root", error))?;
+    let root_metadata =
+        fs::symlink_metadata(root).map_err(|error| failure("read backup root", error))?;
     if !root_metadata.is_dir() || root_metadata.file_type().is_symlink() {
         return Err("backup root must be a real directory".into());
     }
     let mut entries = Vec::new();
     let mut pending = Vec::new();
     if mode == ScanMode::Local {
-        pending.push(ScanStep::Children(fs::read_dir(root).map_err(|error| failure("read backup directory", error))?));
+        pending.push(ScanStep::Children(
+            fs::read_dir(root).map_err(|error| failure("read backup directory", error))?,
+        ));
     } else {
         let scopes = if mode == ScanMode::Portable {
             PORTABLE_SCOPES
@@ -259,18 +284,27 @@ fn scan(root: &Path, mode: ScanMode, cancel: &AtomicBool) -> Result<Vec<Entry>, 
         let path = match step {
             ScanStep::Enter(path) => path,
             ScanStep::Children(mut children) => {
-                let Some(child) = children.next() else { continue };
+                let Some(child) = children.next() else {
+                    continue;
+                };
                 pending.push(ScanStep::Children(children));
-                child.map_err(|error| failure("read backup entry", error))?.path()
+                child
+                    .map_err(|error| failure("read backup entry", error))?
+                    .path()
             }
         };
-        let name = text(path.strip_prefix(root).map_err(|_| "backup path escaped root")?)?;
+        let name = text(
+            path.strip_prefix(root)
+                .map_err(|_| "backup path escaped root")?,
+        )?;
         if mode == ScanMode::Shared && shared_excluded(&name) {
             continue;
         }
-        let metadata = fs::symlink_metadata(&path).map_err(|error| failure("stat backup entry", error))?;
+        let metadata =
+            fs::symlink_metadata(&path).map_err(|error| failure("stat backup entry", error))?;
         if metadata.file_type().is_symlink() {
-            let target = text(&fs::read_link(&path).map_err(|error| failure("read backup link", error))?)?;
+            let target =
+                text(&fs::read_link(&path).map_err(|error| failure("read backup link", error))?)?;
             if mode != ScanMode::Shared || shared_valid_link(&name, &target) {
                 add(
                     &mut entries,
@@ -287,13 +321,21 @@ fn scan(root: &Path, mode: ScanMode, cancel: &AtomicBool) -> Result<Vec<Entry>, 
                 )?;
             }
         } else if metadata.is_dir() {
-            add(&mut entries, Entry::directory(name, metadata.permissions().mode() & 0o777), mode)?;
+            add(
+                &mut entries,
+                Entry::directory(name, metadata.permissions().mode() & 0o777),
+                mode,
+            )?;
             // Keep one iterator per depth, rather than collecting an entire large directory.
             // Excluded cache entries do not consume the manifest's retained-entry allowance.
-            pending.push(ScanStep::Children(fs::read_dir(&path).map_err(|error| failure("read backup directory", error))?));
+            pending.push(ScanStep::Children(
+                fs::read_dir(&path).map_err(|error| failure("read backup directory", error))?,
+            ));
         } else if metadata.is_file() {
             let bytes = metadata.len();
-            total = total.checked_add(bytes).ok_or("backup byte count overflow")?;
+            total = total
+                .checked_add(bytes)
+                .ok_or("backup byte count overflow")?;
             if mode != ScanMode::Local && (bytes > SCOPED_MAX_FILE || total > SCOPED_MAX_TOTAL) {
                 return Err("backup data exceeds the supported size".into());
             }
@@ -329,7 +371,8 @@ enum CopyStep {
 
 fn copy_tree(source: &Path, destination: &Path, cancel: &AtomicBool) -> Result<(), String> {
     crate::check_cancelled(cancel)?;
-    let root = fs::symlink_metadata(source).map_err(|error| failure("read backup copy root", error))?;
+    let root =
+        fs::symlink_metadata(source).map_err(|error| failure("read backup copy root", error))?;
     if !root.is_dir() || root.file_type().is_symlink() {
         return Err("backup copy source must be a real directory".into());
     }
@@ -338,12 +381,20 @@ fn copy_tree(source: &Path, destination: &Path, cancel: &AtomicBool) -> Result<(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(failure("read backup destination", error)),
     }
-    let canonical_source = source.canonicalize().map_err(|error| failure("resolve backup source", error))?;
-    let parent = destination.parent().ok_or("backup destination has no parent")?;
+    let canonical_source = source
+        .canonicalize()
+        .map_err(|error| failure("resolve backup source", error))?;
+    let parent = destination
+        .parent()
+        .ok_or("backup destination has no parent")?;
     let output = parent
         .canonicalize()
         .map_err(|error| failure("resolve backup destination parent", error))?
-        .join(destination.file_name().ok_or("backup destination has no name")?);
+        .join(
+            destination
+                .file_name()
+                .ok_or("backup destination has no name")?,
+        );
     if output.starts_with(&canonical_source) {
         return Err("backup destination must be outside the source tree".into());
     }
@@ -353,17 +404,32 @@ fn copy_tree(source: &Path, destination: &Path, cancel: &AtomicBool) -> Result<(
         crate::check_cancelled(cancel)?;
         match step {
             CopyStep::Enter(path) => {
-                let target = destination.join(path.strip_prefix(source).map_err(|_| "backup copy path escaped root")?);
-                let metadata = fs::symlink_metadata(&path).map_err(|error| failure("stat backup copy entry", error))?;
+                let target = destination.join(
+                    path.strip_prefix(source)
+                        .map_err(|_| "backup copy path escaped root")?,
+                );
+                let metadata = fs::symlink_metadata(&path)
+                    .map_err(|error| failure("stat backup copy entry", error))?;
                 if metadata.file_type().is_symlink() {
-                    let value = fs::read_link(&path).map_err(|error| failure("read backup copy link", error))?;
-                    symlink(value, &target).map_err(|error| failure("create backup copy link", error))?;
+                    let value = fs::read_link(&path)
+                        .map_err(|error| failure("read backup copy link", error))?;
+                    symlink(value, &target)
+                        .map_err(|error| failure("create backup copy link", error))?;
                 } else if metadata.is_dir() {
-                    fs::create_dir(&target).map_err(|error| failure("create backup directory", error))?;
+                    fs::create_dir(&target)
+                        .map_err(|error| failure("create backup directory", error))?;
                     // Keep a descriptor open before applying possibly unreadable final modes.
-                    let directory = File::open(&target).map_err(|error| failure("open backup directory", error))?;
-                    pending.push(CopyStep::FinishDirectory(target, metadata.permissions().mode() & 0o777, directory));
-                    pending.push(CopyStep::Children(fs::read_dir(&path).map_err(|error| failure("read backup copy directory", error))?));
+                    let directory = File::open(&target)
+                        .map_err(|error| failure("open backup directory", error))?;
+                    pending.push(CopyStep::FinishDirectory(
+                        target,
+                        metadata.permissions().mode() & 0o777,
+                        directory,
+                    ));
+                    pending
+                        .push(CopyStep::Children(fs::read_dir(&path).map_err(
+                            |error| failure("read backup copy directory", error),
+                        )?));
                 } else if metadata.is_file() {
                     let mut input = open_regular(&path)?;
                     let mut stream = OpenOptions::new()
@@ -375,17 +441,25 @@ fn copy_tree(source: &Path, destination: &Path, cancel: &AtomicBool) -> Result<(
                         .map_err(|error| failure("create backup file", error))?;
                     loop {
                         crate::check_cancelled(cancel)?;
-                        let count = input.read(&mut buffer).map_err(|error| failure("read backup copy file", error))?;
+                        let count = input
+                            .read(&mut buffer)
+                            .map_err(|error| failure("read backup copy file", error))?;
                         if count == 0 {
                             break;
                         }
-                        stream.write_all(&buffer[..count]).map_err(|error| failure("write backup file", error))?;
+                        stream
+                            .write_all(&buffer[..count])
+                            .map_err(|error| failure("write backup file", error))?;
                     }
                     // The caller re-scans before commit; neither fsync nor the verification pass
                     // is removed by moving the copy loop out of the JVM.
-                    stream.sync_all().map_err(|error| failure("sync backup file", error))?;
                     stream
-                        .set_permissions(fs::Permissions::from_mode(metadata.permissions().mode() & 0o777))
+                        .sync_all()
+                        .map_err(|error| failure("sync backup file", error))?;
+                    stream
+                        .set_permissions(fs::Permissions::from_mode(
+                            metadata.permissions().mode() & 0o777,
+                        ))
                         .map_err(|error| failure("set backup file permissions", error))?;
                 } else {
                     return Err("backup contains a special file".into());
@@ -394,12 +468,18 @@ fn copy_tree(source: &Path, destination: &Path, cancel: &AtomicBool) -> Result<(
             CopyStep::FinishDirectory(path, mode, directory) => {
                 fs::set_permissions(&path, fs::Permissions::from_mode(mode))
                     .map_err(|error| failure("set backup directory permissions", error))?;
-                directory.sync_all().map_err(|error| failure("sync backup directory", error))?;
+                directory
+                    .sync_all()
+                    .map_err(|error| failure("sync backup directory", error))?;
             }
             CopyStep::Children(mut children) => {
                 if let Some(child) = children.next() {
                     pending.push(CopyStep::Children(children));
-                    pending.push(CopyStep::Enter(child.map_err(|error| failure("read backup copy entry", error))?.path()));
+                    pending.push(CopyStep::Enter(
+                        child
+                            .map_err(|error| failure("read backup copy entry", error))?
+                            .path(),
+                    ));
                 }
             }
         }
@@ -416,11 +496,16 @@ pub extern "system" fn Java_io_astrbot_android_core_NativeFiles_scanNative(
     cancellation: jlong,
 ) -> jstring {
     crate::jni_call(&mut env, |env| {
-        let root: String = env.get_string(&root).map_err(|error| error.to_string())?.into();
+        let root: String = env
+            .get_string(&root)
+            .map_err(|error| error.to_string())?
+            .into();
         let cancel = crate::cancellation(cancellation)?;
         let values = scan(Path::new(&root), ScanMode::try_from(mode)?, &cancel)?;
         let json = serde_json::to_string(&values).map_err(|error| error.to_string())?;
-        env.new_string(json).map(|value| value.into_raw()).map_err(|error| error.to_string())
+        env.new_string(json)
+            .map(|value| value.into_raw())
+            .map_err(|error| error.to_string())
     })
 }
 
@@ -433,8 +518,14 @@ pub extern "system" fn Java_io_astrbot_android_core_NativeFiles_copyTreeNative(
     cancellation: jlong,
 ) {
     crate::jni_call(&mut env, |env| {
-        let source: String = env.get_string(&source).map_err(|error| error.to_string())?.into();
-        let destination: String = env.get_string(&destination).map_err(|error| error.to_string())?.into();
+        let source: String = env
+            .get_string(&source)
+            .map_err(|error| error.to_string())?
+            .into();
+        let destination: String = env
+            .get_string(&destination)
+            .map_err(|error| error.to_string())?
+            .into();
         let cancel = crate::cancellation(cancellation)?;
         copy_tree(Path::new(&source), Path::new(&destination), &cancel)
     })
@@ -472,7 +563,9 @@ mod tests {
         let fixture = Fixture::new();
         let source = fixture.0.join("source");
         fs::create_dir_all(source.join("中文")).unwrap();
-        let data: Vec<u8> = (0..BUFFER_BYTES * 3 + 17).map(|index| index as u8).collect();
+        let data: Vec<u8> = (0..BUFFER_BYTES * 3 + 17)
+            .map(|index| index as u8)
+            .collect();
         fs::write(source.join("中文/脚本"), &data).unwrap();
         fs::set_permissions(source.join("中文/脚本"), fs::Permissions::from_mode(0o751)).unwrap();
         fs::set_permissions(source.join("中文"), fs::Permissions::from_mode(0o750)).unwrap();
@@ -482,16 +575,24 @@ mod tests {
         symlink("/guest/path", source.join("absolute")).unwrap();
         let cancel = AtomicBool::new(false);
         let before = scan(&source, ScanMode::Local, &cancel).unwrap();
-        let file = before.iter().find(|entry| entry.name == "中文/脚本").unwrap();
+        let file = before
+            .iter()
+            .find(|entry| entry.name == "中文/脚本")
+            .unwrap();
         assert_eq!(file.mode, 0o751);
         assert_eq!(file.bytes, data.len() as u64);
         assert_eq!(file.sha256, format!("{:x}", Sha256::digest(&data)));
         let names: Vec<_> = before.iter().map(|entry| entry.name.as_str()).collect();
-        assert!(names.iter().position(|name| *name == "\u{10000}").unwrap()
-            < names.iter().position(|name| *name == "\u{e000}").unwrap());
+        assert!(
+            names.iter().position(|name| *name == "\u{10000}").unwrap()
+                < names.iter().position(|name| *name == "\u{e000}").unwrap()
+        );
         let destination = fixture.0.join("copy");
         copy_tree(&source, &destination, &cancel).unwrap();
-        assert_eq!(scan(&destination, ScanMode::Local, &cancel).unwrap(), before);
+        assert_eq!(
+            scan(&destination, ScanMode::Local, &cancel).unwrap(),
+            before
+        );
         assert_eq!(fs::read(destination.join("中文/脚本")).unwrap(), data);
     }
 
@@ -502,23 +603,52 @@ mod tests {
         fs::create_dir(fixture.0.join("qq-private")).unwrap();
         fs::write(fixture.0.join("qq-private/secret"), "must not appear").unwrap();
         fs::write(fixture.0.join("astrbot/file"), "hello").unwrap();
-        fs::set_permissions(fixture.0.join("astrbot/file"), fs::Permissions::from_mode(0o610)).unwrap();
+        fs::set_permissions(
+            fixture.0.join("astrbot/file"),
+            fs::Permissions::from_mode(0o610),
+        )
+        .unwrap();
         symlink("missing", fixture.0.join("astrbot/dangling")).unwrap();
         let values = scan(&fixture.0, ScanMode::Portable, &AtomicBool::new(false)).unwrap();
         assert_eq!(values.len(), 4);
         assert_eq!(values.last().unwrap().name, "snowluma");
-        assert!(values.iter().all(|entry| !entry.name.starts_with("qq-private")));
-        assert!(!values.iter().find(|entry| entry.name == "astrbot/file").unwrap().executable);
-        assert_eq!(values.iter().find(|entry| entry.name == "astrbot/dangling").unwrap().kind, "symlink");
+        assert!(values
+            .iter()
+            .all(|entry| !entry.name.starts_with("qq-private")));
+        assert!(
+            !values
+                .iter()
+                .find(|entry| entry.name == "astrbot/file")
+                .unwrap()
+                .executable
+        );
+        assert_eq!(
+            values
+                .iter()
+                .find(|entry| entry.name == "astrbot/dangling")
+                .unwrap()
+                .kind,
+            "symlink"
+        );
     }
 
     #[test]
     fn shared_scan_excludes_cache_media_and_invalid_links() {
         let fixture = Fixture::new();
-        for path in ["astrbot/cache", "astrbot/data", "home/.config/QQ/nt_data/pic", "home/.config/QQ/session"] {
+        for path in [
+            "astrbot/cache",
+            "astrbot/data",
+            "home/.config/QQ/nt_data/pic",
+            "home/.config/QQ/session",
+        ] {
             fs::create_dir_all(fixture.0.join(path)).unwrap();
         }
-        for path in ["astrbot/cache/skip", "astrbot/data/a.log", "home/.config/QQ/nt_data/pic/image", "home/.config/QQ/session/login"] {
+        for path in [
+            "astrbot/cache/skip",
+            "astrbot/data/a.log",
+            "home/.config/QQ/nt_data/pic/image",
+            "home/.config/QQ/session/login",
+        ] {
             fs::write(fixture.0.join(path), "fixture").unwrap();
         }
         symlink("../../outside", fixture.0.join("astrbot/invalid")).unwrap();
@@ -527,7 +657,10 @@ mod tests {
         let names: Vec<_> = values.iter().map(|entry| entry.name.as_str()).collect();
         assert!(names.contains(&"home/.config/QQ/session/login"));
         assert!(names.contains(&"astrbot/valid"));
-        assert!(!names.iter().any(|name| name.contains("cache") || name.ends_with(".log") || name.contains("/pic") || name.ends_with("invalid")));
+        assert!(!names.iter().any(|name| name.contains("cache")
+            || name.ends_with(".log")
+            || name.contains("/pic")
+            || name.ends_with("invalid")));
     }
 
     #[test]
@@ -563,7 +696,15 @@ mod tests {
         assert!(shared_valid_link("astrbot/d/link", "../file"));
         assert!(shared_valid_link("astrbot/link", "."));
         assert!(shared_valid_link("astrbot/link", "../snowluma"));
-        for target in ["/astrbot", "../../outside", "a//b", "a/../b", "a/", "a\\b", ""] {
+        for target in [
+            "/astrbot",
+            "../../outside",
+            "a//b",
+            "a/../b",
+            "a/",
+            "a\\b",
+            "",
+        ] {
             assert!(!shared_valid_link("astrbot/link", target), "{target}");
         }
     }

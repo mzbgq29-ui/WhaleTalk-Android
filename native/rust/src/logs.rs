@@ -76,8 +76,8 @@ fn normalize_tail(bytes: &[u8], lines: usize) -> Vec<u8> {
             selected.pop_front();
         }
     }
-    let capacity = selected.iter().map(|range| range.len()).sum::<usize>()
-        + selected.len().saturating_sub(1);
+    let capacity =
+        selected.iter().map(|range| range.len()).sum::<usize>() + selected.len().saturating_sub(1);
     let mut result = Vec::with_capacity(capacity);
     for (index, range) in selected.into_iter().enumerate() {
         if index != 0 {
@@ -110,7 +110,10 @@ pub extern "system" fn Java_io_astrbot_android_core_NativeLogs_tailNative(
         if !(1..=1000).contains(&lines) {
             return Err("log tail line count must be between 1 and 1000".to_owned());
         }
-        let path: String = env.get_string(&path).map_err(|error| error.to_string())?.into();
+        let path: String = env
+            .get_string(&path)
+            .map_err(|error| error.to_string())?
+            .into();
         let mut input = File::open(path).map_err(|error| error.to_string())?;
         let bytes = read_tail(&mut input, lines as usize).map_err(|error| error.to_string())?;
         env.byte_array_from_slice(&bytes)
@@ -216,7 +219,10 @@ mod tests {
             inner: Cursor::new(bytes),
             read_bytes: 0,
         };
-        assert_eq!(b"new one\nnew two", read_tail(&mut input, 2).unwrap().as_slice());
+        assert_eq!(
+            b"new one\nnew two",
+            read_tail(&mut input, 2).unwrap().as_slice()
+        );
         assert!(input.read_bytes < BLOCK_BYTES + 64);
     }
 

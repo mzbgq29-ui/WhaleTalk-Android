@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Bounded APK-region gzip/tar extraction. Links are deferred until regular
 //! files are complete, and every parent remains confined to the staging tree.
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Write};
 use std::os::fd::FromRawFd;
@@ -129,11 +130,25 @@ fn link_target(entry: &Path, target: &str) -> Result<PathBuf, String> {
 
 /// Existing guest symlinks are permitted only when they point to a directory
 /// inside this root. Newly extracted links are not installed until the end.
-fn ensure_directory(root: &Path, relative: &Path) -> Result<(), String> {
+fn ensure_directory(root: &Path, relative: &Path, mut verified: Option<&mut HashSet<PathBuf>>) -> Result<(), String> {
+    if verified.as_ref().is_some_and(|cache| cache.contains(relative)) { return Ok(()); }
+    // Deferred links may alter existing parents, so those calls always recheck
+    // their complete canonical parent. Normally it was made during extraction.
+    if verified.is_none() {
+        if let Ok(canonical) = fs::canonicalize(root.join(relative)) {
+            if !canonical.starts_with(root) || !canonical.is_dir() {
+                return Err("Archive parent is outside the staging tree or is not a directory".into());
+            }
+            return Ok(());
+        }
+    }
     let mut current = root.to_path_buf();
+    let mut current_relative = PathBuf::new();
     for component in relative.components() {
         if !matches!(component, Component::Normal(_)) { return Err("Invalid archive directory path".into()); }
         current.push(component);
+        current_relative.push(component);
+        if verified.as_ref().is_some_and(|cache| cache.contains(&current_relative)) { continue; }
         match fs::symlink_metadata(&current) {
             Ok(_) => {
                 let canonical = fs::canonicalize(&current).map_err(|error| error.to_string())?;
@@ -146,12 +161,14 @@ fn ensure_directory(root: &Path, relative: &Path) -> Result<(), String> {
             },
             Err(error) => return Err(error.to_string()),
         }
+        if let Some(cache) = verified.as_mut() { cache.insert(current_relative.clone()); }
     }
     Ok(())
 }
 
-fn destination_file(root: &Path, relative: &Path, replace: bool, require_new: bool) -> Result<File, String> {
-    ensure_directory(root, relative.parent().unwrap_or_else(|| Path::new("")))?;
+fn destination_file(root: &Path, relative: &Path, replace: bool, require_new: bool,
+    verified: Option<&mut HashSet<PathBuf>>) -> Result<File, String> {
+    ensure_directory(root, relative.parent().unwrap_or_else(|| Path::new("")), verified)?;
     let path = root.join(relative);
     match fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.file_type().is_symlink() && replace => {
@@ -237,6 +254,9 @@ fn extract_reader<R: Read, F: FnMut(i32, i32) -> Result<(), String>>(
     let mut entries = 0_i32;
     let mut total = 0_u64;
     let mut buffer = vec![0_u8; BUFFER_BYTES];
+    // Regular files/directories never install a symlink, so verified parents
+    // stay confined throughout this phase. Recheck again for deferred links.
+    let mut verified_parents = HashSet::new();
     for entry in archive.entries().map_err(|error| error.to_string())? {
         crate::check_cancelled(cancellation)?;
         let mut entry = entry.map_err(|error| error.to_string())?;
@@ -259,7 +279,7 @@ fn extract_reader<R: Read, F: FnMut(i32, i32) -> Result<(), String>>(
             if kind.is_hard_link() { entry_path(&target)?; } else { link_target(&relative, &target)?; }
             links.push(DeferredLink { path: relative, target, hard: kind.is_hard_link() });
         } else if kind.is_dir() {
-            ensure_directory(&root, &relative)?;
+            ensure_directory(&root, &relative, Some(&mut verified_parents))?;
         } else if kind.is_file() || kind.is_gnu_sparse() || kind.as_byte() == b'7' {
             let size = entry.size();
             if size > MAX_FILE_BYTES { return Err("Invalid resource file size: maximum is 1 GiB".into()); }
@@ -267,7 +287,7 @@ fn extract_reader<R: Read, F: FnMut(i32, i32) -> Result<(), String>>(
             if total > maximum { return Err("Invalid extracted resource size".into()); }
             let mode = entry.header().mode().map_err(|error| error.to_string())? & 0o777;
             let modified = modified_time(&mut entry)?;
-            let mut output = destination_file(&root, &relative, replace, false)?;
+            let mut output = destination_file(&root, &relative, replace, false, Some(&mut verified_parents))?;
             copy_checked(&mut entry, &mut output, size, &mut buffer, cancellation)?;
             output.set_permissions(fs::Permissions::from_mode(mode)).map_err(|error| error.to_string())?;
             output.set_modified(modified).map_err(|error| error.to_string())?;
@@ -289,19 +309,21 @@ fn extract_reader<R: Read, F: FnMut(i32, i32) -> Result<(), String>>(
         let source = fs::canonicalize(source).map_err(|error| error.to_string())?;
         if !source.starts_with(&root) || !source.is_file() { return Err("Archive hard link points outside staging or to a non-file".into()); }
         let path = root.join(&link.path);
-        if fs::canonicalize(&path).is_ok_and(|path| path == source) {
+        let replaceable_link = replace && fs::symlink_metadata(&path)
+            .is_ok_and(|metadata| metadata.file_type().is_symlink());
+        if !replaceable_link && fs::canonicalize(&path).is_ok_and(|path| path == source) {
             return Err("Archive hard link would overwrite its own source".into());
         }
         let mut input = File::open(&source).map_err(|error| error.to_string())?;
         let metadata = input.metadata().map_err(|error| error.to_string())?;
         if metadata.len() > MAX_FILE_BYTES { return Err("Archive hard-link source exceeds the file size limit".into()); }
-        let mut output = destination_file(&root, &link.path, replace, !replace)?;
+        let mut output = destination_file(&root, &link.path, replace, !replace, None)?;
         copy_checked(&mut input, &mut output, metadata.len(), &mut buffer, cancellation)?;
         output.set_permissions(fs::Permissions::from_mode(metadata.permissions().mode() & 0o777)).map_err(|error| error.to_string())?;
     }
     for link in links.iter().filter(|link| !link.hard) {
         crate::check_cancelled(cancellation)?;
-        ensure_directory(&root, link.path.parent().unwrap_or_else(|| Path::new("")))?;
+        ensure_directory(&root, link.path.parent().unwrap_or_else(|| Path::new("")), None)?;
         let path = root.join(&link.path);
         if replace {
             match fs::symlink_metadata(&path) {
@@ -502,6 +524,22 @@ mod tests {
     }
 
     #[test]
+    fn overlay_hard_link_replaces_a_symbolic_alias_to_its_source() {
+        let sandbox = Sandbox::new();
+        let root = sandbox.root();
+        fs::write(root.join("source"), b"retained").unwrap();
+        std::os::unix::fs::symlink("source", root.join("alias")).unwrap();
+        let bytes = fixture(|builder| link(builder, "alias", "source", true));
+        extract(&bytes, &root, 0, true).unwrap();
+        assert_eq!(fs::read(root.join("alias")).unwrap(), b"retained");
+        assert!(!fs::symlink_metadata(root.join("alias")).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(root.join("source")).unwrap(), b"retained");
+        let self_link = fixture(|builder| link(builder, "source", "source", true));
+        assert!(extract(&self_link, &root, 0, true).is_err());
+        assert_eq!(fs::read(root.join("source")).unwrap(), b"retained");
+    }
+
+    #[test]
     fn existing_outside_parents_are_blocked_but_overlay_leaf_links_are_unlinked() {
         let sandbox = Sandbox::new();
         let root = sandbox.root();
@@ -564,6 +602,20 @@ mod tests {
         for (directory, archive) in [("bootstrap/arm64-v8a", "ubuntu.tar.bin"), ("desktop-snapshot/arm64-v8a", "desktop.tar.bin")] {
             let manifest: serde_json::Value = serde_json::from_slice(&fs::read(assets.join(directory).join("manifest.json")).unwrap()).unwrap();
             let expected = manifest["unpackedBytes"].as_u64().expect("unpackedBytes");
+            if directory.starts_with("desktop") {
+                for removed in manifest["removed"].as_array().expect("desktop removed entries") {
+                    let relative = entry_path(removed.as_str().expect("removed path")).unwrap();
+                    assert!(!relative.as_os_str().is_empty());
+                    ensure_directory(&root, relative.parent().unwrap_or_else(|| Path::new("")), None).unwrap();
+                    let path = root.join(relative);
+                    match fs::symlink_metadata(&path) {
+                        Ok(metadata) if metadata.is_dir() => fs::remove_dir(path).unwrap(),
+                        Ok(_) => fs::remove_file(path).unwrap(),
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {},
+                        Err(error) => panic!("Cannot remove overlay entry: {error}"),
+                    }
+                }
+            }
             let source = File::open(assets.join(directory).join(archive)).unwrap();
             let token = AtomicBool::new(false);
             extract_reader(source, &root, expected, directory.starts_with("desktop"), &token, |entries, links| {

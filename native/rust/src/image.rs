@@ -76,7 +76,11 @@ fn validate_pixels(env: &JNIEnv<'_>, pixels: &JIntArray<'_>, size: usize) -> Res
     Ok(())
 }
 
-fn read_luminance(env: &JNIEnv<'_>, pixels: &JIntArray<'_>, size: usize) -> Result<Vec<u8>, String> {
+fn read_luminance(
+    env: &JNIEnv<'_>,
+    pixels: &JIntArray<'_>,
+    size: usize,
+) -> Result<Vec<u8>, String> {
     validate_pixels(env, pixels, size)?;
     // Read bounded ARGB slabs into reusable scratch. Retain only the one-byte
     // luminance map used by both finding and hashing, never a full ARGB clone.
@@ -95,13 +99,17 @@ fn read_luminance(env: &JNIEnv<'_>, pixels: &JIntArray<'_>, size: usize) -> Resu
 
 fn luminance(pixel: i32) -> u8 {
     let pixel = pixel as u32;
-    ((((pixel >> 16) & 255) * 54 + ((pixel >> 8) & 255) * 183 + (pixel & 255) * 19) >> 8)
-        as u8
+    ((((pixel >> 16) & 255) * 54 + ((pixel >> 8) & 255) * 183 + (pixel & 255) * 19) >> 8) as u8
 }
 
 fn median_lit(values: &[u8]) -> u8 {
     let step = (values.len() / 80_000).max(1);
-    let mut samples: Vec<_> = values.iter().step_by(step).copied().filter(|v| *v >= 40).collect();
+    let mut samples: Vec<_> = values
+        .iter()
+        .step_by(step)
+        .copied()
+        .filter(|v| *v >= 40)
+        .collect();
     if samples.is_empty() {
         return 0;
     }
@@ -140,7 +148,11 @@ fn locate(width: usize, height: usize, values: &[u8]) -> Option<Bounds> {
         return None;
     }
     let median = median_lit(values) as u16;
-    let white_threshold = if median >= 248 { (median - 8).max(230) } else { 248.max(median + 8) };
+    let white_threshold = if median >= 248 {
+        (median - 8).max(230)
+    } else {
+        248.max(median + 8)
+    };
     let mut mask = vec![false; columns * rows];
     for cy in 0..rows {
         let (y0, y1) = (cy * cell, height.min((cy + 1) * cell));
@@ -218,7 +230,13 @@ fn locate(width: usize, height: usize, values: &[u8]) -> Option<Bounds> {
             if region_variance(values, width, bounds) < 200.0 {
                 continue;
             }
-            let square = if aspect <= 1.2 { 1.0 } else if aspect <= 1.45 { 0.6 } else { 0.25 };
+            let square = if aspect <= 1.2 {
+                1.0
+            } else if aspect <= 1.45 {
+                0.6
+            } else {
+                0.25
+            };
             let score = area as f64 * square * if fill >= 0.4 { 1.0 } else { 0.5 };
             if score > best_score {
                 best_score = score;
@@ -231,7 +249,8 @@ fn locate(width: usize, height: usize, values: &[u8]) -> Option<Bounds> {
 }
 
 fn hash_region(width: usize, values: &[u8], bounds: Bounds) -> u64 {
-    let mut hash = 0x9e3779b97f4a7c15_u64 ^ bounds.width() as u64 ^ ((bounds.height() as u64) << 16);
+    let mut hash =
+        0x9e3779b97f4a7c15_u64 ^ bounds.width() as u64 ^ ((bounds.height() as u64) << 16);
     for y in 0..32 {
         let sy = bounds.top + y * bounds.height() / 32;
         for x in 0..32 {
@@ -242,7 +261,13 @@ fn hash_region(width: usize, values: &[u8], bounds: Bounds) -> u64 {
     hash
 }
 
-fn crop_scale<F>(bounds: Bounds, out_width: usize, out_height: usize, margin: usize, mut read_row: F) -> Result<Vec<i32>, String>
+fn crop_scale<F>(
+    bounds: Bounds,
+    out_width: usize,
+    out_height: usize,
+    margin: usize,
+    mut read_row: F,
+) -> Result<Vec<i32>, String>
 where
     F: FnMut(usize, &mut [i32]) -> Result<(), String>,
 {
@@ -277,7 +302,12 @@ pub extern "system" fn Java_io_astrbot_android_core_NativeImage_analyzeQrNative(
         let (width, height, size) = dimensions(width, height)?;
         let values = read_luminance(env, &pixels, size)?;
         let located = locate(width, height, &values);
-        let bounds = located.unwrap_or(Bounds { left: 0, top: 0, right: width - 1, bottom: height - 1 });
+        let bounds = located.unwrap_or(Bounds {
+            left: 0,
+            top: 0,
+            right: width - 1,
+            bottom: height - 1,
+        });
         let mut result = [-1; 5];
         if let Some(bounds) = located {
             result[0] = bounds.left as i64;
@@ -287,7 +317,8 @@ pub extern "system" fn Java_io_astrbot_android_core_NativeImage_analyzeQrNative(
         }
         result[4] = hash_region(width, &values, bounds) as i64;
         let array = env.new_long_array(5).map_err(|e| e.to_string())?;
-        env.set_long_array_region(&array, 0, &result).map_err(|e| e.to_string())?;
+        env.set_long_array_region(&array, 0, &result)
+            .map_err(|e| e.to_string())?;
         Ok(array.into_raw())
     })
 }
@@ -324,12 +355,26 @@ pub extern "system" fn Java_io_astrbot_android_core_NativeImage_cropScale(
             .filter(|value| *value <= MAX_PIXELS)
             .ok_or("Scaled image exceeds the supported limit")?;
         validate_pixels(env, &pixels, size)?;
-        let result = crop_scale(Bounds { left, top, right: left + crop_width - 1, bottom: top + crop_height - 1 }, output_width, output_height, margin, |source_y, row| {
-            env.get_int_array_region(&pixels, (source_y * width + left) as jint, row)
-                .map_err(|e| e.to_string())
-        })?;
-        let array = env.new_int_array(total as jint).map_err(|e| e.to_string())?;
-        env.set_int_array_region(&array, 0, &result).map_err(|e| e.to_string())?;
+        let result = crop_scale(
+            Bounds {
+                left,
+                top,
+                right: left + crop_width - 1,
+                bottom: top + crop_height - 1,
+            },
+            output_width,
+            output_height,
+            margin,
+            |source_y, row| {
+                env.get_int_array_region(&pixels, (source_y * width + left) as jint, row)
+                    .map_err(|e| e.to_string())
+            },
+        )?;
+        let array = env
+            .new_int_array(total as jint)
+            .map_err(|e| e.to_string())?;
+        env.set_int_array_region(&array, 0, &result)
+            .map_err(|e| e.to_string())?;
         Ok(array.into_raw())
     })
 }
@@ -352,10 +397,13 @@ pub extern "system" fn Java_io_astrbot_android_core_NativeImage_blitBgra(
     crate::jni_call(&mut env, |env| {
         let (frame_width, frame_height, frame_size) = dimensions(frame_width, frame_height)?;
         let (width, height, size) = dimensions(width, height)?;
-        if x < 0 || y < 0 || x as usize + width > frame_width || y as usize + height > frame_height {
+        if x < 0 || y < 0 || x as usize + width > frame_width || y as usize + height > frame_height
+        {
             return Err("RFB rectangle lies outside the framebuffer".into());
         }
-        if byte_count < 0 || byte_count as usize > MAX_RFB_SLAB_BYTES || byte_count as usize != size * 4
+        if byte_count < 0
+            || byte_count as usize > MAX_RFB_SLAB_BYTES
+            || byte_count as usize != size * 4
             || env.get_array_length(&bytes).map_err(|e| e.to_string())? < byte_count
             || (env.get_array_length(&pixels).map_err(|e| e.to_string())? as usize) < frame_size
         {
@@ -363,19 +411,32 @@ pub extern "system" fn Java_io_astrbot_android_core_NativeImage_blitBgra(
         }
         RFB_SCRATCH.with(|slot| {
             let mut scratch = slot.borrow_mut();
-            let RfbScratch { bytes: source, pixels: converted } = &mut *scratch;
+            let RfbScratch {
+                bytes: source,
+                pixels: converted,
+            } = &mut *scratch;
             let source = &mut source[..byte_count as usize];
             let converted = &mut converted[..size];
-            env.get_byte_array_region(&bytes, 0, source).map_err(|e| e.to_string())?;
+            env.get_byte_array_region(&bytes, 0, source)
+                .map_err(|e| e.to_string())?;
             for (pixel, destination) in source.chunks_exact(4).zip(converted.iter_mut()) {
-                *destination = (0xff000000_u32 | ((pixel[2] as u8 as u32) << 16) | ((pixel[1] as u8 as u32) << 8) | pixel[0] as u8 as u32) as i32;
+                *destination = (0xff000000_u32
+                    | ((pixel[2] as u8 as u32) << 16)
+                    | ((pixel[1] as u8 as u32) << 8)
+                    | pixel[0] as u8 as u32) as i32;
             }
             let (x, y) = (x as usize, y as usize);
             if width == frame_width {
-                env.set_int_array_region(&pixels, (y * frame_width) as jint, converted).map_err(|e| e.to_string())?;
+                env.set_int_array_region(&pixels, (y * frame_width) as jint, converted)
+                    .map_err(|e| e.to_string())?;
             } else {
                 for row in 0..height {
-                    env.set_int_array_region(&pixels, ((y + row) * frame_width + x) as jint, &converted[row * width..(row + 1) * width]).map_err(|e| e.to_string())?;
+                    env.set_int_array_region(
+                        &pixels,
+                        ((y + row) * frame_width + x) as jint,
+                        &converted[row * width..(row + 1) * width],
+                    )
+                    .map_err(|e| e.to_string())?;
                 }
             }
             Ok(())
@@ -399,28 +460,48 @@ mod tests {
     #[test]
     fn bounds_and_scaling_preserve_pixels_and_white_padding() {
         let source = (0..20).collect::<Vec<_>>();
-        let bounds = Bounds { left: 1, top: 1, right: 2, bottom: 2 };
+        let bounds = Bounds {
+            left: 1,
+            top: 1,
+            right: 2,
+            bottom: 2,
+        };
         let result = crop_scale(bounds, 4, 4, 1, |y, row| {
             row.copy_from_slice(&source[y * 5 + 1..y * 5 + 3]);
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         assert_eq!(result.len(), 36);
         assert_eq!(&result[7..11], &[6, 6, 7, 7]);
         assert_eq!(&result[19..23], &[11, 11, 12, 12]);
         assert!(result[..6].iter().all(|pixel| *pixel == -1));
-        assert_eq!(bounds.padded(50, 5, 4), Bounds { left: 0, top: 0, right: 4, bottom: 3 });
+        assert_eq!(
+            bounds.padded(50, 5, 4),
+            Bounds {
+                left: 0,
+                top: 0,
+                right: 4,
+                bottom: 3
+            }
+        );
     }
 
     #[test]
     fn crop_reads_only_selected_rows_and_reuses_repeated_rows() {
-        let bounds = Bounds { left: 100, top: 300, right: 103, bottom: 303 };
+        let bounds = Bounds {
+            left: 100,
+            top: 300,
+            right: 103,
+            bottom: 303,
+        };
         let mut rows = Vec::new();
         let result = crop_scale(bounds, 8, 8, 0, |y, row| {
             rows.push(y);
             assert_eq!(row.len(), 4);
             row.fill(y as i32);
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         assert_eq!(rows, [300, 301, 302, 303]);
         assert_eq!(&result[..16], &[300; 16]);
 
@@ -429,7 +510,8 @@ mod tests {
             rows.push(y);
             row.fill(0);
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         assert_eq!(rows, [300, 302]);
     }
 
@@ -450,7 +532,9 @@ mod tests {
             }
         }
         let bounds = locate(width, height, &pixels).expect("white QR card");
-        assert!(bounds.left <= 100 && bounds.top <= 60 && bounds.right >= 219 && bounds.bottom >= 179);
+        assert!(
+            bounds.left <= 100 && bounds.top <= 60 && bounds.right >= 219 && bounds.bottom >= 179
+        );
         let first = hash_region(width, &pixels, bounds);
         pixels.fill(0);
         assert_ne!(first, hash_region(width, &pixels, bounds));
