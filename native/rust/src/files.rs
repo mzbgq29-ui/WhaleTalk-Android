@@ -1,6 +1,6 @@
 //! Backup traversal, streaming hashes and durable copies. No Java callback is made per file/block.
 
-use jni::objects::{JClass, JString};
+use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jint, jlong, jstring};
 use jni::JNIEnv;
 use serde::Serialize;
@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 const BUFFER_BYTES: usize = 128 * 1024;
+const BATCH_ENTRIES: usize = 512;
 const SCOPED_MAX_FILE: u64 = 2 * 1024 * 1024 * 1024;
 const SCOPED_MAX_TOTAL: u64 = 8 * 1024 * 1024 * 1024;
 const PORTABLE_SCOPES: &[&str] = &["astrbot", "snowluma"];
@@ -369,6 +370,25 @@ enum CopyStep {
     FinishDirectory(PathBuf, u32, File),
 }
 
+fn emit_batches(
+    values: Vec<Entry>,
+    cancel: &AtomicBool,
+    mut consumer: impl FnMut(&[Entry]) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut values = values.into_iter();
+    let mut batch = Vec::with_capacity(BATCH_ENTRIES);
+    loop {
+        crate::check_cancelled(cancel)?;
+        batch.extend(values.by_ref().take(BATCH_ENTRIES));
+        if batch.is_empty() {
+            return Ok(());
+        }
+        consumer(&batch)?;
+        // Moves into a bounded batch free each emitted name/hash/target before the next one.
+        batch.clear();
+    }
+}
+
 fn copy_tree(source: &Path, destination: &Path, cancel: &AtomicBool) -> Result<(), String> {
     crate::check_cancelled(cancel)?;
     let root =
@@ -506,6 +526,36 @@ pub extern "system" fn Java_io_astrbot_android_core_NativeFiles_scanNative(
         env.new_string(json)
             .map(|value| value.into_raw())
             .map_err(|error| error.to_string())
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_astrbot_android_core_NativeFiles_scanBatchesNative(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    mode: jint,
+    cancellation: jlong,
+    consumer: JObject,
+) {
+    crate::jni_call(&mut env, |env| {
+        let root: String = env
+            .get_string(&root)
+            .map_err(|error| error.to_string())?
+            .into();
+        let cancel = crate::cancellation(cancellation)?;
+        let values = scan(Path::new(&root), ScanMode::try_from(mode)?, &cancel)?;
+        emit_batches(values, &cancel, |batch| {
+            let json = serde_json::to_string(batch).map_err(|error| error.to_string())?;
+            // The local frame bounds JNI references as well as the JSON/JSONObject graph.
+            // A Java consumer exception stays pending and stops delivery immediately.
+            env.with_local_frame(4, |env| -> jni::errors::Result<()> {
+                let value = JObject::from(env.new_string(json)?);
+                env.call_method(&consumer, "accept", "(Ljava/lang/String;)V", &[JValue::Object(&value)])?;
+                Ok(())
+            })
+            .map_err(|error| error.to_string())
+        })
     })
 }
 
@@ -707,5 +757,31 @@ mod tests {
         ] {
             assert!(!shared_valid_link("astrbot/link", target), "{target}");
         }
+    }
+
+    #[test]
+    fn batches_are_bounded_preserve_order_and_observe_cancellation_between_callbacks() {
+        let values: Vec<_> = (0..1301)
+            .map(|index| Entry::directory(format!("{index:05}"), 0o700))
+            .collect();
+        let cancel = AtomicBool::new(false);
+        let mut lengths = Vec::new();
+        let mut names = Vec::new();
+        emit_batches(values, &cancel, |batch| {
+            lengths.push(batch.len());
+            names.extend(batch.iter().map(|entry| entry.name.clone()));
+            Ok(())
+        }).unwrap();
+        assert_eq!(lengths, [512, 512, 277]);
+        assert_eq!(names, (0..1301).map(|index| format!("{index:05}")).collect::<Vec<_>>());
+
+        let values = (0..1301).map(|index| Entry::directory(index.to_string(), 0)).collect();
+        let mut calls = 0;
+        assert!(emit_batches(values, &cancel, |_| {
+            calls += 1;
+            cancel.store(true, Ordering::Release);
+            Ok(())
+        }).is_err());
+        assert_eq!(calls, 1);
     }
 }

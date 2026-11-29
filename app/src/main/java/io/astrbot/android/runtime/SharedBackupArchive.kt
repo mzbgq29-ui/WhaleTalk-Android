@@ -219,13 +219,16 @@ internal class SharedBackupArchive {
                 "备份范围必须是真实目录"
             }
         }
-        val array = JSONArray(NativeFiles.scan(root, NativeFiles.SHARED))
-        checkEntryCount(array.length())
-        val entries = (0 until array.length()).map { index ->
-            val value = array.getJSONObject(index)
-            Entry(value.getString("name"), value.getString("kind"), value.getLong("bytes"),
-                value.getString("sha256"), value.getBoolean("executable"), value.getString("target"))
+        val entries = ArrayList<Entry>()
+        NativeFiles.scanBatches(root, NativeFiles.SHARED) { json ->
+            val array = JSONArray(json)
+            for (index in 0 until array.length()) {
+                val value = array.getJSONObject(index)
+                entries += Entry(value.getString("name"), value.getString("kind"), value.getLong("bytes"),
+                    value.getString("sha256"), value.getBoolean("executable"), value.getString("target"))
+            }
         }
+        checkEntryCount(entries.size)
         validate(entries)
         return entries
     }

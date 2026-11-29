@@ -233,13 +233,16 @@ internal class PortableBackupArchive {
                 AppText.get(R.string.ui_portable_backup_scope_roots_must_be_real_directories)
             }
         }
-        // One JNI operation traverses and hashes the complete task; the manifest policy
-        // remains checked here so existing archive formats and restore rules stay exact.
-        val array = JSONArray(NativeFiles.scan(root, NativeFiles.PORTABLE))
-        val sorted = (0 until array.length()).map { index ->
-            val value = array.getJSONObject(index)
-            Entry(value.getString("name"), value.getString("kind"), value.getLong("bytes"),
-                value.getString("sha256"), value.getBoolean("executable"), value.getString("target"))
+        // One native task traverses/hashes the tree and delivers bounded sorted batches.
+        // Only the final entries stay live while each temporary JSON batch is discarded.
+        val sorted = ArrayList<Entry>()
+        NativeFiles.scanBatches(root, NativeFiles.PORTABLE) { json ->
+            val array = JSONArray(json)
+            for (index in 0 until array.length()) {
+                val value = array.getJSONObject(index)
+                sorted += Entry(value.getString("name"), value.getString("kind"), value.getLong("bytes"),
+                    value.getString("sha256"), value.getBoolean("executable"), value.getString("target"))
+            }
         }
         validate(sorted)
         // Links are validated lexically above and against the actual tree without reading targets.

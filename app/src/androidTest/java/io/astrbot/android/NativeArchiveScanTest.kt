@@ -80,6 +80,55 @@ class NativeArchiveScanTest {
         }
     }
 
+    @Test fun boundedScanBatchesPreserveResultsAcrossSeveralCallbacks() = runBlocking {
+        val source = temporaryDirectory()
+        try {
+            val directory = File(source, "astrbot/data").apply { mkdirs() }
+            repeat(1_301) { index ->
+                File(directory, "%05d.json".format(index)).writeText("fixture-$index")
+            }
+            File(directory, "\uE000.json").writeText("private-use")
+            File(directory, "\uD83D\uDC33.json").writeText("supplementary")
+            for (mode in listOf(NativeFiles.LOCAL, NativeFiles.PORTABLE, NativeFiles.SHARED)) {
+                val batches = mutableListOf<Int>()
+                val actual = mutableListOf<Record>()
+                NativeFiles.scanBatches(source, mode) { json ->
+                    val batch = records(json)
+                    assertTrue("Every JNI result must remain bounded", batch.size in 1..512)
+                    batches += batch.size
+                    actual += batch
+                }
+                assertTrue("Large scans must use several coarse callbacks", batches.size >= 3)
+                assertEquals(records(NativeFiles.scan(source, mode)), actual)
+                assertEquals(actual.sortedBy { it.name }, actual)
+            }
+        } finally {
+            source.deleteRecursively()
+        }
+    }
+
+    @Test fun batchConsumerFailureStopsNativeDeliveryAndPreservesTheJavaException() = runBlocking {
+        val source = temporaryDirectory()
+        try {
+            val directory = File(source, "astrbot").apply { mkdir() }
+            repeat(600) { File(directory, it.toString()).writeText("") }
+            var callbacks = 0
+            val failure = IllegalStateException("fixture batch failure")
+            try {
+                NativeFiles.scanBatches(source, NativeFiles.PORTABLE) {
+                    callbacks++
+                    throw failure
+                }
+                fail("Native delivery ignored the Java consumer exception")
+            } catch (actual: IllegalStateException) {
+                assertTrue("The original Java exception must cross JNI unchanged", actual === failure)
+            }
+            assertEquals(1, callbacks)
+        } finally {
+            source.deleteRecursively()
+        }
+    }
+
     @Test fun sharedScanRejectsSymlinkedScopeAncestor() = runBlocking {
         val temporary = temporaryDirectory()
         try {

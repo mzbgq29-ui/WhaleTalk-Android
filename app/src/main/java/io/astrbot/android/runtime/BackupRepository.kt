@@ -293,8 +293,12 @@ class BackupRepository(private val filesDir: File, private val protectedIds: () 
 
     private suspend fun scan(directory: File): List<Entry> {
         requireLocalized(directory.isDirectory && !Files.isSymbolicLink(directory.toPath())) { AppText.get(R.string.ui_data_directory_is_missing_or_invalid) }
-        val values = JSONArray(NativeFiles.scan(directory, NativeFiles.LOCAL))
-        return (0 until values.length()).map { Entry.parse(values.getJSONObject(it)) }
+        val entries = ArrayList<Entry>()
+        NativeFiles.scanBatches(directory, NativeFiles.LOCAL) { json ->
+            val values = JSONArray(json)
+            for (index in 0 until values.length()) entries += Entry.parse(values.getJSONObject(index))
+        }
+        return entries
     }
 
     private suspend fun copyTree(source: File, destination: File) {
