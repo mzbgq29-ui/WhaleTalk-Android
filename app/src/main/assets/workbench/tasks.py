@@ -54,18 +54,26 @@ class Tasks:
                 self.stop()
 
     async def run(self, command, job=None):
+        return await self.run_operation(lambda: self.execute(command), job)
+
+    async def run_operation(self, operation, job=None):
         if self.active or self.pending:
             return "已有任务。请先完成或停止它。"
         job = job or uuid.uuid4().hex[:12]
         self.record(job, "运行中")
-        self.active = asyncio.create_task(self.execute(command))
+        self.active = asyncio.create_task(operation())
         try:
             result, state = await self.active
         except asyncio.CancelledError:
             result = state = "已停止"
+        except TimeoutError:
+            result = state = "已超时"
         except OSError as exc:
             state = "启动失败"
             result = f"{state} ({exc.errno})"
+        except Exception:
+            self.record(job, "任务失败")
+            raise
         finally:
             self.active = None
         self.record(job, state)

@@ -17,7 +17,7 @@ internal enum class StudioPage(val title: String, val section: String = "鲸鱼�
     SETUP("初次设置", "准备环境、配置模型、登录 QQ"), MODEL("云端模型", "模型名称、服务地址和密钥"), PROVIDERS("模型库", "管理服务商与模型"), QQ("QQ 登录", "扫码登录或完成验证"),
     ACCESS("回复规则", "好友和群允许名单、唤醒词"), PERSONAS("人设", "查看或切换当前人设"), PERSONA_LIBRARY("人设仓库", "浏览或导入角色卡"), ENGINE("引擎设置", "AstrBot 原生设置"), CAPABILITIES("工具与技能", "扩展模型能力"), HISTORY("聊天记录", "查看历史消息"),
     SESSIONS("会话", "配置独立的聊天会话"), PLUGINS("插件", "管理已安装的插件"), PLUGIN_MARKET("发现插件", "浏览社区插件"), KNOWLEDGE("知识库", "管理文档与索引"),
-    SCHEDULE("定时任务", "查看任务计划"), STATS("用量", "查看模型用量"), LOGS("运行日志", "查看组件日志"),
+    FISH_LETTERS("鱼鱼来信", "B 站来信收件箱"), SCHEDULE("定时任务", "查看任务计划"), STATS("用量", "查看模型用量"), LOGS("运行日志", "查看组件日志"),
     BACKUP("备份与恢复", "本机快照和共享备份"), STORAGE("存储空间", "查看数据占用"), BACKGROUND("后台运行", "系统权限与后台连接"),
     APPEARANCE("外观", "浅色、深色或跟随系统"), ABOUT("关于鲸语", "版本、作者和更新"), LICENSES("开源许可", "查看第三方许可"),
     SERVICES("运行详情", "组件状态、资源用量和启停"), ACCOUNT("本机管理账号", "登录 AstrBot、填入或重置初始密码"), GUIDE("使用指南", "安装、连接与排障"),

@@ -1,0 +1,109 @@
+package io.astrbot.android.runtime
+
+import android.app.Application
+import io.astrbot.android.readFishLetters
+import java.io.File
+import java.security.MessageDigest
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class WorkbenchPluginUpgradeTest {
+    private val context get() = RuntimeEnvironment.getApplication()
+    private val plugin get() = File(context.filesDir, "persistent/astrbot/data/plugins/astrbot_plugin_whaletalk_workbench")
+    private val marker get() = File(plugin, ".android-manager-owned.json")
+    private val legacy = listOf("main.py", "tasks.py", "bili.py", "metadata.yaml")
+
+    @Test fun upgradesV190MarkerAndPreservesWorkbenchState() {
+        installLegacy()
+        val manager = File(context.filesDir, "persistent/manager")
+        val history = File(manager, "workbench/bilibili-history.json")
+        history.parentFile!!.mkdirs()
+        history.writeText("""["BV1234567890"]""")
+        val setup = File(manager, "bigfish-setup.json").apply { writeText("""{"owner":"123456"}""") }
+        val qqProfile = File(context.filesDir, "persistent/napcat/config/onebot11.json")
+        qqProfile.parentFile!!.mkdirs()
+        qqProfile.writeText("qq profile fixture")
+
+        OneBotObservation(context).prepareLaunch()
+        assertUpdated()
+        assertEquals("""["BV1234567890"]""", history.readText())
+        assertEquals("""{"owner":"123456"}""", setup.readText())
+        assertEquals("qq profile fixture", qqProfile.readText())
+    }
+
+    @Test fun resumesInterruptedUpgradeAndKeepsUserEdits() {
+        val previous = installLegacy()
+        val target = JSONObject().apply {
+            for (name in legacy + "letters.py") put(name, sha(asset(name)))
+        }
+        marker.writeText(JSONObject().put("previous", previous).put("pending", target).toString())
+        File(plugin, "main.py").writeBytes(asset("main.py"))
+        OneBotObservation(context).prepareLaunch()
+        assertUpdated()
+
+        File(plugin, "letters.py").writeText("edited locally")
+        OneBotObservation(context).prepareLaunch()
+        assertEquals("edited locally", File(plugin, "letters.py").readText())
+    }
+
+    @Test fun leavesUnownedNewAssetInPlace() {
+        val previous = installLegacy()
+        File(plugin, "letters.py").writeText("user file")
+        OneBotObservation(context).prepareLaunch()
+        assertEquals("user file", File(plugin, "letters.py").readText())
+        assertEquals(previous.getString("main.py"), sha(File(plugin, "main.py").readBytes()))
+    }
+
+    @Test fun inboxLoadsOnlyMatchingOwnerAndCanonicalSource() {
+        val directory = File(context.filesDir, "letters").apply { mkdirs() }
+        val video = "BV1234567890"
+        fun writeLetter(n: String, owner: String, time: Long, url: String = "https://www.bilibili.com/video/$video") {
+            val id = n.repeat(64)
+            File(directory, "$id.json").writeText(
+                JSONObject().put("id", id).put("schema", 1).put("owner", owner).put("platform", "bilibili")
+                    .put("videoId", video).put("url", url).put("title", "标题").put("author", "作者")
+                    .put("body", "短评").put("createdAtMs", time).put("visual", "no_snapshot")
+                    .put("thumbnail", false).put("delivery", "uncertain").toString(),
+            )
+        }
+        writeLetter("a", "123456", 1)
+        writeLetter("b", "654321", 2)
+        writeLetter("c", "123456", 3, "https://example.com/video/$video")
+        writeLetter("d", "123456", 4)
+        val letters = readFishLetters(File(directory.path), "123456")
+        assertEquals(listOf(4L, 1L), letters.map { it.createdAt })
+        assertTrue(letters.all { it.thumbnail == null && it.delivery == "uncertain" })
+    }
+
+    private fun installLegacy(): JSONObject {
+        check(plugin.mkdirs())
+        val previous = JSONObject()
+        for (name in legacy) {
+            val content = "v1.9.0 $name".toByteArray()
+            File(plugin, name).writeBytes(content)
+            previous.put(name, sha(content))
+        }
+        marker.writeText(previous.toString())
+        return previous
+    }
+
+    private fun assertUpdated() {
+        val installed = JSONObject(marker.readText())
+        for (name in legacy + "letters.py") {
+            assertArrayEquals(asset(name), File(plugin, name).readBytes())
+            assertEquals(sha(asset(name)), installed.getString(name))
+        }
+        assertFalse(installed.has("pending"))
+    }
+
+    private fun asset(name: String) = context.assets.open("workbench/$name").use { it.readBytes() }
+    private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256")
+        .digest(bytes).joinToString("") { "%02x".format(it) }
+}

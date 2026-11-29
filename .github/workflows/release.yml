@@ -15,7 +15,7 @@ on:
         required: false
         default: ''
       release_tag:
-        description: 'GitHub Release / tag name to publish (default: the pushed tag, or v1.4.0 when building 56b4711)'
+        description: 'GitHub Release tag. Leave blank on manual runs to upload a signed verification APK.'
         required: false
         default: ''
 
@@ -161,7 +161,6 @@ jobs:
           APK="$(head -1 "$RUNNER_TEMP/previous-apk.txt")"
           SHA="$(sed -n '2p' "$RUNNER_TEMP/previous-apk.txt")"
           python3 tools/bigfish/prepare_release_inputs.py --apk "$APK" --sha256 "$SHA" --output "$PWD/.local/inputs"
-          rm -f "$APK"
           du -sh .local/inputs .local/inputs/assets .local/inputs/native || true
           df -h
 
@@ -244,16 +243,36 @@ jobs:
 
       - name: Verify signature and package release files
         env:
+          RELEASE_TAG: ${{ steps.refs.outputs.release_tag }}
           WHALETALK_RELEASE_CERT_SHA256: ${{ secrets.WHALETALK_RELEASE_CERT_SHA256 }}
         run: |
           set -euo pipefail
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           python3 tools/bigfish/verify_release.py --sdk "$SDK" \
-            --expected-certificate-sha256 "$WHALETALK_RELEASE_CERT_SHA256"
-          python3 tools/bigfish/deliver.py
+            --expected-certificate-sha256 "$WHALETALK_RELEASE_CERT_SHA256" \
+            --previous-apk "$(head -1 "$RUNNER_TEMP/previous-apk.txt")"
+          if [ -n "$RELEASE_TAG" ]; then
+            python3 tools/bigfish/deliver.py
+          else
+            cp validation/apk-verification.json dist/
+            (cd dist && sha256sum ./*.apk > SHA256SUMS.txt)
+          fi
           ls -lh dist/
 
+      - name: Upload signed verification APK
+        if: steps.refs.outputs.release_tag == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: WhaleTalk-signed-ARM64-verification
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
+            dist/apk-verification.json
+
       - name: Publish GitHub Release
+        if: steps.refs.outputs.release_tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -262,10 +281,6 @@ jobs:
           CERT: ${{ secrets.WHALETALK_RELEASE_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          if [ -z "${RELEASE_TAG}" ]; then
-            echo "No release tag resolved; skip publish"
-            exit 1
-          fi
           python3 - <<'PY'
           import os, pathlib, re
           changelog = pathlib.Path("docs/CHANGELOG.md").read_text(encoding="utf8")

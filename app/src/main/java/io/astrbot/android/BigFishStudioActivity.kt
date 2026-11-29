@@ -251,6 +251,7 @@ open class BigFishStudioActivity : ComponentActivity() {
                         }
                     }
                     if (vm.page == StudioPage.CHAT) StudioChat(vm, dockInset)
+                    else if (vm.page == StudioPage.FISH_LETTERS) StudioFishLetters(dockInset)
                     else if (vm.page == StudioPage.PERSONA_LIBRARY) StudioPersonaLibrary(vm, dockInset)
                     else key(vm.page) {
                         Column(
@@ -397,6 +398,9 @@ open class BigFishStudioActivity : ComponentActivity() {
         }
     }
     StudioPendingConfig(vm, enabled)
+    StudioCard {
+        StudioTile("鱼鱼来信", "回看鱼鱼挑的 B 站视频与短评", { vm.go(StudioPage.FISH_LETTERS) }, iconRes = R.drawable.ic_document)
+    }
     StudioSectionHeader("连接概览")
     StudioCard {
         StudioTile("QQ 登录", qqAccountLabel(state, qq), { vm.go(StudioPage.QQ) }, iconRes = R.drawable.ic_bot)
@@ -668,7 +672,7 @@ private fun studioPageIcon(page: StudioPage): Int = when (page) {
     StudioPage.HISTORY, StudioPage.SESSIONS, StudioPage.QQ -> R.drawable.ic_bot
     StudioPage.STATS, StudioPage.LOGS, StudioPage.DIAGNOSTICS -> R.drawable.ic_logs
     StudioPage.PLUGINS, StudioPage.PLUGIN_MARKET, StudioPage.CAPABILITIES, StudioPage.EXTENSIONS -> R.drawable.ic_link
-    StudioPage.KNOWLEDGE, StudioPage.GUIDE, StudioPage.LICENSES -> R.drawable.ic_document
+    StudioPage.KNOWLEDGE, StudioPage.GUIDE, StudioPage.LICENSES, StudioPage.FISH_LETTERS -> R.drawable.ic_document
     StudioPage.SCHEDULE -> R.drawable.ic_update
     StudioPage.BACKUP -> R.drawable.ic_backup
     StudioPage.STORAGE, StudioPage.SERVICES, StudioPage.ENGINE, StudioPage.APPEARANCE -> R.drawable.ic_settings

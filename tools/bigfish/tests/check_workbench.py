@@ -8,6 +8,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "app/src/main/assets/workbench"))
 from tasks import Tasks
+from check_fish_letters import check_fish_letters
 
 
 async def check(root):
@@ -40,4 +41,5 @@ async def check(root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         asyncio.run(check(Path(tmp)))
-    print("Workbench task checks passed")
+    asyncio.run(check_fish_letters())
+    print("Workbench task and fish letter checks passed")

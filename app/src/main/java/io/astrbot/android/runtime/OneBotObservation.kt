@@ -10,6 +10,7 @@ import io.astrbot.android.core.OneBotState
 import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -23,7 +24,7 @@ internal class OneBotObservation(private val context: Context) {
         nonce = null
         installManagedPlugin("observer", "astrbot_plugin_android_observer", listOf("main.py", "metadata.yaml"))
         installManagedPlugin("workbench", "astrbot_plugin_whaletalk_workbench",
-            listOf("main.py", "tasks.py", "bili.py", "metadata.yaml"))
+            listOf("main.py", "tasks.py", "bili.py", "metadata.yaml", "letters.py"))
         return UUID.randomUUID().toString().also { nonce = it }
     }
 
@@ -63,25 +64,55 @@ internal class OneBotObservation(private val context: Context) {
             require(directory.canonicalFile.toPath().startsWith(File(context.filesDir, "persistent").canonicalFile.toPath()))
             val marker = File(directory, ".android-manager-owned.json")
             val assets = files.associateWith { context.assets.open("$assetFolder/$it").use { input -> input.readBytes() } }
-            if (directory.exists()) {
-                require(marker.isFile && marker.length() <= 4096)
-                val previous = JSONObject(marker.readText())
-                require(assets.keys.all { name ->
-                    val file = File(directory, name)
-                    !Files.isSymbolicLink(file.toPath()) && file.isFile && file.length() <= 64 * 1024 &&
-                        sha256(file.readBytes()) == previous.getString(name)
-                })
-            } else require(directory.mkdirs())
-            for ((name, content) in assets) {
-                val atomic = AtomicFile(File(directory, name))
-                val stream = atomic.startWrite()
-                try { stream.write(content); atomic.finishWrite(stream) }
-                catch (failure: Throwable) { atomic.failWrite(stream); throw failure }
+            val hashes = JSONObject().apply { assets.forEach { (name, content) -> put(name, sha256(content)) } }
+            val installed = if (directory.exists()) {
+                require(atomicHash(marker, 4096) != null)
+                requireNotNull(DurableFiles.read(marker))
+            } else {
+                require(directory.mkdirs())
+                DurableFiles.sync(directory.parentFile!!)
+                JSONObject()
             }
-            DurableFiles.write(marker, JSONObject().apply { assets.forEach { (name, content) -> put(name, sha256(content)) } })
+            val pending = installed.optJSONObject("pending")
+            val previous = if (pending == null) installed else installed.getJSONObject("previous")
+            val current = JSONObject()
+            for (name in assets.keys) {
+                val file = File(directory, name)
+                val before = previous.optString(name)
+                val after = pending?.optString(name).orEmpty()
+                val actual = atomicHash(file)
+                if (actual == null) {
+                    // A new asset can be absent until its first successful upgrade.
+                    require(before.isEmpty())
+                } else {
+                    require(actual == before || actual == after)
+                    current.put(name, actual)
+                }
+            }
+            for (name in previous.keys()) require(name in assets)
+            if (current.toString() != hashes.toString() || pending != null) {
+                DurableFiles.write(marker, JSONObject().put("previous", current).put("pending", hashes))
+                for ((name, content) in assets) {
+                    if (current.optString(name) == hashes.getString(name)) continue
+                    val atomic = AtomicFile(File(directory, name))
+                    val stream = atomic.startWrite()
+                    try { stream.write(content); atomic.finishWrite(stream) }
+                    catch (failure: Throwable) { atomic.failWrite(stream); throw failure }
+                    require(atomicHash(File(directory, name)) == hashes.getString(name))
+                }
+                DurableFiles.sync(directory)
+                DurableFiles.write(marker, hashes)
+            }
         }.onFailure {
             RuntimeStore.log(context, LogCategory.MANAGER).append(if (assetFolder == "observer") AppText.get(R.string.ui_the_connection_observer_plugin_is_missing_or_modified_connection) else "鱼鱼工作台插件安装失败，请检查插件目录。")
         }
+    }
+
+    private fun atomicHash(file: File, sizeLimit: Long = 64 * 1024): String? {
+        val existing = listOf(file, File(file.path + ".bak")).filter { Files.exists(it.toPath(), NOFOLLOW_LINKS) }
+        if (existing.isEmpty()) return null
+        require(existing.all { !Files.isSymbolicLink(it.toPath()) && it.isFile && it.length() <= sizeLimit })
+        return AtomicFile(file).openRead().use { sha256(it.readBytes()) }
     }
 
     companion object {
