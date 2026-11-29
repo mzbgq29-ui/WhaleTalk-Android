@@ -135,7 +135,10 @@ mod tests {
     #[test]
     fn retained_task_survives_registry_removal_and_observes_cancellation() {
         let id = NEXT_TASK.fetch_add(1, Ordering::Relaxed);
-        tasks().lock().unwrap().insert(id, Arc::new(AtomicBool::new(false)));
+        tasks()
+            .lock()
+            .unwrap()
+            .insert(id, Arc::new(AtomicBool::new(false)));
         let task = cancellation(id).unwrap();
         assert!(check_cancelled(&task).is_ok());
         cancellation(id).unwrap().store(true, Ordering::Release);

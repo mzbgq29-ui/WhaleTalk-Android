@@ -343,7 +343,7 @@ pub extern "system" fn Java_io_astrbot_android_core_NativeImage_cropScale(
         let (width, height, size) = dimensions(width, height)?;
         let (crop_width, crop_height, _) = dimensions(crop_width, crop_height)?;
         let (output_width, output_height, _) = dimensions(output_width, output_height)?;
-        if left < 0 || top < 0 || margin < 0 || margin > 4096 {
+        if left < 0 || top < 0 || !(0..=4096).contains(&margin) {
             return Err("Invalid crop coordinates or margin".into());
         }
         let (left, top, margin) = (left as usize, top as usize, margin as usize);
