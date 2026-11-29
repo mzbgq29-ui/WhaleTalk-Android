@@ -41,7 +41,7 @@ class LoopbackRfbClient(
     @Volatile private var width = 0
     @Volatile private var height = 0
     private var pixels = IntArray(0)
-    private var rowBuffer = ByteArray(0)
+    private var rawBuffer = ByteArray(0)
     private sealed interface Input {
         data class Pointer(val x: Int, val y: Int, val mask: Int, val click: Boolean = false) : Input
         data class Text(val value: String) : Input
@@ -174,16 +174,19 @@ class LoopbackRfbClient(
                             }
                             0 -> {
                                 check(w > 0 && h > 0 && x + w <= width && y + h <= height)
-                                if (rowBuffer.size < w * 4) rowBuffer = ByteArray(w * 4)
-                                val row = rowBuffer
-                                for (dy in 0 until h) {
-                                    input.readFully(row, 0, w * 4)
-                                    for (dx in 0 until w) {
-                                        val offset = dx * 4
-                                        pixels[(y + dy) * width + x + dx] = (0xff000000.toInt() or
-                                            ((row[offset + 2].toInt() and 255) shl 16) or
-                                            ((row[offset + 1].toInt() and 255) shl 8) or (row[offset].toInt() and 255))
-                                    }
+                                // Decode bounded slabs: one native call handles many rows, and a
+                                // large desktop cannot require a second whole-frame byte array.
+                                val rowBytes = w * 4
+                                val rowsPerSlab = (256 * 1024 / rowBytes).coerceAtLeast(1).coerceAtMost(h)
+                                val capacity = rowsPerSlab * rowBytes
+                                if (rawBuffer.size < capacity) rawBuffer = ByteArray(capacity)
+                                var dy = 0
+                                while (dy < h) {
+                                    val rows = minOf(rowsPerSlab, h - dy)
+                                    val count = rows * rowBytes
+                                    input.readFully(rawBuffer, 0, count)
+                                    NativeImage.blitBgra(rawBuffer, count, pixels, width, height, x, y + dy, w, rows)
+                                    dy += rows
                                 }
                                 changed = true
                             }

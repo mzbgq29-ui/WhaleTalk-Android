@@ -95,6 +95,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.85.1'
+          targets: aarch64-linux-android
+
       - name: Install Android Platform 35 and Build-Tools
         run: |
           set -euo pipefail
@@ -105,16 +111,20 @@ jobs:
           fi
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/27.2.12479018" >> "$GITHUB_ENV"
           SM="$(find "$SDK/cmdline-tools" -name sdkmanager -type f | sort | tail -1)"
           test -n "$SM" && test -x "$SM"
           yes | "$SM" --licenses >/dev/null || true
-          "$SM" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          "$SM" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools" "ndk;27.2.12479018"
           test -x "$SDK/build-tools/35.0.0/apksigner"
           test -x "$SDK/build-tools/35.0.0/aapt"
           echo "Using Android SDK at $SDK"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Build fresh ARM64 Rust JNI core
+        run: python3 tools/build_support/build_rust.py build --abis arm64-v8a
 
       - name: Download previous complete APK for runtime assets
         env:
@@ -161,8 +171,29 @@ jobs:
           APK="$(head -1 "$RUNNER_TEMP/previous-apk.txt")"
           SHA="$(sed -n '2p' "$RUNNER_TEMP/previous-apk.txt")"
           python3 tools/bigfish/prepare_release_inputs.py --apk "$APK" --sha256 "$SHA" --output "$PWD/.local/inputs"
+          # Recover PRoot/vendor components; Rust must always come from this checkout.
+          python3 - <<'PY'
+          from pathlib import Path
+          for relative in ('native/arm64-v8a/libwhaletalk_core.so', 'assets/rust-build.json',
+                           'assets/third-party/rust-inventory.json', 'assets/third-party/rust-notices.zip'):
+              (Path('.local/inputs') / relative).unlink(missing_ok=True)
+          PY
           du -sh .local/inputs .local/inputs/assets .local/inputs/native || true
           df -h
+
+      - name: Verify Rust extractor with complete bundled runtime
+        env:
+          WHALETALK_RUNTIME_ASSETS: ${{ github.workspace }}/.local/inputs/assets
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path native/rust/Cargo.toml \
+            archive::tests::complete_runtime_overlay -- --ignored --exact --nocapture \
+            | tee "$RUNNER_TEMP/rust-runtime-extraction.txt"
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/rust-runtime-extraction.txt"
+          df -h
+
+      - name: Collect locked Rust sources and license notices
+        run: python3 tools/build_support/build_rust.py notices --merge-notices .local/inputs/assets/third-party
 
       - name: Write local.properties and signing config
         env:
@@ -251,6 +282,11 @@ jobs:
           python3 tools/bigfish/verify_release.py --sdk "$SDK" \
             --expected-certificate-sha256 "$WHALETALK_RELEASE_CERT_SHA256" \
             --previous-apk "$(head -1 "$RUNNER_TEMP/previous-apk.txt")"
+          python3 tools/build_support/build_rust.py verify-apk \
+            --apk app/build/outputs/apk/bundled/release/app-bundled-release.apk
+          cp validation/rust-native-verification.json native/rust/target/rust-build.json \
+            native/rust/target/rust-dependency-sources.zip dist/
+          cp "$RUNNER_TEMP/rust-runtime-extraction.txt" dist/
           if [ -n "$RELEASE_TAG" ]; then
             python3 tools/bigfish/deliver.py
           else
@@ -270,6 +306,10 @@ jobs:
             dist/*.apk
             dist/SHA256SUMS.txt
             dist/apk-verification.json
+            dist/rust-native-verification.json
+            dist/rust-build.json
+            dist/rust-dependency-sources.zip
+            dist/rust-runtime-extraction.txt
 
       - name: Publish GitHub Release
         if: steps.refs.outputs.release_tag != ''

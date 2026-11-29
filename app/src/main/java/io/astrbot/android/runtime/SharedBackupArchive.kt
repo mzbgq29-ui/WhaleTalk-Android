@@ -3,6 +3,7 @@ package io.astrbot.android.runtime
 import io.astrbot.android.checkLocalized
 import io.astrbot.android.requireLocalized
 import io.astrbot.android.core.SharedBackupPolicy
+import io.astrbot.android.core.NativeFiles
 import android.system.Os
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -10,7 +11,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.*
 import java.nio.file.*
-import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipEntry
@@ -213,55 +213,24 @@ internal class SharedBackupArchive {
 
     private suspend fun scan(root: File): List<Entry> {
         requireLocalized(root.isDirectory && !Files.isSymbolicLink(root.toPath())) { "数据目录无效" }
-        val coroutine = currentCoroutineContext()
-        val entries = mutableListOf<Entry>()
-        val buffer = ByteArray(COPY_BUFFER_SIZE)
-        val base = root.toPath()
-        var total = 0L
-        fun add(entry: Entry) {
-            checkEntryCount(entries.size + 1)
-            entries += entry
-        }
         SharedBackupPolicy.SCOPES.forEach { scope ->
             val path = File(root, scope).toPath()
-            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-                if (SharedBackupPolicy.retain(scope)) add(Entry(scope, "directory"))
-                return@forEach
+            requireLocalized(!Files.exists(path, LinkOption.NOFOLLOW_LINKS) || Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+                "备份范围必须是真实目录"
             }
-            requireLocalized(Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) { "备份范围必须是真实目录" }
-            Files.walkFileTree(path, object : SimpleFileVisitor<Path>() {
-                override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                    coroutine.ensureActive()
-                    val name = base.relativize(dir).toString()
-                    if (SharedBackupPolicy.excluded(name)) return FileVisitResult.SKIP_SUBTREE
-                    if (SharedBackupPolicy.included(name)) add(Entry(name, "directory"))
-                    return FileVisitResult.CONTINUE
-                }
-                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                    coroutine.ensureActive()
-                    val name = base.relativize(file).toString()
-                    if (!SharedBackupPolicy.retain(name)) return FileVisitResult.CONTINUE
-                    when {
-                        attrs.isRegularFile -> {
-                            requireLocalized(attrs.size() <= MAX_FILE) { "共享备份中的单个文件过大" }
-                            total += attrs.size()
-                            requireLocalized(total <= MAX_UNPACKED) { "共享备份解开后超过限制" }
-                            val hash = file.toFile().inputStream().use { copy(it, null, attrs.size(), buffer, coroutine) }
-                            add(Entry(name, "file", attrs.size(), hash, Os.lstat(file.toString()).st_mode and 64 != 0))
-                        }
-                        attrs.isSymbolicLink -> {
-                            val target = Files.readSymbolicLink(file).toString()
-                            if (validLink(name, target)) {
-                                add(Entry(name, "symlink", target = target))
-                            }
-                        }
-                        else -> error("数据中包含无法备份的特殊文件")
-                    }
-                    return FileVisitResult.CONTINUE
-                }
-            })
         }
-        return entries.sortedBy { it.name }
+        val entries = ArrayList<Entry>()
+        NativeFiles.scanBatches(root, NativeFiles.SHARED) { json ->
+            val array = JSONArray(json)
+            for (index in 0 until array.length()) {
+                val value = array.getJSONObject(index)
+                entries += Entry(value.getString("name"), value.getString("kind"), value.getLong("bytes"),
+                    value.getString("sha256"), value.getBoolean("executable"), value.getString("target"))
+            }
+        }
+        checkEntryCount(entries.size)
+        validate(entries)
+        return entries
     }
 
     private fun checkEntryCount(count: Int) {

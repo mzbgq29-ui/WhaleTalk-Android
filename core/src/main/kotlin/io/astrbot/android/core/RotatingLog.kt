@@ -29,10 +29,8 @@ class RotatingLog(private val directory: File, private val name: String,
         require(lines in 1..1000)
         val file = File(directory, "$name.log")
         if (!file.exists()) return "暂无日志"
-        val tail = ArrayDeque<String>()
-        file.useLines { source -> source.forEach { line -> tail.addLast(line); if (tail.size > lines) tail.removeFirst() } }
         // Existing files may predate normalization or the current redaction rules.
-        return SecretRedactor.redact(tail.joinToString("\n"))
+        return SecretRedactor.redact(NativeLogs.tail(file, lines))
     }
 
     /** Oldest archive first; reapply redaction to files produced by an older application. */

@@ -41,6 +41,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import io.astrbot.android.runtime.DesktopRepository
 import kotlin.math.roundToInt
 
@@ -93,38 +94,55 @@ import kotlin.math.roundToInt
     LaunchedEffect(Unit) {
         accounts = withContext(Dispatchers.IO) { QqKnownAccounts.list(context) }
     }
-    LaunchedEffect(client) {
+    LaunchedEffect(lifecycle, client) {
         qrSearchStarted = 0L
-        while (true) {
-            val frame = client.state.value.bitmap
-            if (frame != null) {
-                val width = frame.width
-                val height = frame.height
-                val pixels = IntArray(width * height)
-                frame.getPixels(pixels, 0, width, 0, 0, width, height)
-                val inspection = withContext(Dispatchers.Default) { QqLoginQr.inspect(width, height, pixels) }
-                val now = System.currentTimeMillis()
-                qrNow = now
-                if (qrSearchStarted == 0L) qrSearchStarted = now
-                if (inspection.located) {
-                    if (inspection.contentHash != qrHash || qrImage == null) {
-                        qrHash = inspection.contentHash
-                        qrPayload = inspection.payload
-                        qrFirstSeen = now
-                        val previous = qrImage
-                        qrImage = withContext(Dispatchers.Default) { QqLoginQr.displayBitmap(inspection) }
-                        previous?.recycle()
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // Published frames are immutable. A static VNC screen needs only one QR inspection.
+            var inspectedFrame: android.graphics.Bitmap? = null
+            var located = false
+            var pixels = IntArray(0)
+            while (true) {
+                val frame = client.state.value.bitmap
+                if (frame != null) {
+                    if (frame !== inspectedFrame) {
+                        val inspection = withContext(Dispatchers.Default) {
+                            val width = frame.width
+                            val height = frame.height
+                            if (pixels.size != width * height) pixels = IntArray(width * height)
+                            frame.getPixels(pixels, 0, width, 0, 0, width, height)
+                            QqLoginQr.inspect(width, height, pixels)
+                        }
+                        inspectedFrame = frame
+                        located = inspection.located
+                        if (located && (inspection.contentHash != qrHash || qrImage == null)) {
+                            val image = withContext(Dispatchers.Default) { QqLoginQr.displayBitmap(inspection) }
+                            qrHash = inspection.contentHash
+                            qrPayload = inspection.payload
+                            qrFirstSeen = System.currentTimeMillis()
+                            // Compose may still render the previous image; let its owner release it.
+                            qrImage = image
+                        }
                     }
-                    qrLastSeen = now
+                    val now = System.currentTimeMillis()
+                    qrNow = now
+                    if (qrSearchStarted == 0L) qrSearchStarted = now
+                    // A cached static QR remains visible without decoding it again. A new frame
+                    // without a QR, or a disconnected client, must still age out the old result.
+                    if (located) qrLastSeen = now
+                } else {
+                    inspectedFrame = null
+                    located = false
                 }
+                kotlinx.coroutines.delay(600)
             }
-            kotlinx.coroutines.delay(600)
         }
     }
-    LaunchedEffect(qrImage != null) {
-        while (true) {
-            qrNow = System.currentTimeMillis()
-            kotlinx.coroutines.delay(1000)
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                qrNow = System.currentTimeMillis()
+                kotlinx.coroutines.delay(1000)
+            }
         }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -4,6 +4,7 @@ package io.astrbot.android
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import io.astrbot.android.core.NativeImage
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -79,11 +80,12 @@ internal object QqLoginQr {
     }
 
     fun inspect(width: Int, height: Int, pixels: IntArray): QrInspection {
-        if (width <= 0 || height <= 0 || pixels.size < width * height) return QrInspection()
-        val bounds = locate(width, height, pixels)
+        if (!validPixels(width, height, pixels)) return QrInspection()
+        val analysis = NativeImage.analyzeQr(width, height, pixels)
+        val bounds = analysis.takeIf { it.located }?.let { QrBounds(it.left, it.top, it.right, it.bottom) }
         val payload = decodeBest(width, height, pixels, bounds)?.takeIf(::isLikelyLoginPayload)
         val displaySource = bounds ?: payload?.let { QrBounds(0, 0, width - 1, height - 1) }
-        val hash = if (displaySource != null) hashRegion(width, height, pixels, displaySource) else hashFrame(width, height, pixels)
+        val hash = analysis.contentHash
         val display = when {
             !payload.isNullOrEmpty() -> {
                 val edge = DISPLAY_EDGE
@@ -132,7 +134,7 @@ internal object QqLoginQr {
     }
 
     fun decodeArgb(width: Int, height: Int, pixels: IntArray): String? {
-        if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+        if (!validPixels(width, height, pixels)) return null
         val source = RGBLuminanceSource(width, height, pixels)
         val hints = mapOf(
             DecodeHintType.TRY_HARDER to true,
@@ -151,105 +153,13 @@ internal object QqLoginQr {
     }
 
     fun locate(width: Int, height: Int, pixels: IntArray): QrBounds? {
-        if (width < 32 || height < 32 || pixels.size < width * height) return null
-        val cell = (minOf(width, height) / 90).coerceIn(4, 8)
-        val columns = (width + cell - 1) / cell
-        val rows = (height + cell - 1) / cell
-        val luminance = IntArray(width * height)
-        var litCount = 0
-        var litSum = 0L
-        for (i in 0 until width * height) {
-            val value = luminanceOf(pixels[i])
-            luminance[i] = value
-            if (value >= 40) { litCount++; litSum += value }
-        }
-        if (litCount < 64) return null
-        val median = percentile(luminance, width, height, 50)
-        val whiteThr = if (median >= 248) (median - 8).coerceAtLeast(230) else maxOf(248, median + 8)
-        val mask = BooleanArray(columns * rows)
-        for (cy in 0 until rows) {
-            val y0 = cy * cell
-            val y1 = minOf(height, y0 + cell)
-            for (cx in 0 until columns) {
-                val x0 = cx * cell
-                val x1 = minOf(width, x0 + cell)
-                var white = 0
-                val total = (y1 - y0) * (x1 - x0)
-                for (y in y0 until y1) {
-                    val row = y * width
-                    for (x in x0 until x1) if (luminance[row + x] >= whiteThr) white++
-                }
-                mask[cy * columns + cx] = white * 100 >= total * 15
-            }
-        }
-        var best: QrBounds? = null
-        var bestScore = 0.0
-        val seen = BooleanArray(columns * rows)
-        val stackX = IntArray(columns * rows)
-        val stackY = IntArray(columns * rows)
-        for (startY in 0 until rows) {
-            for (startX in 0 until columns) {
-                val start = startY * columns + startX
-                if (!mask[start] || seen[start]) continue
-                var minX = startX
-                var maxX = startX
-                var minY = startY
-                var maxY = startY
-                var area = 0
-                stackX[0] = startX
-                stackY[0] = startY
-                seen[start] = true
-                var sp = 1
-                while (sp > 0) {
-                    sp--
-                    val cx = stackX[sp]
-                    val cy = stackY[sp]
-                    area++
-                    if (cx < minX) minX = cx
-                    if (cx > maxX) maxX = cx
-                    if (cy < minY) minY = cy
-                    if (cy > maxY) maxY = cy
-                    fun visit(nx: Int, ny: Int) {
-                        if (nx !in 0 until columns || ny !in 0 until rows) return
-                        val index = ny * columns + nx
-                        if (!mask[index] || seen[index]) return
-                        seen[index] = true
-                        stackX[sp] = nx
-                        stackY[sp] = ny
-                        sp++
-                    }
-                    visit(cx + 1, cy); visit(cx - 1, cy); visit(cx, cy + 1); visit(cx, cy - 1)
-                }
-                if (area < 8) continue
-                val boxW = maxX - minX + 1
-                val boxH = maxY - minY + 1
-                val aspect = maxOf(boxW, boxH).toDouble() / minOf(boxW, boxH)
-                if (aspect > 1.6) continue
-                val left = minX * cell
-                val top = minY * cell
-                val right = minOf(width - 1, (maxX + 1) * cell - 1)
-                val bottom = minOf(height - 1, (maxY + 1) * cell - 1)
-                if (minOf(right - left + 1, bottom - top + 1) < minOf(width, height) / 8 &&
-                    minOf(right - left + 1, bottom - top + 1) < 96) continue
-                val fill = area.toDouble() / (boxW * boxH)
-                val variance = regionVariance(luminance, width, left, top, right, bottom)
-                if (variance < 200) continue
-                val square = when {
-                    aspect <= 1.2 -> 1.0
-                    aspect <= 1.45 -> 0.6
-                    else -> 0.25
-                }
-                val fillScore = if (fill >= 0.4) 1.0 else 0.5
-                val score = area * square * fillScore
-                if (score > bestScore) {
-                    bestScore = score
-                    val pad = maxOf(4, (maxOf(right - left + 1, bottom - top + 1) * 0.03).toInt())
-                    best = QrBounds(left, top, right, bottom).padded(pad, width, height)
-                }
-            }
-        }
-        return best
+        if (width < 32 || height < 32 || !validPixels(width, height, pixels)) return null
+        return NativeImage.analyzeQr(width, height, pixels).takeIf { it.located }
+            ?.let { QrBounds(it.left, it.top, it.right, it.bottom) }
     }
+
+    private fun validPixels(width: Int, height: Int, pixels: IntArray): Boolean =
+        width > 0 && height > 0 && width.toLong() * height <= pixels.size
 
     private fun decodeBest(width: Int, height: Int, pixels: IntArray, bounds: QrBounds?): String? {
         if (bounds != null) {
@@ -284,15 +194,9 @@ internal object QqLoginQr {
         return null
     }
 
-    private fun extract(width: Int, height: Int, pixels: IntArray, bounds: QrBounds): IntArray {
-        val out = IntArray(bounds.width * bounds.height)
-        for (y in 0 until bounds.height) {
-            val src = (bounds.top + y) * width + bounds.left
-            val dst = y * bounds.width
-            pixels.copyInto(out, dst, src, src + bounds.width)
-        }
-        return out
-    }
+    private fun extract(width: Int, height: Int, pixels: IntArray, bounds: QrBounds): IntArray =
+        NativeImage.cropScale(width, height, pixels, bounds.left, bounds.top, bounds.width, bounds.height,
+            bounds.width, bounds.height)
 
     private fun enlarge(width: Int, height: Int, pixels: IntArray, bounds: QrBounds, target: Int): Triple<Int, Int, IntArray> {
         val margin = 16
@@ -300,102 +204,14 @@ internal object QqLoginQr {
         val scale = inner.toDouble() / maxOf(bounds.width, bounds.height)
         val dw = (bounds.width * scale).toInt().coerceAtLeast(1)
         val dh = (bounds.height * scale).toInt().coerceAtLeast(1)
-        val outW = dw + margin * 2
-        val outH = dh + margin * 2
-        val out = IntArray(outW * outH) { Color.WHITE }
-        val crop = extract(width, height, pixels, bounds)
-        for (y in 0 until dh) {
-            val sy = y * bounds.height / dh
-            val dst = (y + margin) * outW + margin
-            for (x in 0 until dw) {
-                val sx = x * bounds.width / dw
-                out[dst + x] = crop[sy * bounds.width + sx]
-            }
-        }
-        return Triple(outW, outH, out)
+        val output = NativeImage.cropScale(width, height, pixels, bounds.left, bounds.top, bounds.width, bounds.height,
+            dw, dh, margin)
+        return Triple(dw + margin * 2, dh + margin * 2, output)
     }
 
-    private fun scaleNearest(width: Int, height: Int, pixels: IntArray, factor: Int): IntArray {
-        val nw = width * factor
-        val nh = height * factor
-        val out = IntArray(nw * nh)
-        for (y in 0 until nh) {
-            val sy = y / factor
-            val src = sy * width
-            val dst = y * nw
-            for (x in 0 until nw) out[dst + x] = pixels[src + x / factor]
-        }
-        return out
-    }
+    private fun scaleNearest(width: Int, height: Int, pixels: IntArray, factor: Int): IntArray =
+        scaleNearestTo(width, height, pixels, width * factor, height * factor)
 
-    private fun scaleNearestTo(width: Int, height: Int, pixels: IntArray, newWidth: Int, newHeight: Int): IntArray {
-        val out = IntArray(newWidth * newHeight)
-        for (y in 0 until newHeight) {
-            val sy = y * height / newHeight
-            val src = sy * width
-            val dst = y * newWidth
-            for (x in 0 until newWidth) out[dst + x] = pixels[src + x * width / newWidth]
-        }
-        return out
-    }
-
-    private fun hashRegion(width: Int, height: Int, pixels: IntArray, bounds: QrBounds): Long {
-        var hash = 0x9e3779b97f4a7c15uL xor bounds.width.toULong() xor (bounds.height.toULong() shl 16)
-        val sample = 32
-        for (y in 0 until sample) {
-            val sy = bounds.top + y * bounds.height / sample
-            for (x in 0 until sample) {
-                val sx = bounds.left + x * bounds.width / sample
-                val lum = luminanceOf(pixels[sy * width + sx]).toULong()
-                hash = hash * 1099511628211uL xor lum
-            }
-        }
-        return hash.toLong()
-    }
-
-    private fun hashFrame(width: Int, height: Int, pixels: IntArray): Long =
-        hashRegion(width, height, pixels, QrBounds(0, 0, width - 1, height - 1))
-
-    private fun regionVariance(luminance: IntArray, width: Int, left: Int, top: Int, right: Int, bottom: Int): Double {
-        var count = 0
-        var sum = 0.0
-        var sumSq = 0.0
-        var y = top
-        while (y <= bottom) {
-            val row = y * width
-            var x = left
-            while (x <= right) {
-                val value = luminance[row + x].toDouble()
-                sum += value
-                sumSq += value * value
-                count++
-                x += 2
-            }
-            y += 2
-        }
-        if (count < 8) return 0.0
-        val mean = sum / count
-        return sumSq / count - mean * mean
-    }
-
-    private fun percentile(luminance: IntArray, width: Int, height: Int, percent: Int): Int {
-        val step = maxOf(1, (width * height) / 80000)
-        val values = ArrayList<Int>(1 + width * height / step)
-        var index = 0
-        while (index < width * height) {
-            val value = luminance[index]
-            if (value >= 40) values.add(value)
-            index += step
-        }
-        if (values.isEmpty()) return 0
-        values.sort()
-        return values[((values.size - 1) * percent / 100).coerceIn(0, values.lastIndex)]
-    }
-
-    private fun luminanceOf(pixel: Int): Int {
-        val r = (pixel shr 16) and 255
-        val g = (pixel shr 8) and 255
-        val b = pixel and 255
-        return (r * 54 + g * 183 + b * 19) shr 8
-    }
+    private fun scaleNearestTo(width: Int, height: Int, pixels: IntArray, newWidth: Int, newHeight: Int): IntArray =
+        NativeImage.cropScale(width, height, pixels, 0, 0, width, height, newWidth, newHeight)
 }

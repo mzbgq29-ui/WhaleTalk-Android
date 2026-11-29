@@ -53,3 +53,6 @@ docs/internal/
 
 # Device logs and local validation reports stay outside the public repository.
 /validation/
+
+# Rust output is produced on GitHub runners, never checked in as a prebuilt.
+/native/rust/target/
