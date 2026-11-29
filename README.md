@@ -61,6 +61,7 @@
 | [常见问题与排障](docs/TROUBLESHOOTING.md) | QQ 在线但不回复、模型连接异常、环境准备失败排查 |
 | [更新日志](docs/CHANGELOG.md) | 各版本功能迭代与变更记录 |
 | [源码构建与签名](docs/BUILD.md) | 开发环境配置、内置运行时打包、构建命令与签名验证 |
+| [Rust 迁移验证版](docs/Rust迁移.md) | 自研核心迁移范围、GitHub 云编译与模拟器验证 |
 | [消息通道说明](docs/消息通道.md) | 本机 OneBot IPC 通道发现与重连机制说明 |
 | [历史验证范围](VALIDATION.md) | 测试覆盖范围与真机/模拟器验证记录 |
 | [第三方依赖与许可](THIRD_PARTY.md) | 随包分发组件的开源许可与完整声明 |

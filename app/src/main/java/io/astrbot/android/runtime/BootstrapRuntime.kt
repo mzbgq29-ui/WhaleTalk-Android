@@ -264,9 +264,8 @@ class BootstrapRuntime(private val context: Context) {
     private suspend fun extract(assetBase: String, staging: File, expectedBytes: Long, progress: (String) -> Unit,
                                 image: String = "ubuntu.tar.bin", replace: Boolean = false,
                                 entriesText: Int = R.string.ui_extracting_ubuntu_entries) {
-        context.assets.open("$assetBase/$image").use { input ->
-            RuntimeArchiveExtractor.extract(input,staging,expectedBytes,progress,replace,entriesText)
-        }
+        RuntimeArchiveExtractor.extractAsset(context, "$assetBase/$image", staging, expectedBytes,
+            progress, replace, entriesText)
     }
 
     fun processBuilder(vararg command: String): ProcessBuilder = processBuilderAt(rootfs, *command)

@@ -12,14 +12,13 @@ import android.util.AtomicFile
 import io.astrbot.android.core.BackupCapacityPolicy
 import io.astrbot.android.core.BackupLimits
 import io.astrbot.android.core.SnapshotCapacity
+import io.astrbot.android.core.NativeFiles
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.nio.file.*
 import java.nio.file.attribute.BasicFileAttributes
-import java.security.MessageDigest
 import java.util.UUID
 
 data class BackupInfo(val id: String, val createdAt: Long, val kind: String, val bytes: Long,
@@ -294,87 +293,13 @@ class BackupRepository(private val filesDir: File, private val protectedIds: () 
 
     private suspend fun scan(directory: File): List<Entry> {
         requireLocalized(directory.isDirectory && !Files.isSymbolicLink(directory.toPath())) { AppText.get(R.string.ui_data_directory_is_missing_or_invalid) }
-        val entries = ArrayList<Entry>()
-        val coroutine = currentCoroutineContext()
-        // File visits are serial; reuse one buffer across the entire tree.
-        val buffer = ByteArray(128 * 1024)
-        val base = directory.toPath()
-        Files.walkFileTree(base, object : SimpleFileVisitor<Path>() {
-            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                coroutine.ensureActive()
-                if (dir != base) add(dir, "directory", 0, "", "")
-                return FileVisitResult.CONTINUE
-            }
-            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                coroutine.ensureActive()
-                when {
-                    attrs.isSymbolicLink -> add(file, "symlink", 0, "", Files.readSymbolicLink(file).toString())
-                    attrs.isRegularFile -> {
-                        val digest = MessageDigest.getInstance("SHA-256")
-                        file.toFile().inputStream().use { input ->
-                            while (true) {
-                                coroutine.ensureActive()
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                digest.update(buffer, 0, n)
-                            }
-                        }
-                        add(file, "file", attrs.size(), digest.digest().joinToString("") { "%02x".format(it) }, "")
-                    }
-                    else -> error(AppText.get(R.string.ui_data_contains_special_files_that_cannot_be_backed_up))
-                }
-                return FileVisitResult.CONTINUE
-            }
-            private fun add(path: Path, kind: String, size: Long, digest: String, target: String) {
-                requireLocalized(entries.size < 200_000) { AppText.get(R.string.ui_too_many_files_for_backup) }
-                entries += Entry(base.relativize(path).toString(), kind, size, digest,
-                    if (kind == "symlink") 0 else Os.lstat(path.toString()).st_mode and 511, target)
-            }
-        })
-        return entries.sortedBy { it.name }
+        val values = JSONArray(NativeFiles.scan(directory, NativeFiles.LOCAL))
+        return (0 until values.length()).map { Entry.parse(values.getJSONObject(it)) }
     }
 
     private suspend fun copyTree(source: File, destination: File) {
         check(!destination.exists())
-        val coroutine = currentCoroutineContext()
-        val buffer = ByteArray(128 * 1024)
-        val base = source.toPath()
-        val output = destination.toPath()
-        Files.walkFileTree(base, object : SimpleFileVisitor<Path>() {
-            private fun target(path: Path) = output.resolve(base.relativize(path))
-            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                coroutine.ensureActive()
-                Files.createDirectory(target(dir))
-                return FileVisitResult.CONTINUE
-            }
-            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                coroutine.ensureActive()
-                val target = target(file)
-                if (attrs.isSymbolicLink) Files.createSymbolicLink(target, Files.readSymbolicLink(file))
-                else {
-                    check(attrs.isRegularFile)
-                    file.toFile().inputStream().use { input ->
-                        FileOutputStream(target.toFile()).use { stream ->
-                            while (true) {
-                                coroutine.ensureActive()
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                stream.write(buffer, 0, n)
-                            }
-                            stream.fd.sync()
-                        }
-                    }
-                    Os.chmod(target.toString(), Os.lstat(file.toString()).st_mode and 511)
-                }
-                return FileVisitResult.CONTINUE
-            }
-            override fun postVisitDirectory(dir: Path, exc: java.io.IOException?): FileVisitResult {
-                if (exc != null) throw exc
-                Os.chmod(target(dir).toString(), Os.lstat(dir.toString()).st_mode and 511)
-                syncDirectory(target(dir).toFile())
-                return FileVisitResult.CONTINUE
-            }
-        })
+        NativeFiles.copyTree(source, destination)
     }
 
     private fun move(source: File, destination: File) {

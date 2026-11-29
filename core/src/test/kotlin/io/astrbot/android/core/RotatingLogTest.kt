@@ -79,4 +79,20 @@ class RotatingLogTest {
             }
         } finally { directory.deleteRecursively() }
     }
+
+    @Test fun nativeTailRetainsJavaMalformedUtf8DecodingAndWholeLineRedaction() {
+        val directory = Files.createTempDirectory("log-tail-malformed").toFile()
+        try {
+            val log = RotatingLog(directory, "manager")
+            val file = File(directory, "manager.log")
+            file.writeBytes("older\npassword: private-".toByteArray() +
+                byteArrayOf(0xff.toByte(), 0xed.toByte(), 0xa0.toByte(), 0x80.toByte()) +
+                "\r\n末尾".toByteArray() + byteArrayOf(0xf0.toByte(), 0x9f.toByte()) + "\n".toByteArray())
+            for (count in listOf(1, 2, 3, 160)) {
+                val actual = log.tail(count)
+                assertEquals(reference(file, count), actual)
+                assertFalse(actual.contains("private-"))
+            }
+        } finally { directory.deleteRecursively() }
+    }
 }

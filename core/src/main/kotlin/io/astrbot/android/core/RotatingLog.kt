@@ -1,7 +1,6 @@
 package io.astrbot.android.core
 
 import java.io.File
-import java.io.FileInputStream
 import java.io.Writer
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
@@ -30,48 +29,8 @@ class RotatingLog(private val directory: File, private val name: String,
         require(lines in 1..1000)
         val file = File(directory, "$name.log")
         if (!file.exists()) return "暂无日志"
-        val tail = ArrayDeque<String>()
-        FileInputStream(file).use { input ->
-            input.channel.position(tailOffset(input, lines))
-            input.bufferedReader(Charsets.UTF_8).useLines { source ->
-                source.forEach { line -> tail.addLast(line); if (tail.size > lines) tail.removeFirst() }
-            }
-        }
         // Existing files may predate normalization or the current redaction rules.
-        return SecretRedactor.redact(tail.joinToString("\n"))
-    }
-
-    /** Locate complete lines before decoding, so UTF-8 and credential labels are never cut. */
-    private fun tailOffset(input: FileInputStream, lines: Int): Long {
-        val length = input.channel.size()
-        val buffer = ByteArray(8192)
-        var position = length
-        var separators = 0
-        var followedByLf = false
-        while (position > 0) {
-            val count = minOf(position, buffer.size.toLong()).toInt()
-            position -= count
-            input.channel.position(position)
-            var read = 0
-            while (read < count) {
-                val size = input.read(buffer, read, count - read)
-                // An external truncation invalidates offsets; read the current file normally.
-                if (size < 0) return 0
-                read += size
-            }
-            for (index in count - 1 downTo 0) {
-                val value = buffer[index].toInt()
-                if (value == 13 && followedByLf) {
-                    followedByLf = false
-                    continue
-                }
-                followedByLf = value == 10
-                if ((value == 10 || value == 13) && position + index != length - 1) {
-                    if (++separators == lines) return position + index + 1
-                }
-            }
-        }
-        return 0
+        return SecretRedactor.redact(NativeLogs.tail(file, lines))
     }
 
     /** Oldest archive first; reapply redaction to files produced by an older application. */

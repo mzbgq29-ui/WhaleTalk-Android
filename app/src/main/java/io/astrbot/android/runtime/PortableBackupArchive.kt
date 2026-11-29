@@ -7,6 +7,7 @@ import io.astrbot.android.AppText
 import io.astrbot.android.R
 
 import android.system.Os
+import io.astrbot.android.core.NativeFiles
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
@@ -32,7 +33,7 @@ internal class PortableBackupArchive {
 
     suspend fun write(source: File, destination: File, versions: RuntimeVersions): PortableBackupInfo {
         val buffer = ByteArray(COPY_BUFFER_SIZE)
-        val entries = scan(source, buffer)
+        val entries = scan(source)
         val manifest = JSONObject().put("schema", 2).put("format", FORMAT).put("id", UUID.randomUUID().toString())
             .put("createdAt", System.currentTimeMillis()).put("versions", versions.json())
             .put("scopes", JSONArray(SCOPES)).put("qqSessionsIncluded", false)
@@ -73,7 +74,7 @@ internal class PortableBackupArchive {
                     zip.finish(); zip.flush(); raw.fd.sync()
                 }
             }
-            checkLocalized(scan(source, buffer) == entries) { AppText.get(R.string.ui_data_changed_during_portable_backup_no_backup_was_created) }
+            checkLocalized(scan(source) == entries) { AppText.get(R.string.ui_data_changed_during_portable_backup_no_backup_was_created) }
             return info(manifest)
         } catch (failure: Throwable) { destination.delete(); throw failure }
     }
@@ -222,47 +223,24 @@ internal class PortableBackupArchive {
         requireLocalized(bytes <= MAX_UNPACKED) { AppText.get(R.string.ui_extracted_portable_backup_exceeds_the_8_gib_limit) }
     }
 
-    private suspend fun scan(root: File, buffer: ByteArray = ByteArray(COPY_BUFFER_SIZE)): List<Entry> {
+    private suspend fun scan(root: File): List<Entry> {
         requireLocalized(!Files.isSymbolicLink(root.toPath())) { AppText.get(R.string.ui_portable_backup_root_cannot_be_a_link) }
-        val coroutine = currentCoroutineContext()
-        val entries = mutableListOf<Entry>()
-        var totalBytes = 0L
-        val base = root.toPath()
         val qqState = File(root, "snowluma")
         requireLocalized(!Files.isSymbolicLink(qqState.toPath()) && (!qqState.exists() || qqState.isDirectory)) { AppText.get(R.string.ui_unexpected_snowluma_configuration_parent_directory) }
         SCOPES.forEach { scope ->
             val path = File(root, scope).toPath()
-            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) entries += Entry(scope, "directory")
-            else {
-                requireLocalized(Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) { AppText.get(R.string.ui_portable_backup_scope_roots_must_be_real_directories) }
-                Files.walkFileTree(path, object : SimpleFileVisitor<Path>() {
-                    override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                        add(Entry(base.relativize(dir).toString(), "directory")); return FileVisitResult.CONTINUE
-                    }
-                    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                        val name = base.relativize(file).toString()
-                        when {
-                            attrs.isRegularFile -> {
-                                requireLocalized(attrs.size() <= MAX_FILE) { AppText.get(R.string.ui_portable_backup_file_exceeds_the_2_gib_limit) }
-                                totalBytes += attrs.size()
-                                requireLocalized(totalBytes <= MAX_UNPACKED) { AppText.get(R.string.ui_extracted_portable_backup_exceeds_the_8_gib_limit) }
-                                val hash = file.toFile().inputStream().use { copyBlocking(it, null, attrs.size(), buffer, coroutine) }
-                                add(Entry(name, "file", attrs.size(), hash, Os.lstat(file.toString()).st_mode and 64 != 0))
-                            }
-                            attrs.isSymbolicLink -> add(Entry(name, "symlink", target = Files.readSymbolicLink(file).toString()))
-                            else -> error(AppText.get(R.string.ui_portable_backup_contains_unsupported_special_files))
-                        }
-                        return FileVisitResult.CONTINUE
-                    }
-                    private fun add(entry: Entry) {
-                        coroutine.ensureActive()
-                        requireLocalized(entries.size < MAX_ENTRIES) { AppText.get(R.string.ui_portable_backup_supports_up_to_50_000_entries) }
-                        entries += entry
-                    }
-                })
+            requireLocalized(!Files.exists(path, LinkOption.NOFOLLOW_LINKS) || Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+                AppText.get(R.string.ui_portable_backup_scope_roots_must_be_real_directories)
             }
         }
-        val sorted = entries.sortedBy { it.name }
+        // One JNI operation traverses and hashes the complete task; the manifest policy
+        // remains checked here so existing archive formats and restore rules stay exact.
+        val array = JSONArray(NativeFiles.scan(root, NativeFiles.PORTABLE))
+        val sorted = (0 until array.length()).map { index ->
+            val value = array.getJSONObject(index)
+            Entry(value.getString("name"), value.getString("kind"), value.getLong("bytes"),
+                value.getString("sha256"), value.getBoolean("executable"), value.getString("target"))
+        }
         validate(sorted)
         // Links are validated lexically above and against the actual tree without reading targets.
         sorted.filter { it.kind == "symlink" }.forEach {

@@ -1,5 +1,17 @@
 # 源码构建
 
+## Rust 迁移分支的云构建
+
+本分支必须同时构建 `native/rust` 原生库。推荐直接使用 GitHub Actions：
+`Source checks` 完成 Rust、Kotlin 和 Android 模拟器验证；`Release APK` 手动运行时
+指定本分支或提交，`release_tag` 留空，即可生成带原签名的完整 ARM64 测试包。
+编译器、SDK、NDK 和安卓模拟器均在云端 Runner 安装和运行。
+工具链、JNI 目录与依赖材料详见 [Rust 迁移](Rust迁移.md)。
+
+以下为既有运行资源及签名的准备方式。直接执行 Gradle 前，须按迁移说明先在构建机
+生成 `native/rust/target/android-jni` 和 `android-assets`，并为 JVM 测试设置
+`WHALETALK_NATIVE_HOST_DIR`；缺少 Rust 库会使构建明确失败。
+
 ## 准备
 
 安装 JDK 21、Android SDK Platform 35、Build Tools 35.0.0 和 Python 3；项目使用 Gradle Wrapper 8.11.1。仓库包含应用源码、锁文件、构建脚本及许可材料；完整运行镜像、QQ 与 SnowLuma 的专有二进制依赖不作为源码提供。

@@ -34,18 +34,18 @@ FIXED_RUNTIME = {
 }
 SOURCE_ROOT_FILES = {
     ".gitignore", ".gitattributes", ".github/workflows/ci.yml", ".github/CODEOWNERS",
-    ".github/workflows/renew-updates.yml", "runtime/update-public-key.der",
+    ".github/workflows/renew-updates.yml", ".github/workflows/release.yml", "runtime/update-public-key.der",
     "app/src/main/res/drawable-nodpi/logo_napcat.webp",
     "app/src/main/res/drawable-nodpi/app_logo.webp",
     "app/src/main/assets/terminal/vendor/xterm-LICENSE",
     "app/src/main/assets/terminal/vendor/addon-fit-LICENSE",
     "app/src/main/assets/runtime/desktop/guest-compat",
     *{f"app/src/main/res/mipmap-{density}/ic_launcher.png" for density in ("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")},
-    "README.md", "LICENSE",
+    "README.md", "LICENSE", "rust-toolchain.toml", "native/rust/Cargo.toml", "native/rust/Cargo.lock",
     "build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradlew", "gradlew.bat", "build.bat",
 }
 SOURCE_EXTENSIONS = {
-    ".kt", ".kts", ".java", ".aidl", ".xml", ".py", ".c", ".h", ".sh", ".js",
+    ".kt", ".kts", ".java", ".aidl", ".xml", ".py", ".c", ".h", ".sh", ".js", ".rs",
     ".json", ".yaml", ".yml", ".txt", ".md", ".properties", ".ps1", ".html", ".css",
 }
 
@@ -340,7 +340,7 @@ def manager_source_paths(root: Path) -> list[Path]:
         # Traverse only named source roots. Unknown future roots are excluded by default.
         directories[:] = sorted(d for d in directories if (
             (len(relative.parts) > 0 or d in {"app", "core", "docs", "tools", "native", "runtime", "gradle", ".github"})
-            and d not in {"build", ".cache", ".gradle", ".git", "__pycache__", "node_modules",
+            and d not in {"build", "target", ".cache", ".gradle", ".git", "__pycache__", "node_modules",
                           "jniLibs", "bundles", "apk-assets", "distribution-assets", "work"}
             and not (relative.as_posix() == "app/src/main/assets" and d == "bootstrap")
             and not (relative.as_posix() == "app/src" and d in {"androidTest", "test", "debug"})

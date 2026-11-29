@@ -121,6 +121,12 @@ android {
         sourceSets.getByName("main").assets.srcDir(file(it))
     }
     nativeLibs?.let { sourceSets.getByName("main").jniLibs.setSrcDirs(listOf(it)) }
+    sourceSets.getByName("main").jniLibs.srcDir(
+        providers.gradleProperty("rustNativeLibsDir").getOrElse("../native/rust/target/android-jni")
+    )
+    sourceSets.getByName("main").assets.srcDir(
+        providers.gradleProperty("rustAssetsDir").getOrElse("../native/rust/target/android-assets")
+    )
     // An explicit development build may trust a local HTTPS fixture. Release never includes it.
     providers.gradleProperty("onlineVerificationResources").orNull?.let {
         sourceSets.getByName("debug").res.srcDir(file(it))
@@ -132,6 +138,11 @@ android {
 
 tasks.named("preBuild").configure {
     doLast {
+        val rustDirectory = file(providers.gradleProperty("rustNativeLibsDir").getOrElse("../native/rust/target/android-jni"))
+        val requiredAbis = if (bundledRuntime) listOf("arm64-v8a") else listOf("arm64-v8a", "x86_64")
+        check(requiredAbis.all { rustDirectory.resolve("$it/libwhaletalk_core.so").isFile }) {
+            "Build the required Rust kernels in GitHub Actions before building the APK"
+        }
         val lock = groovy.json.JsonSlurper().parse(rootProject.file("runtime/terminal-assets.lock.json")) as Map<*, *>
         for (pkg in lock["packages"] as List<*>) for (entry in (pkg as Map<*, *>)["files"] as List<*>) {
             val item = entry as Map<*, *>
@@ -256,6 +267,12 @@ tasks.register("collectReleaseDependencyMetadata") {
         }.sorted()
         target.resolve("poms.tsv").writeText(poms.joinToString("\n", postfix = "\n"))
         println("Recorded ${records.size} release artifacts, ${sources.size} source results and ${poms.size} POM results in $target")
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    providers.environmentVariable("WHALETALK_NATIVE_HOST_DIR").orNull?.let {
+        systemProperty("java.library.path", it)
     }
 }
 
