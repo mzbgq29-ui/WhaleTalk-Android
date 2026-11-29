@@ -1,24 +1,37 @@
 package io.astrbot.android.runtime
 
 import android.app.Application
+import android.system.Os
+import android.system.OsConstants
+import io.astrbot.android.AppText
 import io.astrbot.android.readFishLetters
 import java.io.File
+import java.io.FileDescriptor
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [34], application = Application::class, shadows = [WorkbenchPluginUpgradeTest.DirectorySync::class])
 class WorkbenchPluginUpgradeTest {
     private val context get() = RuntimeEnvironment.getApplication()
     private val plugin get() = File(context.filesDir, "persistent/astrbot/data/plugins/astrbot_plugin_whaletalk_workbench")
     private val marker get() = File(plugin, ".android-manager-owned.json")
     private val legacy = listOf("main.py", "tasks.py", "bili.py", "metadata.yaml")
+
+    @Before fun setUpAppText() {
+        AppText.initialize(context)
+    }
 
     @Test fun upgradesV190MarkerAndPreservesWorkbenchState() {
         installLegacy()
@@ -101,6 +114,29 @@ class WorkbenchPluginUpgradeTest {
             assertEquals(sha(asset(name)), installed.getString(name))
         }
         assertFalse(installed.has("pending"))
+    }
+
+    // Robolectric normally uses RandomAccessFile for Os.open, which rejects directories.
+    @Implements(Os::class)
+    class DirectorySync {
+        companion object {
+            private val openFiles = mutableMapOf<FileDescriptor, FileChannel>()
+
+            @Implementation @JvmStatic fun open(path: String, flags: Int, mode: Int): FileDescriptor {
+                check(flags == OsConstants.O_RDONLY && mode == 0)
+                return FileDescriptor().also {
+                    openFiles[it] = FileChannel.open(File(path).toPath(), StandardOpenOption.READ)
+                }
+            }
+
+            @Implementation @JvmStatic fun fsync(descriptor: FileDescriptor) {
+                openFiles.getValue(descriptor).force(true)
+            }
+
+            @Implementation @JvmStatic fun close(descriptor: FileDescriptor) {
+                checkNotNull(openFiles.remove(descriptor)).close()
+            }
+        }
     }
 
     private fun asset(name: String) = context.assets.open("workbench/$name").use { it.readBytes() }
