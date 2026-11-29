@@ -1,6 +1,9 @@
 package io.astrbot.android
 
 import android.app.Application
+import android.view.View
+import androidx.core.view.drawToBitmap
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
@@ -10,9 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -35,7 +36,9 @@ class LiquidDockTest {
 
     @Test fun lensMovesOverContentBeforeReleaseCommitsTab() {
         val selections = mutableListOf<Int>()
+        lateinit var surface: View
         rule.setContent {
+            surface = LocalView.current
             var selected by remember { mutableStateOf(0) }
             BigFishTheme {
                 Box(Modifier.fillMaxWidth().testTag("dock")) {
@@ -46,18 +49,18 @@ class LiquidDockTest {
             }
         }
         val dock = rule.onNodeWithTag("dock")
-        val before = dock.captureToImage().toPixelMap()
+        val before = rule.runOnIdle { surface.drawToBitmap() }
         dock.performTouchInput {
             down(Offset(width * .15f, height * .45f))
             moveTo(Offset(width * .45f, height * .45f))
             moveTo(Offset(width * .65f, height * .45f))
         }
         rule.runOnIdle { assertTrue(selections.isEmpty()) }
-        val during = dock.captureToImage().toPixelMap()
+        val during = rule.runOnIdle { surface.drawToBitmap() }
         var changed = 0
         for (y in 0 until before.height) {
             for (x in before.width / 2 until before.width * 3 / 4) {
-                if (before[x, y] != during[x, y]) changed++
+                if (before.getPixel(x, y) != during.getPixel(x, y)) changed++
             }
         }
         assertTrue("The dragged lens must change the pixels at its destination", changed > 100)
