@@ -23,6 +23,18 @@ class Video:
     def url(self):
         return f"https://www.bilibili.com/video/{self.bvid}"
 
+    @property
+    def content_id(self):
+        return self.bvid
+
+    @property
+    def content_type(self):
+        return "video"
+
+    @property
+    def platform(self):
+        return "bilibili"
+
 
 class Bilibili:
     def __init__(self, session):
@@ -122,11 +134,15 @@ async def watch_video(seen):
     async with Bilibili.connect() as session:
         bili = Bilibili(session)
         candidates = await bili.popular()
-        video = next((item for item in candidates if item.bvid not in seen), candidates[0])
+        video = next((item for item in candidates if item.bvid not in seen), None)
+        if video is None:
+            from mcp.types import CallToolResult, TextContent
+            return None, CallToolResult(content=[TextContent(
+                type="text", text="当前这批 B 站热门视频都看过了，等榜单更新后再来逛吧。")])
         jpeg = await bili.snapshot(video)
     content = [TextContent(type="text", text=f"{video.title} · {video.author}\n{video.url}")]
     if jpeg:
         content.append(ImageContent(type="image", mimeType="image/jpeg", data=base64.b64encode(jpeg).decode()))
     else:
         content.append(TextContent(type="text", text="仅有标题与链接，未取得视频画面。"))
-    return video.bvid, CallToolResult(content=content)
+    return video, CallToolResult(content=content)

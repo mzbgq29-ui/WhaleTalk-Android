@@ -52,7 +52,7 @@ with zipfile.ZipFile(apk) as archive:
     assert metadata["sha256"] == json.loads((root/"runtime/desktop-packages.lock.json").read_text())["baseRuntimeSha256"]
     assert "napcat" not in metadata["components"]
     assert not any("napcat" in n.lower() for n in names), "Obsolete resource path in APK"
-    for filename in ("main.py", "bili.py", "tasks.py", "letters.py", "metadata.yaml"):
+    for filename in ("main.py", "bili.py", "douyin.py", "tasks.py", "letters.py", "metadata.yaml"):
         asset = f"assets/workbench/{filename}"
         assert archive.read(asset) == (root / "app/src/main" / asset).read_bytes(), asset
     library=json.loads(archive.read("assets/bigfish/persona-library.json"))

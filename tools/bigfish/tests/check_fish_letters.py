@@ -22,17 +22,18 @@ class ActionFailed(OneBotError):
 
 
 class BotEvent:
-    def __init__(self, id, owner="123456", private=True, admin=True, platform="qq", receipt=None):
+    def __init__(self, id, owner="123456", private=True, admin=True, platform="qq", receipt=None, message=None):
         self.message_obj = SimpleNamespace(message_id=id)
         self.unified_msg_origin = f"{platform}:FriendMessage:{owner}"
         self.owner, self.private, self.admin, self.platform = owner, private, admin, platform
         self.bot = SimpleNamespace(call_action=self.call_action)
         self.receipt = receipt
+        self.message = message or "鱼鱼，去 B 站逛逛，挑一条我会喜欢的"
         self.sent = []
         self.notices = []
         self.stopped = False
 
-    def get_message_str(self): return "鱼鱼，去 B 站逛逛，挑一条我会喜欢的"
+    def get_message_str(self): return self.message
     def get_sender_id(self): return self.owner
     def get_self_id(self): return "654321"
     def get_session_id(self): return self.owner
@@ -119,8 +120,12 @@ class Model:
         assert kwargs["contexts"][0]["content"] == "我喜欢海洋"
         prompt = kwargs["prompt"]
         if "只回复候选编号" in prompt:
-            assert "旧视频" not in prompt and 1 <= len(json.loads(prompt.partition("\n")[2])["候选"]) <= 5
+            choices = json.loads(prompt.partition("\n")[2])["候选"]
+            assert "旧视频" not in prompt and "旧话题" not in prompt and 1 <= len(choices) <= 5
             return SimpleNamespace(completion_text="2")
+        if "抖音热榜话题" in prompt:
+            assert not kwargs["image_urls"] and "不要声称看过" in prompt
+            return SimpleNamespace(completion_text="这个热榜话题让我想到你提过的海洋。")
         if kwargs["image_urls"]:
             assert kwargs["image_urls"][0].startswith("data:image/jpeg;base64,")
             return SimpleNamespace(completion_text="快照里有一大片蓝色，想起你喜欢海洋。")
@@ -130,6 +135,9 @@ class Model:
 
 async def check(root):
     main, bili = import_workbench()
+    douyin_globals = main.Douyin.popular.__globals__
+    douyin = SimpleNamespace(Douyin=main.Douyin, HotTopic=douyin_globals["HotTopic"], HOT_LIST=douyin_globals["HOT_LIST"])
+    await check_douyin_adapter(douyin)
     main.MANAGER = root
     (root / "bigfish-setup.json").write_text('{"owner":"123456"}')
     videos = [bili.Video(f"BV123456789{i}", title, author, i + 100)
@@ -164,15 +172,40 @@ async def check(root):
             self.requests.append(video.bvid)
             return self.picture
 
+    class FakeDouyin:
+        topics = [douyin.HotTopic(f"topic-{n}", title, n, 1000 - n)
+                  for n, title in enumerate(["旧话题", "潮间海岸", "蓝鲸影像", "鱼缸", "海风"], 1)]
+        limited = False
+
+        def __init__(self, session=None): pass
+        @classmethod
+        def connect(cls): return cls()
+        async def __aenter__(self): return self
+        async def __aexit__(self, *details): pass
+
+        async def popular(self):
+            if self.limited:
+                raise aiohttp.ClientResponseError(None, (), status=429)
+            return self.topics
+
     model = Model()
     plugin = main.WhaleWorkbench()
     plugin.context = model
-    with patch.object(main, "Bilibili", FakeBilibili):
+    legacy_history = root / "workbench" / "bilibili-history.json"
+    legacy_history.parent.mkdir(parents=True)
+    legacy_history.write_text(json.dumps([old.bvid]))
+    with patch.object(main, "Bilibili", FakeBilibili), patch.object(main, "Douyin", FakeDouyin):
         await plugin.initialize()
-        plugin.inbox.history.write_text(json.dumps([old.bvid]))
+        assert old.bvid in plugin.watch_history.seen("123456", "bilibili")
+        assert (legacy_history.parent / "bilibili-history.json.migrated").is_file()
+        plugin.watch_history.record("123456", "douyin", "topic-1")
         assert re.search(main.LETTER_REQUEST, BotEvent("a").get_message_str())
         assert re.search(main.LETTER_REQUEST, "/鱼鱼来信")
-        assert plugin.inbox.seen("123456") == {old.bvid}
+        assert re.search(main.LETTER_REQUEST, "鱼鱼，去抖音热榜逛逛")
+        assert plugin.inbox.seen("123456", "bilibili") == set()
+        assert plugin.watch_history.seen("123456", "bilibili") == {old.bvid}
+        assert plugin.watch_history.seen("123456", "douyin") == {"topic-1"}
+        assert plugin.watch_history.seen("111111", "bilibili") == set()
         assert not plugin.inbox.directory.exists()
         for event in (BotEvent("a", owner="111111"), BotEvent("a", private=False),
                       BotEvent("a", admin=False), BotEvent("a", platform="other")):
@@ -189,9 +222,24 @@ async def check(root):
         assert card["delivery"] == "sent"
         assert card["url"] in event.sent[0] and card["body"] in event.sent[0] and chosen.author in event.sent[0]
         assert FakeBilibili.requests == [chosen.bvid]
-        assert {old.bvid, chosen.bvid} <= plugin.inbox.seen("123456")
-        assert plugin.inbox.history.read_text() == json.dumps([old.bvid])
-        assert plugin.inbox.seen("111111") == {old.bvid}
+        assert chosen.bvid in plugin.inbox.seen("123456", "bilibili")
+        assert old.bvid in plugin.watch_history.seen("123456", "bilibili")
+        assert plugin.inbox.seen("111111", "bilibili") == set()
+
+        async def direct_bili(seen):
+            assert seen == {old.bvid, chosen.bvid}
+            return first, "B 站工具结果"
+        with patch.object(main, "watch_video", direct_bili):
+            assert await plugin.bilibili(BotEvent("watch-tool")) == "B 站工具结果"
+        assert first.bvid in plugin.watch_history.seen("123456", "bilibili")
+        assert await plugin.bilibili(BotEvent("watch-denied", admin=False)) == "仅限主人私聊或本机管理对话。"
+
+        async def direct_douyin(seen):
+            assert seen == {"topic-1"}
+            return "topic-2", "抖音工具结果"
+        with patch.object(main, "pick_topic", direct_douyin):
+            assert await plugin.douyin(BotEvent("douyin-tool")) == "抖音工具结果"
+        assert "topic-2" in plugin.watch_history.seen("123456", "douyin")
 
         def card_for(id):
             return plugin.inbox.get(main.request_key("qq", "654321", "123456", id))
@@ -229,6 +277,39 @@ async def check(root):
         (plugin.jobs.root / "cancel").write_text(json.loads(plugin.jobs.status.read_text())["id"])
         await asyncio.wait_for(handler, 2)
         assert card_for("5") is None and not stopped.sent and stopped.notices == ["已停止"]
+        FakeBilibili.pause = False
+        for video in videos:
+            plugin.watch_history.record("123456", "bilibili", video.bvid)
+        exhausted_bili = BotEvent("bili-all", message="鱼鱼，去 B 站逛逛")
+        await plugin.fish_letter(exhausted_bili)
+        assert card_for("bili-all") is None and "都看过了" in exhausted_bili.notices[0]
+
+        douyin_event = BotEvent("dy1", receipt={"message_id": 779}, message="鱼鱼，去抖音热榜逛逛，挑个话题")
+        await plugin.fish_letter(douyin_event)
+        topic_card = card_for("dy1")
+        selected_topic = FakeDouyin.topics[3]
+        assert topic_card["schema"] == 2 and topic_card["platform"] == "douyin"
+        assert topic_card["contentType"] == "hot_topic" and topic_card["topicId"] == selected_topic.topic_id
+        assert topic_card["contentId"] == selected_topic.topic_id and topic_card["visual"] == "trend_only"
+        assert not topic_card["thumbnail"] and topic_card["url"] == selected_topic.url
+        assert topic_card["delivery"] == "sent" and "不是具体视频" in douyin_event.sent[0], (
+            topic_card, douyin_event.sent, douyin_event.notices)
+        assert "没有观看抖音作品" in douyin_event.sent[0]
+        assert selected_topic.topic_id in plugin.inbox.seen("123456", "douyin")
+        assert selected_topic.topic_id not in plugin.inbox.seen("123456", "bilibili")
+        assert plugin.inbox.seen("111111", "douyin") == set()
+
+        for topic in FakeDouyin.topics:
+            plugin.watch_history.record("123456", "douyin", topic.topic_id)
+        exhausted = BotEvent("dy-all", message="鱼鱼，去抖音逛逛")
+        await plugin.fish_letter(exhausted)
+        assert card_for("dy-all") is None and "都看过了" in exhausted.notices[0]
+
+        FakeDouyin.limited = True
+        unavailable = BotEvent("dy-limit", message="鱼鱼，去抖音热榜逛逛")
+        await plugin.fish_letter(unavailable)
+        assert card_for("dy-limit") is None and "限流" in unavailable.notices[0]
+        FakeDouyin.limited = False
         await plugin.terminate()
 
     class Mismatch(bili.Bilibili):
@@ -236,6 +317,44 @@ async def check(root):
             assert params["bvid"] == first.bvid and params["cid"] == first.cid
             return {"image": ["//bimp.hdslb.com/videoshotpvhdboss/999_wrong-0001.jpg"]}
     assert await Mismatch(None).snapshot(first, verified=True) is None
+
+
+async def check_douyin_adapter(douyin):
+    class Response:
+        def __init__(self, payload): self.payload = payload
+        async def __aenter__(self): return self
+        async def __aexit__(self, *details): pass
+        def raise_for_status(self): pass
+        async def json(self, content_type=None): return self.payload
+
+    class Session:
+        def __init__(self, payload): self.payload = payload; self.request = None
+        def get(self, url, params):
+            self.request = (url, params)
+            return Response(self.payload)
+
+    payload = {"status_code": 0, "data": {"word_list": [
+        {"word": "春日   养鱼", "group_id": "topic_01", "position": 1, "hot_value": 9876},
+        {"word": "duplicate ignored", "group_id": "topic_01", "position": 2, "hot_value": 5},
+        {"word": "无 ID 话题", "position": 3, "hot_value": 0},
+        {"word": "bad rank", "group_id": "topic-bad", "position": "oops", "hot_value": 1},
+        None,
+    ]}}
+    session = Session(payload)
+    topics = await douyin.Douyin(session).popular()
+    assert session.request[0] == douyin.HOT_LIST
+    assert session.request[1]["device_platform"] == "webapp"
+    assert [topic.title for topic in topics] == ["春日 养鱼", "无 ID 话题"]
+    assert topics[0].topic_id == "topic_01" and topics[0].hot_value == 9876
+    assert topics[0].url == "https://www.douyin.com/search?keyword=%E6%98%A5%E6%97%A5+%E5%85%BB%E9%B1%BC"
+    assert len(topics[1].topic_id) == 32 and topics[1].topic_id.isalnum()
+
+    try:
+        await douyin.Douyin(Session({"status_code": 0, "data": {}})).popular()
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("missing Douyin word_list must be rejected")
 
 
 async def check_fish_letters():

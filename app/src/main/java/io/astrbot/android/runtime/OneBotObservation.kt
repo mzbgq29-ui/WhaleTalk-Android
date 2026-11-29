@@ -24,7 +24,7 @@ internal class OneBotObservation(private val context: Context) {
         nonce = null
         installManagedPlugin("observer", "astrbot_plugin_android_observer", listOf("main.py", "metadata.yaml"))
         installManagedPlugin("workbench", "astrbot_plugin_whaletalk_workbench",
-            listOf("main.py", "tasks.py", "bili.py", "metadata.yaml", "letters.py"))
+            listOf("main.py", "tasks.py", "bili.py", "metadata.yaml", "letters.py", "douyin.py"))
         return UUID.randomUUID().toString().also { nonce = it }
     }
 

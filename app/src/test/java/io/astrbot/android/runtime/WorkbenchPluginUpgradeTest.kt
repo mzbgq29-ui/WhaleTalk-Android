@@ -7,6 +7,8 @@ import io.astrbot.android.AppText
 import io.astrbot.android.readFishLetters
 import java.io.File
 import java.io.FileDescriptor
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
@@ -28,6 +30,7 @@ class WorkbenchPluginUpgradeTest {
     private val plugin get() = File(context.filesDir, "persistent/astrbot/data/plugins/astrbot_plugin_whaletalk_workbench")
     private val marker get() = File(plugin, ".android-manager-owned.json")
     private val legacy = listOf("main.py", "tasks.py", "bili.py", "metadata.yaml")
+    private val managed = legacy + listOf("letters.py", "douyin.py")
 
     @Before fun setUpAppText() {
         AppText.initialize(context)
@@ -54,7 +57,7 @@ class WorkbenchPluginUpgradeTest {
     @Test fun resumesInterruptedUpgradeAndKeepsUserEdits() {
         val previous = installLegacy()
         val target = JSONObject().apply {
-            for (name in legacy + "letters.py") put(name, sha(asset(name)))
+            for (name in managed) put(name, sha(asset(name)))
         }
         marker.writeText(JSONObject().put("previous", previous).put("pending", target).toString())
         File(plugin, "main.py").writeBytes(asset("main.py"))
@@ -95,6 +98,32 @@ class WorkbenchPluginUpgradeTest {
         assertTrue(letters.all { it.thumbnail == null && it.delivery == "uncertain" })
     }
 
+    @Test fun inboxLoadsDouyinHotTopicsOnlyWithCanonicalSearchLinks() {
+        val directory = File(context.filesDir, "douyin-letters").apply { mkdirs() }
+        val title = "春日养鱼"
+        val query = URLEncoder.encode(title, StandardCharsets.UTF_8.name())
+        fun writeTopic(n: String, topicId: String, url: String) {
+            val id = n.repeat(64)
+            File(directory, "$id.json").writeText(
+                JSONObject().put("id", id).put("schema", 2).put("owner", "123456")
+                    .put("platform", "douyin").put("contentType", "hot_topic").put("topicId", topicId)
+                    .put("url", url).put("title", title).put("author", "抖音热榜")
+                    .put("body", "这个话题最近很热").put("createdAtMs", n.first().code.toLong())
+                    .put("visual", "trend_only").put("thumbnail", false).put("delivery", "sent").toString(),
+            )
+        }
+        writeTopic("a", "topic_01", "https://www.douyin.com/search?keyword=$query")
+        writeTopic("b", "topic_02", "https://evil.example/search?keyword=$query")
+        writeTopic("c", "topic_03", "https://www.douyin.com/search?keyword=$query&redirect=https://evil.example")
+        writeTopic("d", "../bad", "https://www.douyin.com/search?keyword=$query")
+        val letters = readFishLetters(directory, "123456")
+        assertEquals(listOf("a".repeat(64)), letters.map { it.id })
+        assertEquals("douyin", letters.single().platform)
+        assertEquals("hot_topic", letters.single().contentType)
+        assertNull(letters.single().thumbnail)
+        assertEquals("https://www.douyin.com/search?keyword=$query", letters.single().url)
+    }
+
     private fun installLegacy(): JSONObject {
         check(plugin.mkdirs())
         val previous = JSONObject()
@@ -109,7 +138,7 @@ class WorkbenchPluginUpgradeTest {
 
     private fun assertUpdated() {
         val installed = JSONObject(marker.readText())
-        for (name in legacy + "letters.py") {
+        for (name in managed) {
             assertArrayEquals(asset(name), File(plugin, name).readBytes())
             assertEquals(sha(asset(name)), installed.getString(name))
         }

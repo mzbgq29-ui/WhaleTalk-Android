@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.astrbot.android.runtime.BigFishSetupRepository
 import java.io.File
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.text.DateFormat
 import java.util.Date
@@ -37,9 +40,19 @@ import org.json.JSONObject
 
 private val letterId = Regex("[a-f0-9]{64}")
 private val bilibiliId = Regex("BV[0-9A-Za-z]{10}")
+private val douyinTopicId = Regex("[A-Za-z0-9_-]{1,64}")
+
+private fun isDouyinSearchUrl(url: String, title: String): Boolean = runCatching {
+    val uri = URI(url)
+    uri.scheme == "https" && uri.host == "www.douyin.com" && uri.rawUserInfo == null && uri.port == -1 &&
+        uri.path == "/search" && uri.rawFragment == null && uri.rawQuery?.startsWith("keyword=") == true &&
+        '&' !in uri.rawQuery && URLDecoder.decode(uri.rawQuery.substringAfter('='), StandardCharsets.UTF_8.name()) == title
+}.getOrDefault(false)
 
 internal data class FishLetter(
     val id: String,
+    val platform: String,
+    val contentType: String,
     val title: String,
     val author: String,
     val url: String,
@@ -58,17 +71,38 @@ internal fun readFishLetters(directory: File, owner: String): List<FishLetter> {
             !file.isFile || file.length() !in 1L..8192L) return@mapNotNull null
         runCatching {
             val data = JSONObject(file.readText())
-            require(data.getInt("schema") == 1 && data.getString("id") == id)
-            require(data.getString("owner") == owner && data.getString("platform") == "bilibili")
-            val video = data.getString("videoId")
-            val url = "https://www.bilibili.com/video/$video"
-            require(bilibiliId.matches(video) && data.getString("url") == url)
+            val schema = data.getInt("schema")
+            require(schema in 1..2 && data.getString("id") == id)
+            require(data.getString("owner") == owner)
+            val platform = data.getString("platform")
+            val title = data.getString("title")
+            val author = data.getString("author")
+            require(title.isNotBlank() && title.length <= 240 && author.isNotBlank() && author.length <= 120)
+            val contentType = data.optString("contentType").ifBlank {
+                if (platform == "bilibili" && schema == 1) "video" else ""
+            }
+            val url = when (platform) {
+                "bilibili" -> {
+                    val video = data.getString("videoId")
+                    val canonicalUrl = "https://www.bilibili.com/video/$video"
+                    require(contentType == "video" && bilibiliId.matches(video) && data.getString("url") == canonicalUrl)
+                    canonicalUrl
+                }
+                "douyin" -> {
+                    val topicId = data.getString("topicId")
+                    require(schema >= 2 && contentType == "hot_topic" && douyinTopicId.matches(topicId))
+                    val searchUrl = data.getString("url")
+                    require(isDouyinSearchUrl(searchUrl, title))
+                    searchUrl
+                }
+                else -> error("unsupported platform")
+            }
             val thumbnail = File(directory, "$id.jpg").takeIf {
-                data.optBoolean("thumbnail") && !Files.isSymbolicLink(it.toPath()) &&
+                platform == "bilibili" && data.optBoolean("thumbnail") && !Files.isSymbolicLink(it.toPath()) &&
                     it.isFile && it.length() in 1L..512_000L
             }
             FishLetter(
-                id, data.getString("title"), data.getString("author"), url, data.getString("body"),
+                id, platform, contentType, title, author, url, data.getString("body"),
                 data.getLong("createdAtMs"), thumbnail, data.getString("visual"), data.getString("delivery"),
             )
         }.getOrNull()
@@ -102,12 +136,12 @@ internal fun StudioFishLetters(dockInset: Dp) {
                 val status = when {
                     owner == null -> "正在读取来信…"
                     owner.isNullOrBlank() -> "请先在初次设置中绑定主人 QQ。"
-                    letters.isEmpty() -> "在主人 QQ 私聊中说「鱼鱼，去 B 站逛逛，挑一条我会喜欢的」。"
+                    letters.isEmpty() -> "在主人 QQ 私聊中说「鱼鱼，去 B 站或抖音逛逛，挑一条我会喜欢的」。"
                     else -> "按时间排列，共 ${letters.size} 封。"
                 }
                 Text(status, style = MaterialTheme.typography.bodyMedium)
                 if (!owner.isNullOrBlank()) TextButton(onClick = { revision++ }) { Text("刷新") }
-                if (linkError) Text("未能打开视频，请检查浏览器或 B 站客户端。")
+                if (linkError) Text("未能打开原内容，请检查浏览器或对应客户端。")
             }
         }
         items(letters, key = { it.id }) { letter ->
@@ -132,7 +166,9 @@ private fun FishLetterCard(letter: FishLetter, openVideo: () -> Unit) {
         val file = letter.thumbnail ?: return@LaunchedEffect
         image = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(file.path)?.asImageBitmap() }
     }
-    StudioCard(letter.title, "B 站 · ${letter.author} · $date") {
+    val platformName = if (letter.platform == "douyin") "抖音" else "B 站"
+    val contentName = if (letter.contentType == "hot_topic") "热榜话题" else "视频"
+    StudioCard(letter.title, "$platformName · $contentName · ${letter.author} · $date") {
         image?.let {
             Image(bitmap = it, contentDescription = "视频快照", modifier = Modifier.fillMaxWidth())
         }
@@ -140,9 +176,12 @@ private fun FishLetterCard(letter: FishLetter, openVideo: () -> Unit) {
         val source = when (letter.visual) {
             "analyzed" -> "短评参考了视频快照"
             "metadata_only" -> "短评依据标题"
+            "trend_only" -> "依据抖音公开热榜话题，未取得具体视频"
             else -> "仅取得视频标题与作者"
         }
         Text("$source · $delivery", style = MaterialTheme.typography.bodySmall)
-        TextButton(onClick = openVideo) { Text("打开原视频") }
+        TextButton(onClick = openVideo) {
+            Text(if (letter.contentType == "hot_topic") "在抖音搜索话题" else "打开原视频")
+        }
     }
 }
