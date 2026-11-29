@@ -55,6 +55,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import io.astrbot.android.core.*
 import io.astrbot.android.runtime.*
 import kotlinx.coroutines.*
@@ -807,18 +808,24 @@ private fun channelLabel(state: ManagerState, qq: ServiceStatus): String = when 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var resources by remember { mutableStateOf(ResourceSnapshot()) }
     var nowElapsed by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(lifecycle, context) {
         val monitor = ResourceMonitor(context)
-        while (isActive) {
-            resources = runCatching { monitor.sample(400) }.getOrDefault(resources)
-            delay(2600)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                try { resources = monitor.sample(400) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { /* Keep the last complete reading if procfs is unavailable. */ }
+                delay(2600)
+            }
         }
     }
-    LaunchedEffect(state.runtimeStartedAtElapsed) {
+    LaunchedEffect(lifecycle, state.runtimeStartedAtElapsed) {
         if (state.runtimeStartedAtElapsed != null) {
-            while (isActive) {
-                nowElapsed = SystemClock.elapsedRealtime()
-                delay(1000)
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (isActive) {
+                    nowElapsed = SystemClock.elapsedRealtime()
+                    delay(1000)
+                }
             }
         }
     }

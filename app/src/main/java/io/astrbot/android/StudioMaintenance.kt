@@ -36,6 +36,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import io.astrbot.android.core.*
 import io.astrbot.android.runtime.*
 import kotlinx.coroutines.*
@@ -144,11 +145,14 @@ import java.util.zip.ZipInputStream
     val diagnostics = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) RuntimeService.command(context, "export-diagnostics", sourceUri = uri.toString())
     }
-    LaunchedEffect(category, paused) {
-        text = withContext(Dispatchers.IO) { RuntimeStore.log(context, category).tail(200) }
-        if (!paused) while (isActive) {
-            delay(2000)
+    val logLifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(logLifecycle, category, paused) {
+        logLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             text = withContext(Dispatchers.IO) { RuntimeStore.log(context, category).tail(200) }
+            if (!paused) while (isActive) {
+                delay(2000)
+                text = withContext(Dispatchers.IO) { RuntimeStore.log(context, category).tail(200) }
+            }
         }
     }
     val recent=remember { runCatching { io.astrbot.android.runtime.DurableFiles.read(java.io.File(context.filesDir,"manager/last-preparation-error.json")) }.getOrNull() }

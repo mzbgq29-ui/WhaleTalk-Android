@@ -53,16 +53,21 @@ class RuntimeService : Service() {
                 .combine(HarnessStore.state) { current, _ -> current }
                 .combine(SnowLumaStore.state) { current, _ -> current }
                 .combine(AppText.languageChanged) { current, _ -> current }
-                .collectLatest { (state, network, ssh) ->
-                val detail = if (state.busy) state.phase else state.services.values.joinToString(" · ") { "${it.id.label} ${it.localizedSummary()}" }
-                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("${network.title} · $detail" +
-                    (if (ssh.running) AppText.get(R.string.ui_ssh_running) else "") +
-                    (if (CpolarStore.state.value.running) " · cpolar" else "") +
-                    (if (HarnessStore.state.value.active) " · DeepSeek Harness" else "") +
-                    (if (SnowLumaStore.state.value.active) " · SnowLuma" else "") +
-                    (if (TerminalStore.state.value.running) " · ${AppText.get(R.string.terminal_running_count, TerminalStore.state.value.runningCount)}" else "") +
-                    (if (DesktopStore.state.value.running) " · ${AppText.get(R.string.desktop_name)}" else "") +
-                    (state.storageSpace.warning?.let { " · ${state.storageSpace.pressure.title}" } ?: "")))
+                .map { (state, network, ssh) ->
+                    val detail = if (state.busy) state.phase else state.services.values.joinToString(" · ") { "${it.id.label} ${it.localizedSummary()}" }
+                    AppText.languageChanged.value to ("${network.title} · $detail" +
+                        (if (ssh.running) AppText.get(R.string.ui_ssh_running) else "") +
+                        (if (CpolarStore.state.value.running) " · cpolar" else "") +
+                        (if (HarnessStore.state.value.active) " · DeepSeek Harness" else "") +
+                        (if (SnowLumaStore.state.value.active) " · SnowLuma" else "") +
+                        (if (TerminalStore.state.value.running) " · ${AppText.get(R.string.terminal_running_count, TerminalStore.state.value.runningCount)}" else "") +
+                        (if (DesktopStore.state.value.running) " · ${AppText.get(R.string.desktop_name)}" else "") +
+                        (state.storageSpace.warning?.let { " · ${state.storageSpace.pressure.title}" } ?: ""))
+                }
+                // Health timestamps and log output can change without changing the notification.
+                .distinctUntilChanged()
+                .collectLatest { (_, detail) ->
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(detail))
             }
         }
         scope.launch {

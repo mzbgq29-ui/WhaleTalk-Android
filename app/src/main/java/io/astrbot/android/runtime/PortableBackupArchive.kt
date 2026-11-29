@@ -31,7 +31,8 @@ internal class PortableBackupArchive {
     }
 
     suspend fun write(source: File, destination: File, versions: RuntimeVersions): PortableBackupInfo {
-        val entries = scan(source)
+        val buffer = ByteArray(COPY_BUFFER_SIZE)
+        val entries = scan(source, buffer)
         val manifest = JSONObject().put("schema", 2).put("format", FORMAT).put("id", UUID.randomUUID().toString())
             .put("createdAt", System.currentTimeMillis()).put("versions", versions.json())
             .put("scopes", JSONArray(SCOPES)).put("qqSessionsIncluded", false)
@@ -63,7 +64,7 @@ internal class PortableBackupArchive {
                         coroutine.ensureActive()
                         zip.putNextEntry(ZipEntry("data/${entry.name}"))
                         File(source, entry.name).inputStream().use { input ->
-                            checkLocalized(copy(input, zip, entry.bytes) == entry.sha256) { AppText.get(R.string.ui_data_changed_during_portable_backup_no_backup_was_created) }
+                            checkLocalized(copy(input, zip, entry.bytes, buffer) == entry.sha256) { AppText.get(R.string.ui_data_changed_during_portable_backup_no_backup_was_created) }
                         }
                         zip.closeEntry()
                     }
@@ -72,7 +73,7 @@ internal class PortableBackupArchive {
                     zip.finish(); zip.flush(); raw.fd.sync()
                 }
             }
-            checkLocalized(scan(source) == entries) { AppText.get(R.string.ui_data_changed_during_portable_backup_no_backup_was_created) }
+            checkLocalized(scan(source, buffer) == entries) { AppText.get(R.string.ui_data_changed_during_portable_backup_no_backup_was_created) }
             return info(manifest)
         } catch (failure: Throwable) { destination.delete(); throw failure }
     }
@@ -86,6 +87,7 @@ internal class PortableBackupArchive {
         if (oldFormat) return importLegacy(archive, destination, versions)
         requireLocalized(archive.length() in 1..MAX_ARCHIVE) { AppText.get(R.string.ui_invalid_portable_backup_size_or_size_exceeds_2_gib) }
         checkLocalized(!destination.exists()) { AppText.get(R.string.ui_portable_backup_staging_directory_already_exists) }
+        val buffer = ByteArray(COPY_BUFFER_SIZE)
         try {
             ZipInputStream(BufferedInputStream(archive.inputStream())).use { zip ->
                 requireLocalized(zip.nextEntry?.name == "manifest.json") { AppText.get(R.string.ui_this_portable_backup_is_not_supported_by_this_app) }
@@ -105,7 +107,7 @@ internal class PortableBackupArchive {
                     requireLocalized(zip.nextEntry?.name == "data/${entry.name}") { AppText.get(R.string.ui_portable_backup_entries_are_missing_duplicated_or_out_of) }
                     val file = File(destination, entry.name)
                     FileOutputStream(file).use { output ->
-                        requireLocalized(copy(zip, output, entry.bytes) == entry.sha256) { AppText.get(R.string.ui_portable_backup_file_digest_mismatch_existing_data_was_not) }
+                        requireLocalized(copy(zip, output, entry.bytes, buffer) == entry.sha256) { AppText.get(R.string.ui_portable_backup_file_digest_mismatch_existing_data_was_not) }
                         output.fd.sync()
                     }
                     Os.chmod(file.path, if (entry.executable) 448 else 384)
@@ -220,7 +222,7 @@ internal class PortableBackupArchive {
         requireLocalized(bytes <= MAX_UNPACKED) { AppText.get(R.string.ui_extracted_portable_backup_exceeds_the_8_gib_limit) }
     }
 
-    private suspend fun scan(root: File): List<Entry> {
+    private suspend fun scan(root: File, buffer: ByteArray = ByteArray(COPY_BUFFER_SIZE)): List<Entry> {
         requireLocalized(!Files.isSymbolicLink(root.toPath())) { AppText.get(R.string.ui_portable_backup_root_cannot_be_a_link) }
         val coroutine = currentCoroutineContext()
         val entries = mutableListOf<Entry>()
@@ -244,7 +246,7 @@ internal class PortableBackupArchive {
                                 requireLocalized(attrs.size() <= MAX_FILE) { AppText.get(R.string.ui_portable_backup_file_exceeds_the_2_gib_limit) }
                                 totalBytes += attrs.size()
                                 requireLocalized(totalBytes <= MAX_UNPACKED) { AppText.get(R.string.ui_extracted_portable_backup_exceeds_the_8_gib_limit) }
-                                val hash = file.toFile().inputStream().use { copyBlocking(it, null, attrs.size(), coroutine) }
+                                val hash = file.toFile().inputStream().use { copyBlocking(it, null, attrs.size(), buffer, coroutine) }
                                 add(Entry(name, "file", attrs.size(), hash, Os.lstat(file.toString()).st_mode and 64 != 0))
                             }
                             attrs.isSymbolicLink -> add(Entry(name, "symlink", target = Files.readSymbolicLink(file).toString()))
@@ -271,12 +273,12 @@ internal class PortableBackupArchive {
         return sorted
     }
 
-    private suspend fun copy(input: InputStream, output: OutputStream?, expected: Long): String =
-        copyBlocking(input, output, expected, currentCoroutineContext())
+    private suspend fun copy(input: InputStream, output: OutputStream?, expected: Long, buffer: ByteArray): String =
+        copyBlocking(input, output, expected, buffer, currentCoroutineContext())
 
-    private fun copyBlocking(input: InputStream, output: OutputStream?, expected: Long, coroutine: kotlin.coroutines.CoroutineContext): String {
+    private fun copyBlocking(input: InputStream, output: OutputStream?, expected: Long, buffer: ByteArray,
+                             coroutine: kotlin.coroutines.CoroutineContext): String {
         val hash = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(128 * 1024)
         var size = 0L
         while (true) {
             coroutine.ensureActive()
@@ -346,6 +348,7 @@ internal class PortableBackupArchive {
         private const val MAX_FILE = 2L * 1024 * 1024 * 1024
         private const val MAX_MANIFEST = 16 * 1024 * 1024
         private const val MAX_ENTRIES = 50_000
+        private const val COPY_BUFFER_SIZE = 128 * 1024
         private const val RESERVE = 64L * 1024 * 1024
         private const val FORMAT = "bigfish-portable-v2"
     }

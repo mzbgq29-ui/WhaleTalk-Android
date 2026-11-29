@@ -296,6 +296,8 @@ class BackupRepository(private val filesDir: File, private val protectedIds: () 
         requireLocalized(directory.isDirectory && !Files.isSymbolicLink(directory.toPath())) { AppText.get(R.string.ui_data_directory_is_missing_or_invalid) }
         val entries = ArrayList<Entry>()
         val coroutine = currentCoroutineContext()
+        // File visits are serial; reuse one buffer across the entire tree.
+        val buffer = ByteArray(128 * 1024)
         val base = directory.toPath()
         Files.walkFileTree(base, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
@@ -310,7 +312,6 @@ class BackupRepository(private val filesDir: File, private val protectedIds: () 
                     attrs.isRegularFile -> {
                         val digest = MessageDigest.getInstance("SHA-256")
                         file.toFile().inputStream().use { input ->
-                            val buffer = ByteArray(128 * 1024)
                             while (true) {
                                 coroutine.ensureActive()
                                 val n = input.read(buffer)
@@ -336,6 +337,7 @@ class BackupRepository(private val filesDir: File, private val protectedIds: () 
     private suspend fun copyTree(source: File, destination: File) {
         check(!destination.exists())
         val coroutine = currentCoroutineContext()
+        val buffer = ByteArray(128 * 1024)
         val base = source.toPath()
         val output = destination.toPath()
         Files.walkFileTree(base, object : SimpleFileVisitor<Path>() {
@@ -353,7 +355,6 @@ class BackupRepository(private val filesDir: File, private val protectedIds: () 
                     check(attrs.isRegularFile)
                     file.toFile().inputStream().use { input ->
                         FileOutputStream(target.toFile()).use { stream ->
-                            val buffer = ByteArray(128 * 1024)
                             while (true) {
                                 coroutine.ensureActive()
                                 val n = input.read(buffer)
