@@ -2,5 +2,5 @@ name: astrbot_plugin_whaletalk_workbench
 display_name: 鱼鱼工作台
 author: WhaleTalk
 desc: 主人私聊的 Linux 任务、B 站热门视频、抖音热榜话题和鱼鱼来信。
-version: 1.2.0
+version: 1.3.0
 astrbot_version: '>=4.29.1,<4.30'

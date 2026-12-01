@@ -16,6 +16,9 @@
     </queries>
     <queries>
         <package android:name="com.tencent.mobileqq" />
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
     <application android:name=".ManagerApplication" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:icon="@mipmap/ic_bigfish_launcher" android:roundIcon="@mipmap/ic_bigfish_launcher" android:label="${appLabel}" android:theme="@style/Theme.WhaleTalk" android:networkSecurityConfig="@xml/network_security_config" android:localeConfig="@xml/locales_config" android:supportsRtl="true">
         <service android:name=".runtime.RuntimeService" android:exported="false" android:foregroundServiceType="specialUse">

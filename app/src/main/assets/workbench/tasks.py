@@ -21,10 +21,23 @@ class Tasks:
             if previous.get("state") in ("运行中", "待确认"):
                 self.record(previous["id"], "已中断")
 
-    def record(self, job, state):
+    def record(self, job, state, letter_owner=None):
+        record = {"id": job, "state": state, "updatedAtMs": int(time.time() * 1000)}
+        if letter_owner:
+            record["letterOwner"] = letter_owner
         tmp = self.status.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"id": job, "state": state}, ensure_ascii=False))
+        tmp.write_text(json.dumps(record, ensure_ascii=False))
         tmp.replace(self.status)
+
+    def is_writing_letter(self, owner):
+        if self.active is None or self.active.done():
+            return False
+        try:
+            record = json.loads(self.status.read_text())
+            return (isinstance(record, dict) and record.get("state") == "运行中"
+                    and record.get("letterOwner") == owner)
+        except (OSError, ValueError):
+            return False
 
     def stop(self):
         if self.active:
@@ -56,11 +69,11 @@ class Tasks:
     async def run(self, command, job=None):
         return await self.run_operation(lambda: self.execute(command), job)
 
-    async def run_operation(self, operation, job=None):
+    async def run_operation(self, operation, job=None, *, letter_owner=None):
         if self.active or self.pending:
             return "已有任务。请先完成或停止它。"
         job = job or uuid.uuid4().hex[:12]
-        self.record(job, "运行中")
+        self.record(job, "运行中", letter_owner)
         self.active = asyncio.create_task(operation())
         try:
             result, state = await self.active

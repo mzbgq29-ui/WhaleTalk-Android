@@ -6,19 +6,24 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -26,13 +31,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.astrbot.android.runtime.BigFishSetupRepository
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.text.DateFormat
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -106,25 +116,54 @@ internal fun readFishLetters(directory: File, owner: String): List<FishLetter> {
                 data.getLong("createdAtMs"), thumbnail, data.getString("visual"), data.getString("delivery"),
             )
         }.getOrNull()
-    }.sortedByDescending { it.createdAt }
+    }.sortedWith(compareByDescending<FishLetter> { it.createdAt }.thenByDescending { it.id })
 }
 
 @Composable
 internal fun StudioFishLetters(dockInset: Dp) {
     val context = LocalContext.current
-    val directory = remember(context) { File(context.filesDir, "persistent/manager/workbench/letters") }
-    var revision by remember { mutableIntStateOf(0) }
-    var owner by remember { mutableStateOf<String?>(null) }
-    var letters by remember { mutableStateOf<List<FishLetter>>(emptyList()) }
-    var linkError by remember { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val activity by rememberFishCompanionState()
+    var diary by rememberSaveable { mutableStateOf(false) }
+    var readingId by remember { mutableStateOf<String?>(null) }
+    var speechError by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var linkError by remember { mutableStateOf("") }
     val uriHandler = LocalUriHandler.current
-    LaunchedEffect(directory, revision) {
-        val (configuredOwner, cards) = withContext(Dispatchers.IO) {
-            val id = BigFishSetupRepository(context).summary()?.optString("owner").orEmpty()
-            id to readFishLetters(directory, id)
+    val reader = remember(context) {
+        FishLetterReader(context, { readingId = it }) { id, message -> speechError = id to message }
+    }
+    DisposableEffect(lifecycle, reader) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) reader.stop() }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            reader.close()
         }
-        owner = configuredOwner
-        letters = cards
+    }
+    val owner = activity.owner
+    val letters = activity.letters
+    val newest = letters.firstOrNull()
+    LaunchedEffect(owner, newest?.id) {
+        if (!owner.isNullOrBlank() && newest != null) markNewestFishLetterRead(context, owner, newest.id)
+    }
+    val zone = ZoneId.systemDefault()
+    val days = remember(letters, zone) { fishDiaryDays(letters, zone) }
+    val dateFormatter = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM) }
+    val readCard: @Composable (FishLetter) -> Unit = { letter ->
+        FishLetterCard(
+            letter = letter,
+            reading = readingId == letter.id,
+            error = speechError?.takeIf { it.first == letter.id }?.second
+                ?: "未能打开原内容，请检查浏览器或对应客户端。".takeIf { linkError == letter.id },
+            openVideo = {
+                linkError = if (runCatching { uriHandler.openUri(letter.url) }.isFailure) letter.id else ""
+            },
+            readAloud = {
+                speechError = null
+                linkError = ""
+                reader.toggle(letter)
+            },
+        )
     }
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
@@ -133,27 +172,47 @@ internal fun StudioFishLetters(dockInset: Dp) {
     ) {
         item {
             StudioCard {
-                val status = when {
-                    owner == null -> "正在读取来信…"
-                    owner.isNullOrBlank() -> "请先在初次设置中绑定主人 QQ。"
-                    letters.isEmpty() -> "在主人 QQ 私聊中说「鱼鱼，去 B 站或抖音逛逛，挑一条我会喜欢的」。"
-                    else -> "按时间排列，共 ${letters.size} 封。"
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !diary, onClick = { diary = false }, label = { Text("来信") })
+                    FilterChip(selected = diary, onClick = { diary = true }, label = { Text("鱼鱼日记") })
                 }
-                Text(status, style = MaterialTheme.typography.bodyMedium)
-                if (!owner.isNullOrBlank()) TextButton(onClick = { revision++ }) { Text("刷新") }
-                if (linkError) Text("未能打开原内容，请检查浏览器或对应客户端。")
+                when {
+                    owner == null -> Text("正在读取来信…")
+                    owner.isBlank() -> Text("请先在初次设置中绑定主人 QQ。")
+                    letters.isEmpty() -> {
+                        Text("在主人 QQ 私聊中试试")
+                        SelectionContainer {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("鱼鱼，去 B 站逛逛，挑一条我会喜欢的")
+                                Text("鱼鱼，去抖音热榜逛逛，挑一个我会喜欢的话题")
+                            }
+                        }
+                    }
+                    diary -> Text("按日期回看鱼鱼留下的短评和原内容。")
+                }
             }
         }
-        items(letters, key = { it.id }) { letter ->
-            FishLetterCard(letter) {
-                linkError = runCatching { uriHandler.openUri(letter.url) }.isFailure
+        if (diary) {
+            days.forEach { (day, entries) ->
+                item(key = day.toString()) {
+                    StudioSectionHeader("${day.format(dateFormatter)} · ${entries.size} 封")
+                }
+                items(entries, key = { it.id }) { readCard(it) }
             }
+        } else {
+            items(letters, key = { it.id }) { readCard(it) }
         }
     }
 }
 
 @Composable
-private fun FishLetterCard(letter: FishLetter, openVideo: () -> Unit) {
+private fun FishLetterCard(
+    letter: FishLetter,
+    reading: Boolean,
+    error: String?,
+    openVideo: () -> Unit,
+    readAloud: () -> Unit,
+) {
     val date = remember(letter.createdAt) { DateFormat.getDateTimeInstance().format(Date(letter.createdAt)) }
     val delivery = when (letter.delivery) {
         "sent" -> "QQ 已确认"
@@ -180,8 +239,14 @@ private fun FishLetterCard(letter: FishLetter, openVideo: () -> Unit) {
             else -> "仅取得视频标题与作者"
         }
         Text("$source · $delivery", style = MaterialTheme.typography.bodySmall)
-        TextButton(onClick = openVideo) {
-            Text(if (letter.contentType == "hot_topic") "在抖音搜索话题" else "打开原视频")
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = openVideo, modifier = Modifier.weight(1f, fill = false)) {
+                Text(if (letter.contentType == "hot_topic") "在抖音搜索话题" else "打开原视频")
+            }
+            TextButton(onClick = readAloud, modifier = Modifier.weight(1f, fill = false)) {
+                Text(if (reading) "停止朗读" else "朗读来信")
+            }
         }
     }
 }

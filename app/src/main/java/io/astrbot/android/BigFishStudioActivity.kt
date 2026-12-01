@@ -307,6 +307,8 @@ open class BigFishStudioActivity : ComponentActivity() {
 @Composable private fun StudioHome(vm: StudioModel, state: ManagerState, command: (String, ServiceId?) -> Unit) {
     val qq = state.services.getValue(ServiceId.SNOWLUMA)
     val bot = state.services.getValue(ServiceId.ASTRBOT)
+    val fish by rememberFishCompanionState()
+    val fishBrowsing = bot.ready && fish.browsing
     val online = qq.qq == QqState.ONLINE && qq.oneBot == OneBotState.CONNECTED && qq.ready && bot.ready
     val reconnect by AutoReconnectStore.state.collectAsStateWithLifecycle()
     val running = state.services.values.any { it.desiredRunning }
@@ -361,9 +363,10 @@ open class BigFishStudioActivity : ComponentActivity() {
                     Modifier
                         .size(56.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .border(1.5.dp, colors.primary.copy(alpha = 0.25f), RoundedCornerShape(18.dp)),
+                        .border(1.5.dp, colors.primary.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                        .clickable(role = Role.Button, onClickLabel = "打开鱼鱼来信") { vm.go(StudioPage.FISH_LETTERS) },
                 ) {
-                    StudioMascot(Modifier.fillMaxSize())
+                    StudioFishMascot(fishBrowsing, Modifier.fillMaxSize())
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(overview, style = MaterialTheme.typography.titleLarge)
@@ -400,7 +403,13 @@ open class BigFishStudioActivity : ComponentActivity() {
     }
     StudioPendingConfig(vm, enabled)
     StudioCard {
-        StudioTile("鱼鱼来信", "回看鱼鱼挑的 B 站视频与短评", { vm.go(StudioPage.FISH_LETTERS) }, iconRes = R.drawable.ic_document)
+        val fishStatus = when {
+            fishBrowsing -> "鱼鱼正在挑内容"
+            fish.hasNewLetter -> "鱼鱼有新来信"
+            fish.letters.isNotEmpty() -> "鱼鱼在休息 · 回看日记与来信"
+            else -> "鱼鱼在休息 · 来信与日记"
+        }
+        StudioTile("鱼鱼来信", fishStatus, { vm.go(StudioPage.FISH_LETTERS) }, iconRes = R.drawable.ic_document)
     }
     StudioSectionHeader("连接概览")
     StudioCard {

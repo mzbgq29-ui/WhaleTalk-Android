@@ -43,19 +43,24 @@ class Inbox:
         except FileNotFoundError:
             return None
 
-    def seen(self, owner, platform="bilibili"):
-        seen = set()
-        if not self.directory.is_dir():
-            return seen
+    def cards(self, owner):
         for path in self.directory.glob("*.json"):
             try:
+                if path.is_symlink() or path.stat().st_size > 8192:
+                    continue
                 card = self.get(path.stem)
-                if card and card.get("owner") == owner and card.get("platform") == platform:
-                    content_id = card.get("contentId") or card.get("videoId") or card.get("topicId")
-                    if isinstance(content_id, str):
-                        seen.add(content_id)
-            except (OSError, ValueError, KeyError):
+                if isinstance(card, dict) and card.get("owner") == owner:
+                    yield card
+            except (OSError, ValueError):
                 continue
+
+    def seen(self, owner, platform="bilibili"):
+        seen = set()
+        for card in self.cards(owner):
+            if card.get("platform") == platform:
+                content_id = card.get("contentId") or card.get("videoId") or card.get("topicId")
+                if isinstance(content_id, str):
+                    seen.add(content_id)
         return seen
 
     def save(self, key, owner, video, body, picture, visual):

@@ -4,6 +4,8 @@ import android.app.Application
 import android.system.Os
 import android.system.OsConstants
 import io.astrbot.android.AppText
+import io.astrbot.android.fishDiaryDays
+import io.astrbot.android.isFishLetterRunning
 import io.astrbot.android.readFishLetters
 import java.io.File
 import java.io.FileDescriptor
@@ -12,6 +14,9 @@ import java.nio.charset.StandardCharsets
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Before
@@ -96,6 +101,27 @@ class WorkbenchPluginUpgradeTest {
         val letters = readFishLetters(File(directory.path), "123456")
         assertEquals(listOf(4L, 1L), letters.map { it.createdAt })
         assertTrue(letters.all { it.thumbnail == null && it.delivery == "uncertain" })
+
+        val midnight = Instant.parse("2026-12-01T16:00:00Z").toEpochMilli()
+        val entries = listOf(letters[0].copy(createdAt = midnight), letters[1].copy(createdAt = midnight - 1))
+        val days = fishDiaryDays(entries, ZoneId.of("Asia/Shanghai"))
+        assertEquals(listOf(LocalDate.parse("2026-12-02"), LocalDate.parse("2026-12-01")), days.keys.toList())
+        assertEquals(entries, days.values.flatten())
+    }
+
+    @Test fun fishBrowsingNeedsFreshStatusForCurrentOwner() {
+        val status = File(context.filesDir, "status.json")
+        val now = 1_800_000_000_000L
+        val record = JSONObject().put("state", "运行中").put("updatedAtMs", now).put("letterOwner", "123456")
+        status.writeText(record.toString())
+        assertTrue(isFishLetterRunning(status, "123456", now))
+        assertFalse(isFishLetterRunning(status, "654321", now))
+        assertFalse(isFishLetterRunning(status, "123456", now + 120_001))
+        assertFalse(isFishLetterRunning(status, "123456", now - 1))
+        status.writeText(record.put("state", "已停止").toString())
+        assertFalse(isFishLetterRunning(status, "123456", now))
+        status.writeText("""{"state":"运行中"}""")
+        assertFalse(isFishLetterRunning(status, "123456", now))
     }
 
     @Test fun inboxLoadsDouyinHotTopicsOnlyWithCanonicalSearchLinks() {

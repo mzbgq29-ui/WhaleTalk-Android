@@ -202,6 +202,16 @@ async def check(root):
         assert re.search(main.LETTER_REQUEST, BotEvent("a").get_message_str())
         assert re.search(main.LETTER_REQUEST, "/鱼鱼来信")
         assert re.search(main.LETTER_REQUEST, "鱼鱼，去抖音热榜逛逛")
+        inbox_source = (Path(__file__).resolve().parents[3]
+                        / "app/src/main/java/io/astrbot/android/StudioFishLetters.kt")
+        examples = re.findall(r'Text\("(鱼鱼，去[^"]+)"\)', inbox_source.read_text(encoding="utf-8"))
+        assert len(examples) == 2 and all(re.search(main.LETTER_REQUEST, text) for text in examples)
+        assert re.search(main.FISH_ACTIVITY_REQUEST, "/鱼鱼日记")
+        assert re.search(main.FISH_ACTIVITY_REQUEST, "鱼鱼，心情？")
+        assert not re.search(main.FISH_ACTIVITY_REQUEST, "转述一下鱼鱼日记")
+        empty_diary = BotEvent("empty-diary", message="/鱼鱼日记")
+        await plugin.fish_activity(empty_diary)
+        assert empty_diary.stopped and "还没有写过来信" in empty_diary.notices[0]
         assert plugin.inbox.seen("123456", "bilibili") == set()
         assert plugin.watch_history.seen("123456", "bilibili") == {old.bvid}
         assert plugin.watch_history.seen("123456", "douyin") == {"topic-1"}
@@ -210,6 +220,7 @@ async def check(root):
         for event in (BotEvent("a", owner="111111"), BotEvent("a", private=False),
                       BotEvent("a", admin=False), BotEvent("a", platform="other")):
             await plugin.fish_letter(event)
+            await plugin.fish_activity(event)
             assert not event.sent and not event.notices
         assert not plugin.inbox.directory.exists()
 
@@ -223,6 +234,15 @@ async def check(root):
         assert card["url"] in event.sent[0] and card["body"] in event.sent[0] and chosen.author in event.sent[0]
         assert FakeBilibili.requests == [chosen.bvid]
         assert chosen.bvid in plugin.inbox.seen("123456", "bilibili")
+        plugin.inbox.save("f" * 64, "113111", chosen, "别人的来信", None, "no_snapshot")
+        diary = BotEvent("diary", message="/鱼鱼日记")
+        await plugin.fish_activity(diary)
+        assert "别人的来信" not in diary.notices[0]
+        assert diary.stopped and chosen.title in diary.notices[0] and card["body"] in diary.notices[0]
+        assert "【B 站视频】" in diary.notices[0]
+        mood = BotEvent("mood", message="/鱼鱼心情")
+        await plugin.fish_activity(mood)
+        assert mood.stopped and "已经放到鲸语收件箱" in mood.notices[0]
         assert old.bvid in plugin.watch_history.seen("123456", "bilibili")
         assert plugin.inbox.seen("111111", "bilibili") == set()
 
@@ -274,6 +294,11 @@ async def check(root):
         stopped = BotEvent("5")
         handler = asyncio.create_task(plugin.fish_letter(stopped))
         await asyncio.wait_for(FakeBilibili.entered.wait(), 1)
+        mood = BotEvent("browsing", message="/鱼鱼心情")
+        await plugin.fish_activity(mood)
+        assert mood.stopped and "正在给主人挑内容" in mood.notices[0]
+        active = json.loads(plugin.jobs.status.read_text())
+        assert active["letterOwner"] == "123456" and active["updatedAtMs"] > 0
         (plugin.jobs.root / "cancel").write_text(json.loads(plugin.jobs.status.read_text())["id"])
         await asyncio.wait_for(handler, 2)
         assert card_for("5") is None and not stopped.sent and stopped.notices == ["已停止"]
