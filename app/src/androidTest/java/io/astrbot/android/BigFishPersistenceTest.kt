@@ -89,6 +89,16 @@ class BigFishPersistenceTest {
         config.writeText(document.toString())
         assertEquals("", repository.savedKeyFor(input.endpoint))
     }
+    @Test fun savedCustomHeadersStayOutOfSummaryAndMatchEndpointOnly() {
+        val headers = mapOf("User-Agent" to "opencode/1.0", "x-opencode-session" to "secret-session-123")
+        val withHeaders = BigFishInput("100001", "https://api.deepseek.com/v1", "deepseek-chat", "sk-fixture-not-real", customHeaders = headers)
+        repository.request(withHeaders, 0L); repository.prepare(repository.configurationUpdate(), emptySet()); repository.commit()
+        val summary = requireNotNull(repository.summary())
+        assertFalse(summary.has("custom_headers"))
+        assertFalse(summary.toString().contains("secret-session-123"))
+        assertEquals(headers, repository.savedHeadersFor(withHeaders.endpoint))
+        assertEquals(emptyMap<String, String>(), repository.savedHeadersFor("https://other.example/v1"))
+    }
     @Test fun duplicatePreparationAndRecoveryPathEscapeAreRejected() {
         repository.request(input, 12345); repository.prepare(repository.configurationUpdate(), emptySet())
         assertThrows(IllegalStateException::class.java) { repository.prepare(repository.configurationUpdate(), emptySet()) }
