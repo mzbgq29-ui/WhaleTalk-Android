@@ -2,6 +2,7 @@
 package io.astrbot.android.runtime
 
 import io.astrbot.android.core.BigFishInput
+import io.astrbot.android.core.SecretRedactor
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -29,7 +30,9 @@ internal class BigFishModelVerifier(private val client: OkHttpClient = OkHttpCli
         if (URI(input.endpoint).host?.lowercase() in setOf("dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com")) {
             payload.put("enable_thinking", false)
         }
-        val request = Request.Builder().url(input.endpoint + "/chat/completions").header("Authorization", "Bearer " + input.key)
+        val builder = Request.Builder().url(input.endpoint + "/chat/completions").header("Authorization", "Bearer " + input.key)
+        input.customHeaders.forEach { (name, value) -> builder.header(name, value) }
+        val request = builder
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
         val call = client.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
@@ -46,6 +49,14 @@ internal class BigFishModelVerifier(private val client: OkHttpClient = OkHttpCli
             override fun onResponse(call: Call, response: Response) {
                 response.use {
                     val failure = when (it.code) {
+                        400 -> {
+                            val detail = extractRedactedErrorDetail(it.body, input)
+                            if (detail.isNotEmpty()) {
+                                "模型服务返回 HTTP 400（$detail）。若该服务需要特定请求头或 AstrBot 插件，请填写自定义请求头，或跳过测试直接保存"
+                            } else {
+                                "模型服务返回 HTTP 400，请核对模型、自定义请求头或接口格式；若依赖 AstrBot 插件也可跳过测试直接保存"
+                            }
+                        }
                         401, 403 -> "API Key 未通过认证，请检查密钥及服务商"
                         402 -> "模型账户余额不足，请在服务商处充值后重试"
                         404 -> "没有找到这个模型或接口，请检查模型名称和地址"
@@ -88,5 +99,36 @@ internal class BigFishModelVerifier(private val client: OkHttpClient = OkHttpCli
                 }
             }
         })
+    }
+
+    private fun extractRedactedErrorDetail(body: ResponseBody?, input: BigFishInput): String {
+        val raw = runCatching {
+            val source = body?.source() ?: return@runCatching ""
+            source.request(4096)
+            val buffer = source.buffer
+            val count = minOf(buffer.size, 4096L)
+            buffer.clone().readUtf8(count)
+        }.getOrDefault("").trim()
+        if (raw.isEmpty()) return ""
+        val extracted = runCatching {
+            val json = JSONObject(raw)
+            when (val error = json.opt("error")) {
+                is JSONObject -> error.optString("message").ifBlank { error.optString("code") }
+                is String -> error
+                else -> json.optString("message").ifBlank { json.optString("detail") }
+            }
+        }.getOrDefault("").ifBlank {
+            if (raw.startsWith("<")) "" else raw
+        }
+        val cleaned = extracted
+            .replace(Regex("[\\p{Cntrl}\\s]+"), " ")
+            .trim()
+        if (cleaned.isEmpty()) return ""
+        var redacted = SecretRedactor.redact(cleaned)
+        if (input.key.length >= 4) redacted = redacted.replace(input.key, "[已隐藏]")
+        input.customHeaders.values.filter { it.length >= 6 }.forEach { value ->
+            redacted = redacted.replace(value, "[已隐藏]")
+        }
+        return redacted.take(140)
     }
 }

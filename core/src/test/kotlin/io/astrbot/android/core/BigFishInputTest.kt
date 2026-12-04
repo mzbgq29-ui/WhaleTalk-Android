@@ -31,4 +31,34 @@ class BigFishInputTest {
         assertThrows(IllegalArgumentException::class.java) { BigFishInput.parseIds("100001,bad") }
         assertThrows(IllegalArgumentException::class.java) { BigFishInput.parseIds((100000..100100).joinToString(",")) }
     }
+    @Test fun parsesLineAndJsonCustomHeadersAndHidesThemFromToString() {
+        val fromLines = BigFishInput.parseHeaders("User-Agent: opencode/1.0\n\nx-opencode-session: sess:abc-123\n")
+        assertEquals(mapOf("User-Agent" to "opencode/1.0", "x-opencode-session" to "sess:abc-123"), fromLines)
+        val fromJson = BigFishInput.parseHeaders("""{"User-Agent":"opencode/1.0","x-opencode-session":"sess:abc-123"}""")
+        assertEquals(fromLines, fromJson)
+        assertEquals(fromLines, BigFishInput.parseHeaders(BigFishInput.formatHeaders(fromLines)))
+        assertEquals(emptyMap<String, String>(), BigFishInput.parseHeaders("   "))
+        val value = BigFishInput("100001", valid().endpoint, valid().model, valid().key, customHeaders = fromLines)
+        assertEquals(fromLines, value.customHeaders)
+        assertFalse(value.toString().contains("sess:abc-123"))
+    }
+    @Test fun rejectsInvalidDuplicateOrForbiddenCustomHeaders() {
+        for (raw in listOf(
+            "Authorization: Bearer evil",
+            "Host: evil.example",
+            "Content-Type: text/plain",
+            "User-Agent: a\nuser-agent: b",
+            "NoColonHere",
+            "Bad Name: value",
+            "X-Empty:   ",
+            """{"X-Num": 123}""",
+            """{"X-Broken": "unclosed}""",
+            (1..21).joinToString("\n") { "X-H$it: v$it" },
+        )) {
+            assertThrows(raw, IllegalArgumentException::class.java) { BigFishInput.parseHeaders(raw) }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BigFishInput.normalizeHeaders(mapOf("X-Inject" to "ok\r\nInjected: yes"))
+        }
+    }
 }

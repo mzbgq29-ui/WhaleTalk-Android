@@ -134,6 +134,28 @@ open class BigFishStudioActivity : ComponentActivity() {
                 dismissButton = { TextButton(onClick = vm::closeConfigPreview) { Text("取消") } },
             )
         }
+        vm.verificationFailure?.let { failure ->
+            AlertDialog(
+                onDismissRequest = vm::closeVerificationFailure,
+                title = { Text("直连测试未通过") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(failure.reason)
+                        Text(
+                            "直连测试由手机端直接发起，不会经过 AstrBot 插件。如果该服务依赖自定义请求头或 AstrBot 社区插件（如 OpenCode 请求头插件），可以先跳过测试并保存，再到聊天页验证。",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { vm.confirmConfig(deferred = failure.deferred, skipVerification = true) },
+                        enabled = !state.busy && !vm.busy,
+                    ) { Text("跳过测试并保存") }
+                },
+                dismissButton = { TextButton(onClick = vm::closeVerificationFailure) { Text("返回修改") } },
+            )
+        }
         val dockVisible = root && !keyboard
         val dockInset = if (dockVisible) 92.dp else 0.dp
         val qq = state.services.getValue(ServiceId.SNOWLUMA)
@@ -475,27 +497,30 @@ open class BigFishStudioActivity : ComponentActivity() {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BigFishModelPresets.all.forEach { preset ->
                 LiquidChoice(vm.endpoint == preset.endpoint, {
-                    if (vm.endpoint != preset.endpoint) vm.key = ""
+                    if (vm.endpoint != preset.endpoint) { vm.key = ""; vm.customHeaders = "" }
                     vm.endpoint = preset.endpoint; vm.model = preset.model
                 }, { Text(preset.title) }, enabled = enabled)
             }
         }
         StudioModelHelp()
-        StudioField(vm.endpoint, { if (vm.endpoint != it) vm.key = ""; vm.endpoint = it }, "API 地址", enabled = enabled)
+        StudioField(vm.endpoint, { if (vm.endpoint != it) { vm.key = ""; vm.customHeaders = "" }; vm.endpoint = it }, "API 地址", enabled = enabled)
         StudioField(vm.model, { vm.model = it }, "模型名称", enabled = enabled)
         StudioField(vm.key, { vm.key = it }, "API Key", secret = true, enabled = enabled,
             hint = if (vm.configured) "留空可继续使用此地址已保存的密钥" else "仅用于连接你选择的服务商")
+        StudioField(vm.customHeaders, { vm.customHeaders = it }, "自定义请求头（可选）", multiline = true, enabled = enabled,
+            hint = "每行一条 Name: Value，或填 JSON 对象；如 User-Agent: opencode/1.0")
         val context = androidx.compose.ui.platform.LocalContext.current
         val discoveryEndpoint = vm.endpoint
         val discoveryKey = vm.key
+        val discoveryHeaders = vm.customHeaders
         StudioModelPicker(discoveryEndpoint, enabled, keyReader = {
             discoveryKey.ifBlank { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 BigFishSetupRepository(context).savedKeyFor(io.astrbot.android.core.BigFishInput.normalizeEndpoint(discoveryEndpoint))
             } }
-        }, choose = { vm.model = it })
+        }, choose = { vm.model = it }, headersReader = { io.astrbot.android.core.BigFishInput.parseHeaders(discoveryHeaders) })
     }
     LiquidOutlinedButton(vm::testModel, Modifier.fillMaxWidth(), enabled = enabled) { Text("测试当前模型（不保存）") }
-    Text("测试会发送一次短请求并显示耗时，可能产生少量费用。", style = MaterialTheme.typography.bodySmall)
+    Text("直连测试由手机端直接发起，不会经过 AstrBot 插件，可能产生少量费用。若服务依赖社区请求头插件，可在保存时跳过直连测试。", style = MaterialTheme.typography.bodySmall)
     LiquidButton(vm::saveConfig, Modifier.fillMaxWidth(), enabled = enabled && state.componentsReady && vm.loaded) { Text("查看改动") }
     if (!state.componentsReady) StudioEmpty("先准备运行环境", "在初次设置中完成环境准备后即可保存。")
     Text("云端调用由服务商计费。密钥不会出现在页面状态、日志导出或分享内容中。", style = MaterialTheme.typography.bodySmall)

@@ -39,6 +39,7 @@ internal class BigFishSetupRepository(private val context: Context) {
             if (saved.optString("endpoint") != input.endpoint) add("API 地址")
             if (saved.optString("model") != input.model) add("模型")
             if (savedKeyFor(input.endpoint) != input.key) add("API 密钥")
+            if (savedHeadersFor(input.endpoint) != input.customHeaders) add("自定义请求头")
             val oldOwner = saved.optString("owner")
             if (BigFishInput.parseIds(saved.optString("friends")).toSet() - oldOwner != input.friends.toSet() - input.owner) add("好友名单")
             if (BigFishInput.parseIds(saved.optString("groups")).toSet() != input.groups.toSet()) add("群名单")
@@ -67,11 +68,27 @@ internal class BigFishSetupRepository(private val context: Context) {
         }
         return ""
     }
+    fun savedHeadersFor(endpoint: String): Map<String, String> {
+        val saved = summary()?.optString("endpoint") ?: return emptyMap()
+        val target = runCatching { BigFishInput.normalizeEndpoint(endpoint) }.getOrNull() ?: return emptyMap()
+        if (target != runCatching { BigFishInput.normalizeEndpoint(saved) }.getOrNull()) return emptyMap()
+        val providers = safeRead(configuration)?.optJSONArray("provider_sources") ?: return emptyMap()
+        for (i in 0 until providers.length()) {
+            val provider = providers.optJSONObject(i) ?: continue
+            if (provider.optString("id") == BigFishConfig.SOURCE) {
+                val actual = runCatching { BigFishInput.normalizeEndpoint(provider.optString("api_base")) }.getOrNull()
+                return if (actual == target) readHeadersJson(provider.optJSONObject("custom_headers")) else emptyMap()
+            }
+        }
+        return emptyMap()
+    }
     fun request(input: BigFishInput, verifiedAt: Long, preferencesOnly: Boolean = false, deferred: Boolean = false): String {
         check(!needsRecovery) { "上次配置需要先恢复，请点击重试" }
         val id = java.util.UUID.randomUUID().toString()
+        val headersJson = JSONObject().apply { input.customHeaders.forEach { (k, v) -> put(k, v) } }
         write(request, JSONObject().put("schema", 1).put("owner", input.owner).put("endpoint", input.endpoint)
-            .put("model", input.model).put("key", input.key).put("friends", input.friends.joinToString(","))
+            .put("model", input.model).put("key", input.key).put("custom_headers", headersJson)
+            .put("friends", input.friends.joinToString(","))
             .put("groups", input.groups.joinToString(",")).put("options", BigFishConfig.optionsJson(input.options))
             .put("verifiedAt", verifiedAt).put("requestId", id).put("preferencesOnly", preferencesOnly).put("deferred", deferred))
         return id
@@ -80,7 +97,9 @@ internal class BigFishSetupRepository(private val context: Context) {
         check(!needsRecovery) { "上次配置尚未恢复" }
         val values = requireNotNull(safeRead(request)) { "请先填写模型信息" }
         val input = BigFishInput(values.getString("owner"), values.getString("endpoint"), values.getString("model"),
-            values.getString("key"), values.optString("friends"), values.optString("groups"), BigFishConfig.readOptions(values.optJSONObject("options")))
+            values.getString("key"), values.optString("friends"), values.optString("groups"),
+            BigFishConfig.readOptions(values.optJSONObject("options")),
+            readHeadersJson(values.optJSONObject("custom_headers")))
         val current = requireNotNull(safeRead(configuration)) { "运行环境尚未准备好" }
         val existingToken = QqPlatform.bridge(current)?.token.orEmpty()
         val token = existingToken.takeIf { it.matches(Regex("[a-f0-9]{64}")) } ?: ByteArray(32).also(SecureRandom()::nextBytes)
@@ -102,6 +121,7 @@ internal class BigFishSetupRepository(private val context: Context) {
         // No key or bridge token is copied into the presentation record.
         val result = JSONObject(values.toString()).apply {
             remove("key")
+            remove("custom_headers")
             remove("preferencesOnly")
             remove("deferred")
             put("configuredAt", System.currentTimeMillis())
@@ -142,6 +162,17 @@ internal class BigFishSetupRepository(private val context: Context) {
         if (!DurableFiles.exists(file)) return null
         check(!java.nio.file.Files.isSymbolicLink(file.toPath()) && file.length() <= 8 * 1024 * 1024) { "配置文件不符合预期，原文件已保留" }
         return try { DurableFiles.read(file) } catch (_: Exception) { error("无法读取配置，原文件已保留，请打开高级管理检查") }
+    }
+    private fun readHeadersJson(raw: JSONObject?): Map<String, String> {
+        if (raw == null) return emptyMap()
+        val entries = LinkedHashMap<String, String>()
+        val keys = raw.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val value = raw.opt(key) as? String ?: continue
+            entries[key] = value
+        }
+        return runCatching { BigFishInput.normalizeHeaders(entries) }.getOrDefault(emptyMap())
     }
     private fun write(file: File, value: JSONObject) {
         DurableFiles.write(file, value)

@@ -60,6 +60,7 @@ import java.io.File
 class BigFishForm : ViewModel() {
     var owner by mutableStateOf("")
     var key by mutableStateOf("")
+    var customHeaders by mutableStateOf("")
     var endpoint by mutableStateOf("https://api.deepseek.com/v1")
     var model by mutableStateOf("deepseek-chat")
     var friends by mutableStateOf("")
@@ -69,7 +70,7 @@ class BigFishForm : ViewModel() {
     var task by mutableStateOf("")
     var options by mutableStateOf(BigFishOptions())
     var wakeWord by mutableStateOf("鲸语")
-    override fun onCleared() { key = "" }
+    override fun onCleared() { key = ""; customHeaders = "" }
 }
 
 /** Guided entry; service supervision, PRoot, login WebUI, personas and recovery are reused upstream. */
@@ -126,6 +127,7 @@ class BigFishWizardActivity : ComponentActivity() {
         var showKey by remember { mutableStateOf(false) }
         var elapsed by remember { mutableLongStateOf(0) }
         var verificationJob by remember { mutableStateOf<Job?>(null) }
+        var unverifiedPrompt by remember { mutableStateOf<Pair<BigFishInput, String>?>(null) }
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         DisposableEffect(lifecycle) {
             val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) showKey = false }
@@ -149,8 +151,11 @@ class BigFishWizardActivity : ComponentActivity() {
                 refreshRecord()
                 record?.let { saved ->
                     if (form.owner.isEmpty()) {
-                        form.owner = saved.optString("owner"); form.endpoint = saved.optString("endpoint", form.endpoint)
-                        form.model = saved.optString("model", form.model); form.friends = saved.optString("friends"); form.groups = saved.optString("groups")
+                        val savedEndpoint = saved.optString("endpoint", form.endpoint)
+                        val savedHeaders = withContext(Dispatchers.IO) { repository.savedHeadersFor(savedEndpoint) }
+                        form.owner = saved.optString("owner"); form.endpoint = savedEndpoint
+                        form.model = saved.optString("model", form.model); form.customHeaders = BigFishInput.formatHeaders(savedHeaders)
+                        form.friends = saved.optString("friends"); form.groups = saved.optString("groups")
                         form.options = BigFishConfig.readOptions(saved.optJSONObject("options")); form.wakeWord = form.options.wakeWord
                     }
                 }
@@ -185,6 +190,40 @@ class BigFishWizardActivity : ComponentActivity() {
             if (pendingLogin && qqService.canOpenWebUi) { pendingLogin = false; backend(ServiceId.SNOWLUMA) }
         }
 
+        unverifiedPrompt?.let { (unverifiedInput, reason) ->
+            AlertDialog(
+                onDismissRequest = { unverifiedPrompt = null },
+                title = { Text("直连测试未通过") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(reason)
+                        Text(
+                            "直连测试由手机端直接发起，不会经过 AstrBot 插件。如果该服务依赖自定义请求头或 AstrBot 社区插件（如 OpenCode 请求头插件），可以先跳过测试直接保存，再到聊天页验证。",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            unverifiedPrompt = null
+                            if (form.saving || state.busy) return@TextButton
+                            form.saving = true; form.error = null; form.task = "正在跳过测试并保存配置…"
+                            verificationJob = scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { RuntimeStore.operationLock.withLock { repository.request(unverifiedInput, 0L) } }
+                                    form.key = ""; requested = command("bigfish-configure")
+                                } catch (cancelled: CancellationException) { throw cancelled }
+                                catch (failure: Exception) { form.error = failure.message?.let(SecretRedactor::redact)?.take(240) ?: "配置未完成，请检查输入后重试" }
+                                finally { form.saving = false; verificationJob = null }
+                            }
+                        },
+                        enabled = !working,
+                    ) { Text("跳过测试直接保存") }
+                },
+                dismissButton = { TextButton(onClick = { unverifiedPrompt = null }) { Text("返回修改") } },
+            )
+        }
         Scaffold(containerColor = Color.Transparent,
             topBar = {
                 LiquidPanel(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp)) {
@@ -215,15 +254,23 @@ class BigFishWizardActivity : ComponentActivity() {
                                 if (form.saving || state.busy) return@LiquidButton
                                 form.saving = true; form.error = null; form.task = "正在验证模型连接…"
                                 verificationJob = scope.launch {
+                                    var parsedInput: BigFishInput? = null
                                     try {
                                         val input = withContext(Dispatchers.IO) { BigFishInput(form.owner, form.endpoint, form.model,
-                                            form.key.ifBlank { repository.savedKeyFor(form.endpoint) }, form.friends, form.groups, form.options.copy(wakeWord = form.wakeWord.trim())) }
+                                            form.key.ifBlank { repository.savedKeyFor(form.endpoint) }, form.friends, form.groups,
+                                            form.options.copy(wakeWord = form.wakeWord.trim()), BigFishInput.parseHeaders(form.customHeaders)) }
+                                        parsedInput = input
                                         BigFishModelVerifier().verify(input)
                                         form.task = "验证通过，正在保存配置…"
                                         withContext(Dispatchers.IO) { RuntimeStore.operationLock.withLock { repository.request(input, System.currentTimeMillis()) } }
                                         form.key = ""; requested = command("bigfish-configure")
                                     } catch (failure: CancellationException) { throw failure }
-                                    catch (failure: Exception) { form.error = failure.message?.takeIf { it.any { c -> c in '\u4e00'..'\u9fff' } } ?: "配置未完成，请检查输入后重试" }
+                                    catch (failure: Exception) {
+                                        val message = failure.message?.let(SecretRedactor::redact)?.take(240)
+                                            ?.takeIf { it.any { c -> c in '\u4e00'..'\u9fff' } } ?: "配置未完成，请检查输入后重试"
+                                        if (parsedInput != null) unverifiedPrompt = parsedInput to message
+                                        else form.error = message
+                                    }
                                     finally { form.saving = false; verificationJob = null }
                                 }
                             }, enabled = loaded && !working && state.componentsReady, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
@@ -310,7 +357,7 @@ class BigFishWizardActivity : ComponentActivity() {
                                 }
                                 DropdownMenu(expanded = presetMenu, onDismissRequest = { presetMenu = false }) {
                                     BigFishModelPresets.all.forEach { preset -> DropdownMenuItem(text = { Text(preset.title) }, onClick = {
-                                        if (form.endpoint != preset.endpoint) form.key = ""
+                                        if (form.endpoint != preset.endpoint) { form.key = ""; form.customHeaders = "" }
                                         form.endpoint = preset.endpoint; form.model = preset.model; presetMenu = false
                                     }) }
                                     DropdownMenuItem(text = { Text("自定义兼容接口") }, onClick = { presetMenu = false; advancedFields = true })
@@ -326,8 +373,9 @@ class BigFishWizardActivity : ComponentActivity() {
                             Text("验证会向你的模型发送一次简短请求，按服务商规则计费。密钥用于本机配置，不会写入界面状态备份。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             TextButton(onClick = { advancedFields = !advancedFields }, enabled = !working) { Text(if (advancedFields) "收起更多配置" else "模型地址、群聊和好友设置  ↓") }
                             if (advancedFields) {
-                                OutlinedTextField(form.endpoint, { if (form.endpoint != it) form.key = ""; form.endpoint = it }, Modifier.fillMaxWidth(), label = { Text("API 基础地址（HTTPS）") }, singleLine = true, enabled = !working)
+                                OutlinedTextField(form.endpoint, { if (form.endpoint != it) { form.key = ""; form.customHeaders = "" }; form.endpoint = it }, Modifier.fillMaxWidth(), label = { Text("API 基础地址（HTTPS）") }, singleLine = true, enabled = !working)
                                 OutlinedTextField(form.model, { form.model = it.take(160) }, Modifier.fillMaxWidth(), label = { Text("模型名称") }, singleLine = true, enabled = !working)
+                                OutlinedTextField(form.customHeaders, { form.customHeaders = it.take(16384) }, Modifier.fillMaxWidth(), label = { Text("自定义请求头（可选）") }, supportingText = { Text("每行一条 Name: Value，或填 JSON 对象；需要特定请求头的中转可在此填写") }, minLines = 2, enabled = !working)
                                 OutlinedTextField(form.friends, { form.friends = it.take(4096) }, Modifier.fillMaxWidth(), label = { Text("允许私聊的 QQ 号（可选）") }, supportingText = { Text("逗号分隔；主人始终加入") }, enabled = !working)
                                 OutlinedTextField(form.groups, { form.groups = it.take(4096) }, Modifier.fillMaxWidth(), label = { Text("允许回复的群号（可选）") }, supportingText = { Text("逗号分隔；群内 @或喊鲸语唤醒") }, enabled = !working)
                             }

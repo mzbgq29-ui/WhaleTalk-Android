@@ -26,13 +26,14 @@ import kotlinx.coroutines.launch
             Text("2. 填 API 地址\n优先选择上方服务商预设；自定义服务按官方文档填写 OpenAI 兼容的 Base URL，例如 https://api.deepseek.com/v1。无需追加 /chat/completions 或 /models，密钥单独填写。")
             Text("3. 选模型\n粘贴 API Key，点击「获取模型列表」，搜索并选中模型。列表来自服务商，可能含嵌入、重排或你无调用权限的模型；主聊天请选择支持 Chat Completions 的模型。服务商不支持列表时，可照文档手动输入完整模型 ID。")
             Text("4. 验证并保存\n填写日常使用的主人 QQ 大号，点击「验证连接并保存」。验证会发送一次短请求，可能产生少量费用；获取列表本身不发送聊天内容。成功后到「连接 QQ」登录机器人小号。")
-            Text("常见问题\n401 / 403：检查密钥、模型权限。\n402：检查余额。\n404：检查 API 地址和模型 ID。\n429：检查额度与限流。\n修改 API 地址后请重新确认密钥属于该服务商。已保存地址的密钥可留空复用；密钥不要发给别人。")
+            Text("常见问题\n400：检查模型参数、接口格式或是否缺少自定义请求头；若依赖 AstrBot 社区插件动态注入请求头，可在保存时跳过直连测试，再到聊天页验证。\n401 / 403：检查密钥、模型权限。\n402：检查余额。\n404：检查 API 地址和模型 ID。\n429：检查额度与限流。\n修改 API 地址后请重新确认密钥属于该服务商。已保存地址的密钥可留空复用；密钥不要发给别人。")
         }
     }, confirmButton = { TextButton(onClick = { open = false }) { Text("知道了") } })
 }
 
 @Composable internal fun StudioModelPicker(endpoint: String, enabled: Boolean, keyReader: suspend () -> String, choose: (String) -> Unit,
-    fetch: suspend (String, String) -> List<String> = { base, key -> BigFishModelCatalog().fetch(base, key) }) {
+    headersReader: suspend () -> Map<String, String> = { emptyMap() },
+    fetch: suspend (String, String) -> List<String> = { base, key -> BigFishModelCatalog().fetch(base, key, headersReader()) }) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val recentsStore = remember { ModelRecents(context) }

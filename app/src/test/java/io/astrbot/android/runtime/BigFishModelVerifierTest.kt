@@ -139,5 +139,47 @@ class BigFishModelVerifierTest {
             assertTrue(runCatching { catalog.fetch(input().endpoint, input().key) }.isFailure)
         }
     }
+    @Test fun sendsCustomHeadersDuringVerificationAndModelDiscovery() = runBlocking {
+        val headers = mapOf("User-Agent" to "opencode/1.0", "x-opencode-session" to "session-xyz")
+        val customInput = BigFishInput("100001", server.url("/v1").toString(), "fixture-model", "sk-fixture-not-a-real-key", customHeaders = headers)
+        server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"OK"}}]}"""))
+        verifier.verify(customInput)
+        val chatReq = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+        assertEquals("opencode/1.0", chatReq.getHeader("User-Agent"))
+        assertEquals("session-xyz", chatReq.getHeader("x-opencode-session"))
+
+        server.enqueue(MockResponse().setBody("""{"data":[{"id":"model-a"}]}"""))
+        assertEquals(listOf("model-a"), catalog.fetch(customInput.endpoint, customInput.key, headers))
+        val modelsReq = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+        assertEquals("opencode/1.0", modelsReq.getHeader("User-Agent"))
+        assertEquals("session-xyz", modelsReq.getHeader("x-opencode-session"))
+    }
+    @Test fun http400SurfacesRedactedDetailWithoutExposingSecrets() = runBlocking {
+        val secretHeader = "secret-session-token-999"
+        val customInput = BigFishInput(
+            "100001",
+            server.url("/v1").toString(),
+            "fixture-model",
+            "sk-fixture-not-a-real-key",
+            customHeaders = mapOf("x-opencode-session" to secretHeader),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(400)
+                .setBody("""{"error":{"message":"Missing required header for ${customInput.key} and $secretHeader"}}""")
+        )
+        val failure = runCatching { verifier.verify(customInput) }.exceptionOrNull()
+        assertNotNull(failure)
+        val message = failure!!.message!!
+        assertTrue(message.contains("HTTP 400"))
+        assertTrue(message.contains("Missing required header"))
+        assertTrue(message.contains("跳过测试"))
+        assertFalse(message.contains(customInput.key))
+        assertFalse(message.contains(secretHeader))
+
+        server.enqueue(MockResponse().setResponseCode(400).setBody("<html>Bad Request</html>"))
+        val htmlFailure = runCatching { verifier.verify(customInput) }.exceptionOrNull()!!.message!!
+        assertTrue(htmlFailure.contains("HTTP 400"))
+        assertFalse(htmlFailure.contains("<html>"))
+    }
 
 }

@@ -26,6 +26,7 @@ internal enum class StudioPage(val title: String, val section: String = "鲸鱼�
 
 internal data class StudioMessage(val mine: Boolean, val text: String)
 internal class StudioConfigPreview(val input: BigFishInput, val preferencesOnly: Boolean, val firstSetup: Boolean, val changes: List<String>)
+internal class StudioVerificationFailure(val preview: StudioConfigPreview, val deferred: Boolean, val reason: String)
 
 internal class StudioModel(application: Application) : AndroidViewModel(application) {
     val api = StudioApi(application)
@@ -36,6 +37,7 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
     var endpoint by mutableStateOf("https://api.deepseek.com/v1")
     var model by mutableStateOf("deepseek-chat")
     var key by mutableStateOf("")
+    var customHeaders by mutableStateOf("")
     var friends by mutableStateOf("")
     var groups by mutableStateOf("")
     var options by mutableStateOf(BigFishOptions())
@@ -43,6 +45,8 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
     var configured by mutableStateOf(false)
     var configRequest by mutableStateOf<String?>(null)
     var configPreview by mutableStateOf<StudioConfigPreview?>(null)
+        private set
+    var verificationFailure by mutableStateOf<StudioVerificationFailure?>(null)
         private set
     var pendingConfig by mutableStateOf(false)
         private set
@@ -75,14 +79,17 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         }
     }
     suspend fun reload() {
-        val (record, pending) = withContext(Dispatchers.IO) {
+        val (record, pending, savedHeaders) = withContext(Dispatchers.IO) {
             val repository = BigFishSetupRepository(context)
-            repository.summary() to repository.pending
+            val summary = repository.summary()
+            val headers = summary?.optString("endpoint")?.takeIf(String::isNotBlank)?.let(repository::savedHeadersFor).orEmpty()
+            Triple(summary, repository.pending, headers)
         }
         configured = record != null
         pendingConfig = pending
         record?.let {
             owner = it.optString("owner"); endpoint = it.optString("endpoint", endpoint); model = it.optString("model", model)
+            customHeaders = BigFishInput.formatHeaders(savedHeaders)
             friends = it.optString("friends"); groups = it.optString("groups"); options = BigFishConfig.readOptions(it.optJSONObject("options")); wakeWord = options.wakeWord
         }
     }
@@ -116,10 +123,11 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
                 check(saved != null) { "请先在云端模型页面保存主人和模型配置" }
                 val savedEndpoint = saved.getString("endpoint")
                 BigFishInput(saved.getString("owner"), savedEndpoint, saved.getString("model"), repository.savedKeyFor(savedEndpoint),
-                    friends, groups, options.copy(wakeWord = wakeWord.trim()))
+                    friends, groups, options.copy(wakeWord = wakeWord.trim()), repository.savedHeadersFor(savedEndpoint))
             } else BigFishInput(owner, endpoint, model, key.ifBlank { repository.savedKeyFor(endpoint) },
                 saved?.optString("friends").orEmpty(), saved?.optString("groups").orEmpty(),
-                saved?.let { BigFishConfig.readOptions(it.optJSONObject("options")) } ?: BigFishOptions())
+                saved?.let { BigFishConfig.readOptions(it.optJSONObject("options")) } ?: BigFishOptions(),
+                BigFishInput.parseHeaders(customHeaders))
             StudioConfigPreview(input, preferencesOnly, saved == null, repository.changedFields(input))
         }
         if (preview.changes.isEmpty()) {
@@ -129,24 +137,37 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun closeConfigPreview() { configPreview = null }
+    fun closeVerificationFailure() { verificationFailure = null }
 
-    fun confirmConfig(deferred: Boolean) = run(if (deferred) "保存待应用设置" else "应用设置") {
-        val preview = configPreview ?: return@run
+    fun confirmConfig(deferred: Boolean, skipVerification: Boolean = false) = run(if (deferred) "保存待应用设置" else "应用设置") {
+        val preview = configPreview ?: verificationFailure?.preview ?: return@run
         configPreview = null
+        verificationFailure = null
         val input = preview.input
-        val verifyModel = preview.firstSetup || preview.changes.any { it in setOf("API 地址", "模型", "API 密钥") }
-        if (verifyModel) BigFishModelVerifier().verify(input)
+        val verifyModel = preview.firstSetup || preview.changes.any { it in setOf("API 地址", "模型", "API 密钥", "自定义请求头") }
+        if (verifyModel && !skipVerification) {
+            try {
+                BigFishModelVerifier().verify(input)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                val reason = e.message?.let(io.astrbot.android.core.SecretRedactor::redact)?.take(240) ?: "直连测试未通过"
+                verificationFailure = StudioVerificationFailure(preview, deferred, reason)
+                return@run
+            }
+        }
+        val verifiedAt = if (verifyModel && skipVerification) 0L else System.currentTimeMillis()
         val id = withContext(Dispatchers.IO) {
             RuntimeStore.operationLock.withLock {
                 check(!RuntimeStore.state.value.busy) { "当前服务正在处理任务，请稍后重试" }
-                BigFishSetupRepository(context).request(input, System.currentTimeMillis(), preview.preferencesOnly, deferred)
+                BigFishSetupRepository(context).request(input, verifiedAt, preview.preferencesOnly, deferred)
             }
         }
         if (verifyModel) ModelRecents(context).remember(input.endpoint, input.model)
         key = ""
         pendingConfig = true
         if (deferred) {
-            notice = "已保存，下次启动 AstrBot 时应用"
+            notice = if (verifyModel && skipVerification) "已跳过直连测试并保存，下次启动 AstrBot 时应用" else "已保存，下次启动 AstrBot 时应用"
         } else {
             openQqAfterConfig = preview.firstSetup
             configRequest = RuntimeService.command(context, "bigfish-configure", updateId = id)
@@ -183,10 +204,11 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
     }
     fun testModel() = run("测试当前模型连接") {
         val base = endpoint; val selectedModel = model; val suppliedKey = key
+        val headers = BigFishInput.parseHeaders(customHeaders)
         val credentials = withContext(Dispatchers.IO) {
             suppliedKey.ifBlank { BigFishSetupRepository(context).savedKeyFor(base) }
         }
-        val input = BigFishInput("100001", base, selectedModel, credentials)
+        val input = BigFishInput("100001", base, selectedModel, credentials, customHeaders = headers)
         val begin = android.os.SystemClock.elapsedRealtime()
         BigFishModelVerifier().verify(input)
         val elapsed = android.os.SystemClock.elapsedRealtime() - begin
@@ -232,5 +254,5 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
             } finally { stoppingChat = false }
         }
     }
-    override fun onCleared() { key = ""; api.close(); super.onCleared() }
+    override fun onCleared() { key = ""; customHeaders = ""; api.close(); super.onCleared() }
 }

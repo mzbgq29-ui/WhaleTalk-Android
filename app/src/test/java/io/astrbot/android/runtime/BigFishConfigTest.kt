@@ -123,4 +123,18 @@ class BigFishConfigTest {
         assertFalse(configured.getJSONArray("provider").getJSONObject(0).getJSONObject("custom_extra_body").getBoolean("enable_thinking"))
         assertFalse(BigFishConfig.astrbot(JSONObject(), input, token).getJSONArray("provider").getJSONObject(0).getJSONObject("custom_extra_body").has("enable_thinking"))
     }
+    @Test fun persistsCustomHeadersAndPreservesThemDuringPreferenceOnlyUpdates() {
+        val headers = mapOf("User-Agent" to "opencode/1.0", "x-opencode-session" to "session-1")
+        val withHeaders = BigFishInput(input.owner, input.endpoint, input.model, input.key, customHeaders = headers)
+        val configured = BigFishConfig.astrbot(JSONObject(), withHeaders, token)
+        val sourceHeaders = configured.getJSONArray("provider_sources").getJSONObject(0).getJSONObject("custom_headers")
+        assertEquals("opencode/1.0", sourceHeaders.getString("User-Agent"))
+        assertEquals("session-1", sourceHeaders.getString("x-opencode-session"))
+
+        val prefsOnly = BigFishConfig.astrbot(configured, input, token, preferencesOnly = true, firstSetup = false)
+        assertEquals("opencode/1.0", prefsOnly.getJSONArray("provider_sources").getJSONObject(0).getJSONObject("custom_headers").getString("User-Agent"))
+
+        val cleared = BigFishConfig.astrbot(configured, input, token, preferencesOnly = false, firstSetup = false)
+        assertEquals(0, cleared.getJSONArray("provider_sources").getJSONObject(0).getJSONObject("custom_headers").length())
+    }
 }

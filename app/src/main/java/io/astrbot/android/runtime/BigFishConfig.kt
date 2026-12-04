@@ -25,6 +25,9 @@ internal object BigFishConfig {
                 .also { upsert(document, "provider_sources", SOURCE, it) }
             if (source.optJSONArray("key")?.optString(0) != input.key) source.put("key", JSONArray().put(input.key))
             source.put("api_base", input.endpoint)
+            val customHeaders = JSONObject()
+            input.customHeaders.forEach { (name, value) -> customHeaders.put(name, value) }
+            source.put("custom_headers", customHeaders)
             document.put("admins_id", JSONArray().put(input.owner))
         }
         val provider = find(document, "provider", MODEL) ?: JSONObject().put("id", MODEL).put("provider_source_id", SOURCE)

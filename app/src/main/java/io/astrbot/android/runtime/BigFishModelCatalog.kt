@@ -14,11 +14,13 @@ import kotlin.coroutines.resumeWithException
 internal class BigFishModelCatalog(private val client: OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS)
     .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()) {
-    suspend fun fetch(endpoint: String, key: String): List<String> {
-        val input = BigFishInput("100001", endpoint, "model-discovery", key)
+    suspend fun fetch(endpoint: String, key: String, customHeaders: Map<String, String> = emptyMap()): List<String> {
+        val input = BigFishInput("100001", endpoint, "model-discovery", key, customHeaders = customHeaders)
         return suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(Request.Builder().url(input.endpoint + "/models")
-                .header("Authorization", "Bearer " + input.key).get().build())
+            val builder = Request.Builder().url(input.endpoint + "/models")
+                .header("Authorization", "Bearer " + input.key)
+            input.customHeaders.forEach { (name, value) -> builder.header(name, value) }
+            val call = client.newCall(builder.get().build())
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {

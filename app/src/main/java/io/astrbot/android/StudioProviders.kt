@@ -44,7 +44,11 @@ import org.json.JSONObject
                 TextButton(onClick = { vm.run("测试云端模型") {
                     val result = vm.api.bot("/api/config/provider/check_one?id=${urlValue(item.getString("id"))}")
                     if (result is JSONObject && result.optString("status") == "available") vm.notice = "模型连接可用"
-                    else vm.error = (result as? JSONObject)?.optString("error")?.takeIf { it.isNotBlank() && it != "null" } ?: "模型暂时不可用，请检查服务商和配置"
+                    else {
+                        val detail = (result as? JSONObject)?.optString("error")?.takeIf { it.isNotBlank() && it != "null" }
+                        vm.error = if (detail != null) "$detail（若依赖社区插件动态注入请求头，请直接到聊天页测试）"
+                        else "模型暂时不可用，请检查服务商和配置；若依赖社区请求头插件，请直接到聊天页测试"
+                    }
                 } }) { Text("测试连接") }
                 if (item.optString("id") != BigFishConfig.MODEL) TextButton(onClick = { remove = item }) { Text("删除") }
             }
@@ -71,6 +75,18 @@ import org.json.JSONObject
     var endpoint by remember { mutableStateOf(initial.optString("api_base", initial.optString("embedding_api_base", initial.optString("rerank_api_base", "https://api.siliconflow.cn/v1")))) }
     var model by remember { mutableStateOf(initial.optString("model", initial.optString("embedding_model", initial.optString("rerank_model")))) }
     var secret by remember { mutableStateOf("") }
+    var headersText by remember {
+        val rawHeaders = (initial.optJSONObject("_studio_raw_config") ?: initial).optJSONObject("custom_headers")
+        val initialMap = LinkedHashMap<String, String>()
+        if (rawHeaders != null) {
+            val keys = rawHeaders.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                (rawHeaders.opt(k) as? String)?.let { initialMap[k] = it }
+            }
+        }
+        mutableStateOf(io.astrbot.android.core.BigFishInput.formatHeaders(initialMap))
+    }
     var failure by remember { mutableStateOf<String?>(null) }
     var enabled by remember { mutableStateOf(initial.optBoolean("enable", true)) }
     AlertDialog(onDismissRequest = dismiss, title = { Text(if (initial.has("id")) "编辑模型" else "添加模型") }, text = {
@@ -80,11 +96,13 @@ import org.json.JSONObject
                 LiquidChoice(role == value, { role = value }, { Text(title) })
             }
             StudioModelHelp()
-            StudioField(endpoint, { endpoint = it; secret = "" }, "API 地址")
+            StudioField(endpoint, { if (endpoint != it) { secret = ""; headersText = "" }; endpoint = it }, "API 地址")
             StudioField(model, { model = it }, "服务商模型名称")
             StudioField(secret, { secret = it }, "API Key", secret = true, hint = if (initial.has("id")) "留空可保留已保存密钥" else null)
+            StudioField(headersText, { headersText = it }, "自定义请求头（可选）", multiline = true, hint = "每行一条 Name: Value，或填 JSON 对象；如 User-Agent: opencode/1.0")
             val discoveryEndpoint = endpoint
             val discoveryKey = secret
+            val discoveryHeaders = headersText
             StudioModelPicker(discoveryEndpoint, true, keyReader = {
                 discoveryKey.ifBlank {
                     check(discoveryEndpoint == initial.optString("api_base", initial.optString("embedding_api_base", initial.optString("rerank_api_base")))) { "更换服务商地址后，请填写对应 API Key" }
@@ -94,7 +112,7 @@ import org.json.JSONObject
                         else -> initial.optJSONArray("key")?.optString(0).orEmpty()
                     }
                 }
-            }, choose = { model = it })
+            }, choose = { model = it }, headersReader = { io.astrbot.android.core.BigFishInput.parseHeaders(discoveryHeaders) })
             StudioSwitch("启用模型", "允许机器人调用这个云端服务", enabled) { enabled = it }
             Text("聊天和嵌入使用 OpenAI 兼容接口；重排使用兼容 vLLM 的 /rerank 接口。", style = MaterialTheme.typography.bodySmall)
             failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -110,10 +128,20 @@ import org.json.JSONObject
         if (secret.isNotBlank() && (secret.trim().length !in 8..8192 || secret.trim().any { it.isWhitespace() || it.isISOControl() })) {
             failure = "请填写完整的 API Key"; return@TextButton
         }
+        val parsedHeaders = try {
+            io.astrbot.android.core.BigFishInput.parseHeaders(headersText)
+        } catch (e: IllegalArgumentException) {
+            failure = e.message ?: "自定义请求头格式不正确"; return@TextButton
+        }
         val raw = initial.optJSONObject("_studio_raw_config")
         val result = JSONObject((raw ?: initial).toString()).put("id", id.trim()).put("enable", enabled).put("provider_type", role)
         result.remove("_studio_raw_config")
         if (!initial.has("id")) result.put("timeout", 90)
+        if (parsedHeaders.isNotEmpty() || raw?.has("custom_headers") == true || initial.has("custom_headers") || (role == "chat_completion" && raw?.optString("provider_source_id").isNullOrBlank())) {
+            val headersJson = JSONObject()
+            parsedHeaders.forEach { (k, v) -> headersJson.put(k, v) }
+            result.put("custom_headers", headersJson)
+        }
         when (role) {
             "embedding" -> result.put("type", "openai_embedding").put("provider", "openai").put("embedding_api_base", normalized)
                 .put("embedding_model", model.trim()).put("embedding_dimensions_mode", "auto").put("embedding_dimensions", initial.optInt("embedding_dimensions", 1024))
@@ -127,7 +155,7 @@ import org.json.JSONObject
             val fields = when (role) {
                 "embedding" -> listOf("type", "provider", "embedding_api_base", "embedding_api_key", "embedding_dimensions_mode", "embedding_dimensions")
                 "rerank" -> listOf("type", "provider", "rerank_api_base", "rerank_api_key", "rerank_api_suffix")
-                else -> listOf("type", "provider", "api_base", "key")
+                else -> listOf("type", "provider", "api_base", "key", "custom_headers")
             }
             for (field in fields) if (!raw.has(field) && result.opt(field)?.toString() == initial.opt(field)?.toString()) result.remove(field)
         }
