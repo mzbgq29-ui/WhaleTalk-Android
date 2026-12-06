@@ -66,8 +66,8 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_PREVIOUS}" ]; then
             PREVIOUS="${INPUT_PREVIOUS}"
           else
-            PREVIOUS="$(gh release list --limit 20 --json tagName,isDraft,isPrerelease --jq \
-              --arg rel "${RELEASE_TAG}" '[.[] | select((.isDraft|not) and (.isPrerelease|not) and (.tagName != $rel))][0].tagName' || true)"
+            PREVIOUS="$(gh release list --limit 20 --json tagName,isDraft,isPrerelease | jq -r \
+              --arg rel "${RELEASE_TAG}" '[.[] | select((.isDraft|not) and (.isPrerelease|not) and (.tagName != $rel))][0].tagName // ""' || true)"
             if [ -z "${PREVIOUS}" ] || [ "${PREVIOUS}" = "${RELEASE_TAG}" ]; then
               PREVIOUS="${PREVIOUS_FALLBACK_TAG}"
             fi
