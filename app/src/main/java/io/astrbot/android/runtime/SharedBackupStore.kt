@@ -34,8 +34,8 @@ data class SharedBackupItem(
 class SharedBackupSettings(context: Context) {
     private val preferences = context.getSharedPreferences("shared-backup", Context.MODE_PRIVATE)
     fun interval(): SharedBackupInterval = runCatching {
-        SharedBackupInterval.valueOf(preferences.getString(INTERVAL, SharedBackupInterval.DAILY.name)!!)
-    }.getOrDefault(SharedBackupInterval.DAILY)
+        SharedBackupInterval.valueOf(preferences.getString(INTERVAL, SharedBackupInterval.OFF.name)!!)
+    }.getOrDefault(SharedBackupInterval.OFF)
     fun setInterval(value: SharedBackupInterval) {
         check(preferences.edit().putString(INTERVAL, value.name).commit()) { "自动备份周期未能保存" }
     }

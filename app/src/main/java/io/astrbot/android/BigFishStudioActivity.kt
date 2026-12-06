@@ -685,7 +685,7 @@ open class BigFishStudioActivity : ComponentActivity() {
         }
         val reconnect = remember(context) { AutoReconnectSettings(context) }
         var autoReconnect by remember { mutableStateOf(reconnect.enabled()) }
-        StudioSwitch("掉线后自动重连", "默认开启。进程退出或消息通道断开后按 5 秒、15 秒、60 秒重试，次数用尽后停止并通知。手动暂停不会被拉起。", autoReconnect, !vm.busy) { value ->
+        StudioSwitch("掉线后自动重连", "默认开启。若 QQ 仍在线而仅消息通道断开，会优先仅重启桥接或 AstrBot 以保持 QQ 登录不断；仅在进程退出或 QQ 离线时按退避重试。手动暂停不会被拉起。", autoReconnect, !vm.busy) { value ->
             runCatching { reconnect.setEnabled(value); autoReconnect = value }
                 .onFailure { vm.error = "自动重连设置未能保存，请重试" }
         }

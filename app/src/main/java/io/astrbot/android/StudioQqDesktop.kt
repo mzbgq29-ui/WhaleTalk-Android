@@ -194,7 +194,7 @@ import kotlin.math.roundToInt
                     contentScale = ContentScale.Fit)
             }
         }
-        Text("下方是完整的 QQ 登录画面，验证码、滑块和快速登录都在这里完成。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("下方是完整的 QQ 登录画面，验证码、滑块和快速登录都在这里完成。建议在 QQ 窗口勾选「自动登录」；若使用代理软件，请将鲸语加入分应用直连/绕过名单以减少掉线。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         NativeQqFrame(state.bitmap, fit, client, Modifier.fillMaxWidth().weight(1f).testTag("qq-native-frame"))
     }
     if (keyboard) AlertDialog(onDismissRequest = { keyboard = false; text = "" }, title = { Text("向 QQ 输入") }, text = {

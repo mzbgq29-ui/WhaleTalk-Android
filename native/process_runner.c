@@ -123,7 +123,7 @@ int main(int argc, char **argv) {
             kill(-child, SIGTERM);
             stop_started = monotonic_ms();
         }
-        if (stop_started && monotonic_ms() - stop_started >= 4000) {
+        if (stop_started && monotonic_ms() - stop_started >= 12000) {
             kill(-child, SIGKILL);
             signal_adopted_children(SIGKILL);
         }

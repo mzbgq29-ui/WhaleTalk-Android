@@ -140,7 +140,7 @@ class ProcessSupervisor(
         val stopping = process
         if (stopping != null) withContext(Dispatchers.IO) {
             stopping.destroy()
-            if (!stopping.waitFor(10, TimeUnit.SECONDS)) {
+            if (!stopping.waitFor(15, TimeUnit.SECONDS)) {
                 stopping.destroyForcibly()
                 check(stopping.waitFor(5, TimeUnit.SECONDS)) { "服务进程未能退出" }
             }

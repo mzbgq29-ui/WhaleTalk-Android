@@ -64,8 +64,10 @@ jobs:
           echo "WHALETALK_NATIVE_HOST_DIR=$PWD/native/rust/target/release" >> "$GITHUB_ENV"
       - name: Check build script syntax
         run: python -B -c "import ast; from pathlib import Path; roots=[Path('tools'), Path('app/src/main/assets')]; [ast.parse(p.read_text(encoding='utf8'), filename=str(p)) for root in roots if root.exists() for p in root.rglob('*.py')]"
-      - name: Check guest_compat.c syntax
-        run: gcc -fsyntax-only -std=gnu11 -Wall app/src/main/assets/runtime/desktop/guest_compat.c
+      - name: Check native C syntax
+        run: |
+          gcc -fsyntax-only -std=gnu11 -Wall app/src/main/assets/runtime/desktop/guest_compat.c
+          gcc -fsyntax-only -std=gnu11 -Wall -Wextra -Werror native/process_runner.c native/terminal_runner.c
       - name: Run offline runtime checks
         run: |
           python3 tools/bigfish/check_qq_preparation.py

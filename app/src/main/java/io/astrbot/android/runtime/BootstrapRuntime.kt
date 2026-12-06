@@ -1,6 +1,7 @@
 package io.astrbot.android.runtime
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.os.Build
 import android.system.Os
 import io.astrbot.android.AppText
@@ -8,6 +9,7 @@ import io.astrbot.android.LocalizedStateException
 import io.astrbot.android.R
 import io.astrbot.android.checkLocalized
 import io.astrbot.android.core.ArchivePaths
+import io.astrbot.android.core.RuntimeDnsPolicy
 import io.astrbot.android.core.SecretRedactor
 import io.astrbot.android.requireLocalized
 import kotlinx.coroutines.*
@@ -15,7 +17,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.time.Instant
 
 /** The launch executables are installed from APK jniLibs, never chmod'd from writable assets. */
@@ -101,7 +105,7 @@ class BootstrapRuntime(private val context: Context) {
                 listOf("root", "tmp", "proc", "sys", "dev", "run", "var/tmp", "var/log", "var/cache", "persistent").forEach { File(staging, it).mkdirs() }
                 Os.chmod(File(staging, "tmp").path, 1023)
                 Os.chmod(File(staging, "var/tmp").path, 1023)
-                File(staging, "etc/resolv.conf").writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
+                syncResolvConf(staging)
                 progress(AppText.get(R.string.ui_verifying_extracted_runtime))
                 verifyAt(staging, complete = manifest.optString("kind") == "complete")
                 DurableFiles.write(File(staging, ".astrbot-bootstrap.json"), manifest)
@@ -279,12 +283,89 @@ class BootstrapRuntime(private val context: Context) {
     private fun processBuilderAt(guestRoot: File, vararg command: String): ProcessBuilder =
         processBuilderAt(guestRoot, isSeccompDisabledForCurrentKernel(context), *command)
 
+    fun syncResolvConf(guestRoot: File = rootfs) {
+        val etc = File(guestRoot, "etc")
+        if (!etc.isDirectory) return
+        val systemDns = runCatching {
+            val manager = context.getSystemService(ConnectivityManager::class.java)
+            val active = manager?.activeNetwork
+            manager?.getLinkProperties(active)?.dnsServers.orEmpty().mapNotNull { it.hostAddress }
+        }.getOrDefault(emptyList())
+        val content = RuntimeDnsPolicy.renderResolvConf(systemDns)
+        val target = File(etc, "resolv.conf")
+        if (target.isFile && !Files.isSymbolicLink(target.toPath()) &&
+            runCatching { target.readText() }.getOrNull() == content) {
+            return
+        }
+        val staged = File(etc, ".resolv.conf.whaletalk.tmp")
+        try {
+            staged.writeText(content)
+            Os.chmod(staged.path, 420)
+            Os.rename(staged.path, target.path)
+        } finally {
+            staged.delete()
+        }
+    }
+
+    private fun ensurePersistentMachineId(guestRoot: File, persistent: File): Pair<File, Boolean> {
+        val dir = File(persistent, "manager").apply { mkdirs() }
+        val target = File(dir, "machine-id")
+        val existing = target.takeIf { it.isFile }?.let { runCatching { it.readText().trim() }.getOrNull() }
+        val value = if (RuntimeDnsPolicy.isValidMachineId(existing)) {
+            existing!!
+        } else {
+            val inherited = listOf(File(guestRoot, "etc/machine-id"), File(guestRoot, "var/lib/dbus/machine-id"))
+                .firstNotNullOfOrNull { candidate ->
+                    runCatching {
+                        if (candidate.isFile) candidate.readText().trim().takeIf(RuntimeDnsPolicy::isValidMachineId) else null
+                    }.getOrNull()
+                }
+            val chosen = inherited ?: ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
+            val staged = File(dir, ".machine-id.tmp")
+            try {
+                staged.writeText("$chosen\n")
+                Os.chmod(staged.path, 420)
+                Os.rename(staged.path, target.path)
+            } finally {
+                staged.delete()
+            }
+            chosen
+        }
+        val guestEtc = File(guestRoot, "etc/machine-id")
+        if (guestEtc.parentFile?.isDirectory == true && !guestEtc.exists() && !Files.isSymbolicLink(guestEtc.toPath())) {
+            runCatching {
+                guestEtc.writeText("$value\n")
+                Os.chmod(guestEtc.path, 420)
+            }
+        }
+        val guestDbus = File(guestRoot, "var/lib/dbus/machine-id")
+        val bindDbus = guestDbus.parentFile?.isDirectory == true && !Files.isSymbolicLink(guestDbus.toPath())
+        if (bindDbus && !guestDbus.exists()) {
+            runCatching {
+                guestDbus.writeText("$value\n")
+                Os.chmod(guestDbus.path, 420)
+            }
+        }
+        return target to bindDbus
+    }
+
     private fun processBuilderAt(guestRoot: File, disableSeccomp: Boolean, vararg command: String): ProcessBuilder {
         val tmp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
         // Android has no /dev/shm; Electron needs a private writable shared-memory directory.
         val sharedMemory = File(context.cacheDir, "guest-shm").apply { mkdirs() }
         val persistent = File(context.filesDir, "persistent").apply { mkdirs() }
         val manager = File(context.filesDir, "manager").apply { mkdirs() }
+        runCatching { syncResolvConf(guestRoot) }
+        val machineIdBinding = runCatching { ensurePersistentMachineId(guestRoot, persistent) }.getOrNull()?.let { (file, bindDbus) ->
+            buildList {
+                if (File(guestRoot, "etc/machine-id").isFile) {
+                    add("-b"); add("${file.path}:/etc/machine-id")
+                }
+                if (bindDbus && File(guestRoot, "var/lib/dbus/machine-id").isFile) {
+                    add("-b"); add("${file.path}:/var/lib/dbus/machine-id")
+                }
+            }
+        }.orEmpty()
         io.astrbot.android.device.DeviceBridge.prepareGuest(context)
         val sharedFiles = File(context.getExternalFilesDir(null) ?: context.filesDir, "shared").apply { mkdirs() }
         // procfs reports Android host paths even inside PRoot. Keep our own
@@ -300,7 +381,7 @@ class BootstrapRuntime(private val context: Context) {
             "--kill-on-exit", "--link2symlink", "-0", "-r", guestRoot.path,
             "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "${sharedMemory.path}:/dev/shm",
             "-b", "${persistent.path}:/persistent", "-b", "${manager.path}:/manager", "-b", "${sharedFiles.path}:/android-share",
-        ) + hostPathBindings + listOf(
+        ) + machineIdBinding + hostPathBindings + listOf(
             "-w", "/root",
             "/usr/bin/env", "-i", "HOME=/root", "USER=root", "TMPDIR=/tmp",
             "PATH=/manager/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "ANDROID_SHARED_DIR=/android-share",

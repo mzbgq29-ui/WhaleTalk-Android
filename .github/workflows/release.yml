@@ -181,6 +181,13 @@ jobs:
           du -sh .local/inputs .local/inputs/assets .local/inputs/native || true
           df -h
 
+      - name: Rebuild manager native process runners
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          python3 tools/build_support/build_native.py --sdk "$SDK" --ndk "$ANDROID_NDK_HOME" \
+            --input-dir .local/inputs/native --output-dir .local/native-built
+
       - name: Verify Rust extractor with complete bundled runtime
         env:
           WHALETALK_RUNTIME_ASSETS: ${{ github.workspace }}/.local/inputs/assets
@@ -213,7 +220,7 @@ jobs:
               f"runtimeAssetsDir={Path('.local/inputs/assets').resolve()}\n"
               f"distributionAssetsDir={Path('.local/inputs/assets').resolve()}\n"
               f"optionalAssetsDir={Path('.local/inputs/assets').resolve()}\n"
-              f"nativeLibsDir={Path('.local/inputs/native').resolve()}\n",
+              f"nativeLibsDir={Path('.local/native-built').resolve()}\n",
               encoding="utf8",
           )
           signing = Path(".local/signing")

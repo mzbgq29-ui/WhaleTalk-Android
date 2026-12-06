@@ -126,10 +126,26 @@ class DiagnosticsRepository(private val context: Context) {
         runCatching {
             ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
         }.getOrNull()?.let { system.put("totalMemoryBytes", it.totalMem).put("availableMemoryBytes", it.availMem).put("lowMemory", it.lowMemory) }
+        val machineIdPresent = runCatching {
+            val file = File(context.filesDir, "persistent/manager/machine-id")
+            file.isFile && io.astrbot.android.core.RuntimeDnsPolicy.isValidMachineId(file.readText())
+        }.getOrDefault(false)
+        val resolvNameservers = runCatching {
+            val file = File(runtimeRoot, "etc/resolv.conf")
+            if (!file.isFile) emptyList()
+            else file.readLines().mapNotNull { line ->
+                val trimmed = line.trim()
+                if (trimmed.startsWith("nameserver ")) trimmed.removePrefix("nameserver ").trim().takeIf { it.isNotEmpty() } else null
+            }.take(6)
+        }.getOrDefault(emptyList())
         val manager = JSONObject().put("environmentInstalled", snapshot.environmentInstalled).put("componentsReady", snapshot.componentsReady)
             .put("maintenance", snapshot.maintenance.name).put("phase", safe(snapshot.phase))
             .put("versionNotice", inspection?.notice ?: JSONObject.NULL)
             .put("prootNoSeccomp", BootstrapRuntime.isSeccompDisabledForCurrentKernel(context))
+            .put("machineIdPresent", machineIdPresent)
+            .put("resolvConfNameservers", JSONArray(resolvNameservers))
+            .put("sharedBackupInterval", SharedBackupSettings(context).interval().name)
+            .put("autoReconnectEnabled", AutoReconnectSettings(context).enabled())
             .put("lastError", snapshot.error?.let { safe(it) } ?: JSONObject.NULL)
         val network = NetworkConnectivity.snapshot(context).let {
             JSONObject().put("state", it.state.name).put("checkedAt", it.checkedAtMillis ?: JSONObject.NULL)

@@ -66,6 +66,7 @@ with tempfile.TemporaryDirectory(prefix='bigfish-snow-launch-') as temporary:
     assert snow_env['SNOWLUMA_WEBUI_HOST'] == '127.0.0.1'
     assert qq_env['HOME'] == str(folder / 'persistent/home')
     assert qq_env['ASTRBOT_COMPAT_SELF_MEMORY'] == '1'
+    assert '--password-store=basic' in calls[2][0]
     assert calls[2][2] == qq
     assert json.loads(qq_config.read_text()) == {
         'curVersion': pinned_version, 'currentVersion': pinned_version, 'onErrorVersions': ['older', 'hot-updated'],
@@ -75,7 +76,61 @@ with tempfile.TemporaryDirectory(prefix='bigfish-snow-launch-') as temporary:
     profile = json.loads((launcher.ROOT / 'compat-profile.json').read_text())
     assert profile['symbol'] == 'snowluma_linux_hook_start_dynamic'
     assert profile['waitModule'] == 'wrapper.node' and profile['delayMs'] == 5000
-    print('Pinned QQ package, hot-update recovery, private IPC and existing account HOME: passed')
+    print('Pinned QQ package, hot-update recovery, basic password store, private IPC and existing account HOME: passed')
+
+    # Verify soft SnowLuma bridge restart keeps QQ process alive and preserves shutdown order.
+    launcher.stopping = False
+    launcher.children.clear()
+    bridge_calls = []
+
+    class FakeProc:
+        def __init__(self, name):
+            self.name = name
+            self.returncode = None
+            self.pid = None
+            self.stopped = False
+
+        def poll(self):
+            return self.returncode
+
+    def fake_launch(arguments, env=None, cwd=None):
+        proc = FakeProc(f'proc-{len(bridge_calls)}')
+        bridge_calls.append((arguments, proc))
+        launcher.children.append(proc)
+        return proc
+
+    def fake_stop_process(proc, timeout=5.0):
+        proc.stopped = True
+        proc.returncode = 0
+
+    sleep_ticks = [0]
+    clock = [1000.0]
+
+    def fake_sleep(seconds):
+        clock[0] += seconds
+        sleep_ticks[0] += 1
+        if sleep_ticks[0] == 1:
+            (launcher.STATE / 'restart-bridge.req').write_text('1')
+        elif sleep_ticks[0] == 2:
+            # Simulate an unexpected SnowLuma bridge crash while QQ stays alive.
+            bridge_calls[3][1].returncode = 137
+        elif len(bridge_calls) >= 5 or sleep_ticks[0] >= 30:
+            launcher.stopping = True
+
+    with patch.object(launcher, 'launch', fake_launch), \
+            patch.object(launcher, 'stop_process', fake_stop_process), \
+            patch.object(launcher.signal, 'signal'), \
+            patch.object(launcher.subprocess, 'run', return_value=SimpleNamespace(returncode=0)), \
+            patch.object(launcher.time, 'monotonic', side_effect=lambda: clock[0]), \
+            patch.object(launcher.time, 'sleep', fake_sleep):
+        assert launcher.main() == 0
+    assert len(bridge_calls) == 5, f'Expected desktop + snow + qq + 2 bridge restarts, got {len(bridge_calls)}'
+    desktop_proc, snow_proc_1, qq_proc, snow_proc_2, snow_proc_3 = [p for _, p in bridge_calls]
+    assert not qq_proc.stopped and qq_proc.returncode is None
+    assert snow_proc_1.stopped and snow_proc_2.stopped
+    assert launcher.children == [desktop_proc, snow_proc_3, qq_proc]
+    assert not (launcher.STATE / 'restart-bridge.req').exists()
+    print('Soft SnowLuma bridge restart and crash isolation keep QQ alive: passed')
 
     home = folder / 'persistent/home'
     qq_config.write_text('{broken')

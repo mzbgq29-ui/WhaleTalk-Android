@@ -60,7 +60,7 @@ data class ManagerState(
     val progressStartedAtElapsed: Long? = null,
     val runtimeStartedAtElapsed: Long? = null,
     val sharedBackups: List<SharedBackupItem> = emptyList(),
-    val sharedBackupInterval: SharedBackupInterval = SharedBackupInterval.DAILY,
+    val sharedBackupInterval: SharedBackupInterval = SharedBackupInterval.OFF,
 ) {
     val busy: Boolean get() = executing || pendingRequests.isNotEmpty()
 }
@@ -166,8 +166,8 @@ class RuntimeController(private val context: Context, private val scope: Corouti
     private val onlineUpdates = OnlineUpdateRepository(context)
     private val personas = PersonaRepository(context)
     private val bigFishSetup = BigFishSetupRepository(context)
-    private val client = OkHttpClient.Builder().connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(3, TimeUnit.SECONDS).callTimeout(5, TimeUnit.SECONDS).followRedirects(false).build()
+    private val client = OkHttpClient.Builder().connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS).followRedirects(false).build()
     private var snowHealth: SnowLumaHealth? = null
     private var snowEndpoint: LocalEndpoint? = null
     @Volatile private var activeSnowBridge: QqPlatform.Bridge? = null
@@ -230,10 +230,26 @@ class RuntimeController(private val context: Context, private val scope: Corouti
             execute("restart", ServiceId.SNOWLUMA, restartGuard = guard, onRestarted = { generation = it })
             generation
         },
+        restartBridge = { guard ->
+            commands.withLock {
+                if (!guard()) false
+                else BigFishSnowLuma(context).requestBridgeRestart()
+            }
+        },
+        restartAstrBot = { guard ->
+            var generation: Long? = null
+            execute("restart", ServiceId.ASTRBOT, restartGuard = guard, onRestarted = { generation = it })
+            generation
+        },
         desired = { preferences.getBoolean("desired_SNOWLUMA", false) },
         maintenance = { RuntimeStore.state.value.maintenance },
         busy = { RuntimeStore.state.value.busy },
     )
+
+    private fun qqActiveForAutomaticBackup(): Boolean =
+        supervisors.getValue(ServiceId.SNOWLUMA).state.value.let {
+            it.desiredRunning || it.process in setOf(ProcessState.STARTING, ProcessState.RUNNING)
+        }
 
     internal fun cancelAutomaticReconnect() = autoReconnect.cancel()
 
@@ -268,10 +284,19 @@ class RuntimeController(private val context: Context, private val scope: Corouti
         }
         SharedBackupScheduler.schedule(context)
         scope.launch(Dispatchers.IO) {
+            NetworkConnectivity.observe(context).collect { snapshot ->
+                if (RuntimeStore.owner === owner && RuntimeStore.state.value.environmentInstalled &&
+                    snapshot.state in setOf(InternetState.VALIDATED, InternetState.UNVALIDATED)) {
+                    runCatching { runtime.syncResolvConf() }
+                }
+            }
+        }
+        scope.launch(Dispatchers.IO) {
             while (isActive) {
                 delay(15 * 60 * 1000L)
                 if (RuntimeStore.owner === owner && RuntimeStore.state.value.componentsReady &&
-                    !RuntimeStore.state.value.busy && SharedBackupSettings(context).isDue()) {
+                    !RuntimeStore.state.value.busy && !qqActiveForAutomaticBackup() &&
+                    SharedBackupSettings(context).isDue()) {
                     runCatching { RuntimeService.command(context, "shared-backup", backupId = "automatic") }
                 }
             }
@@ -369,6 +394,12 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                         val accepted = supervisor.observe(before.processGeneration, health,
                             qq.state, oneBot, System.currentTimeMillis())
                         if (accepted && id == ServiceId.SNOWLUMA) {
+                            if (before.qq != qq.state) {
+                                event("qq-state ${before.qq.name} -> ${qq.state.name} (process=${before.process.name}, oneBot=${oneBot.name})")
+                            }
+                            if (before.oneBot != oneBot) {
+                                event("onebot-state ${before.oneBot.name} -> ${oneBot.name} (qq=${qq.state.name})")
+                            }
                             ConnectionAlerts(context).maybeNotify(before.qq, qq.state, before.oneBot, oneBot)
                             autoReconnect.onChannel(oneBot, before.processGeneration, astrBot.processGeneration)
                             if (before.qq != QqState.ONLINE && qq.state == QqState.ONLINE) {
@@ -394,10 +425,13 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                         terminalSessionId: Long? = null, desktopLan: Boolean = false, desktopLanPort: Int = 6082,
                         restartGuard: (() -> Boolean)? = null, onRestarted: ((Long) -> Unit)? = null): Unit = commands.withLock {
         if (restartGuard != null && !restartGuard()) return@withLock
-        if (action == "shared-backup" && backupId == "automatic" &&
-            (!SharedBackupSettings(context).isDue() || TerminalStore.state.value.running)) {
-            SharedBackupScheduler.schedule(context)
-            return@withLock
+        if (action == "shared-backup" && backupId == "automatic") {
+            val qqActive = qqActiveForAutomaticBackup()
+            if (!SharedBackupSettings(context).isDue() || TerminalStore.state.value.running || qqActive) {
+                if (qqActive) runCatching { event("自动共享备份已推迟：QQ 正在运行，避免中断登录") }
+                SharedBackupScheduler.schedule(context)
+                return@withLock
+            }
         }
         val diagnosticSnapshot = RuntimeStore.state.value
         var resumeSsh = false

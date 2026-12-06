@@ -203,7 +203,7 @@ import java.util.zip.ZipInputStream
         LiquidOutlinedButton(onClick = { export.launch("WhaleTalk-backup.zip") }, Modifier.fillMaxWidth(), enabled = !state.busy && state.componentsReady) { Text("导出便携备份（不含 QQ 登录）") }
         LiquidOutlinedButton(onClick = { import.launch(arrayOf("application/zip", "application/octet-stream")) }, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("选择备份文件恢复") }
     }
-    StudioCard("自动备份", "默认每天把登录状态、AstrBot 配置和插件备份到 Download/WhaleTalk/backups，最多保留 5 份，不会打包缓存。恢复前会先停止运行层并校验文件。") {
+    StudioCard("自动备份", "默认关闭。开启后会按周期把登录状态、AstrBot 配置和插件备份到 Download/WhaleTalk/backups（最多保留 5 份，排除缓存）。为避免中断 QQ 登录，QQ 在线时会自动推迟；需要立即备份请点上方按钮。") {
         listOf(SharedBackupInterval.OFF to "关闭", SharedBackupInterval.DAILY to "每天", SharedBackupInterval.WEEKLY to "每周").forEach { (id, label) ->
             LiquidChoice(state.sharedBackupInterval == id, {
                 runCatching { SharedBackupStore(context).setInterval(id); RuntimeStore.state.value = RuntimeStore.state.value.copy(sharedBackupInterval = id) }
@@ -292,7 +292,7 @@ import java.util.zip.ZipInputStream
     StudioCard("掉线自动重连") {
         val reconnect = remember { AutoReconnectSettings(context) }
         var autoReconnect by remember { mutableStateOf(reconnect.enabled()) }
-        StudioSwitch("QQ 或消息通道掉线后自动重连", "默认开启。按 5 秒、15 秒、60 秒退避重试，次数用尽后通知你并停止。你手动暂停服务时不会再拉起。", autoReconnect, !vm.busy) { value ->
+        StudioSwitch("QQ 或消息通道掉线后自动重连", "默认开启。若 QQ 仍在线而仅消息通道断开，会优先重启桥接或引擎而不中断 QQ 登录；仅在进程退出或 QQ 离线时按 15 秒、30 秒、60 秒退避重试。手动暂停服务时不会再拉起。", autoReconnect, !vm.busy) { value ->
             runCatching { reconnect.setEnabled(value); autoReconnect = value }
                 .onFailure { vm.error = "自动重连设置未能保存，请重试" }
         }

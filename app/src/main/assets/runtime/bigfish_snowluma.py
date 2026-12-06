@@ -28,6 +28,25 @@ def launch(args,env=None,cwd=None):
     children.append(child)
     return child
 
+def stop_process(child, timeout=5.0):
+    if child is None:
+        return
+    if child.poll() is None:
+        pid = getattr(child, 'pid', None)
+        if pid is not None:
+            try: os.killpg(pid, signal.SIGTERM)
+            except ProcessLookupError: pass
+        deadline = time.monotonic() + timeout
+        while child.poll() is None and time.monotonic() < deadline:
+            time.sleep(.1)
+        if child.poll() is None and pid is not None:
+            try: os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+    wait = getattr(child, 'wait', None)
+    if callable(wait):
+        try: wait(timeout=2)
+        except Exception: pass
+
 def managed_qq():
     """Use the verified official package installed independently of the base guest.
 
@@ -149,18 +168,61 @@ def main():
     password=(STATE/'bootstrap-password').read_text().strip()
     port=manager['port']
     snow_env=dict(env,SNOWLUMA_HOOK_AUTOLOAD='0',SNOWLUMA_WEBUI_HOST='127.0.0.1',SNOWLUMA_WEBUI_PORT=str(port),SNOWLUMA_WEBUI_BOOTSTRAP_PASSWORD=password,SNOWLUMA_ACCEPT_EULA='1',SNOWLUMA_ACCEPT_PRIVACY='1',SNOWLUMA_LOG_MAX_TOTAL_MB='128',SNOWLUMA_LOG_RETAIN_DAYS='3')
-    launch([str(DESKTOP/'guest-compat'),str(RUNTIME/'node'),str(RUNTIME/'index.mjs')],env=snow_env,cwd=STATE)
+    snow_args=[str(DESKTOP/'guest-compat'),str(RUNTIME/'node'),str(RUNTIME/'index.mjs')]
+    snow=launch(snow_args,env=snow_env,cwd=STATE)
     home=STATE.parent/'home'
     for p in (home,home/'.config',home/'.cache',home/'.local/share'): p.mkdir(parents=True,exist_ok=True)
     lock_path=STATE/'qq-version-lock.json'
     lock=json.loads(lock_path.read_text()) if lock_path.is_file() else {}
     isolate_hot_update(home, json.loads((DESKTOP/'sources.json').read_text())['qq']['version'], lock.get('enabled', True))
     qq_env=dict(env,HOME=str(home),XDG_CONFIG_HOME=str(home/'.config'),XDG_CACHE_HOME=str(home/'.cache'),XDG_DATA_HOME=str(home/'.local/share'),XDG_RUNTIME_DIR=str(runtime),ASTRBOT_COMPAT_PROFILE=str(profile),ASTRBOT_COMPAT_SELF_MEMORY='1',ASTRBOT_COMPAT_INIT_TIMEOUT_MS='180000')
-    launch(['/usr/bin/dbus-run-session','--',str(DESKTOP/'guest-compat'),'--profile',str(qq/'qq'),'--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--in-process-gpu','--disable-gpu-compositing','--disable-features=Vulkan'],env=qq_env,cwd=qq)
+    # --password-store=basic lets Electron persist QQ auto-login credentials under PRoot/dbus-run-session without gnome-keyring.
+    qq_proc=launch(['/usr/bin/dbus-run-session','--',str(DESKTOP/'guest-compat'),'--profile',str(qq/'qq'),'--no-sandbox','--password-store=basic','--disable-gpu','--disable-dev-shm-usage','--in-process-gpu','--disable-gpu-compositing','--disable-features=Vulkan'],env=qq_env,cwd=qq)
+    bridge_restart_req=STATE/'restart-bridge.req'
+    bridge_restart_req.unlink(missing_ok=True)
+    bridge_crash_times=[]
+
+    def restart_snow_bridge(reason):
+        nonlocal snow
+        print(reason, flush=True)
+        stop_process(snow, timeout=5.0)
+        if snow in children:
+            children.remove(snow)
+        replacement=launch(snow_args,env=snow_env,cwd=STATE)
+        # Keep QQ at the end of children so shutdown always signals QQ first before Xvfb exits.
+        if replacement in children and qq_proc in children:
+            children.remove(replacement)
+            children.insert(children.index(qq_proc), replacement)
+        snow=replacement
+
     print('WhaleTalk: SnowLuma ARM64 and bundled QQ '+json.loads((qq/'resources/app/package.json').read_text())['version']+' login desktop started',flush=True)
     while not stopping:
-        for child in children:
-            if child.poll() is not None: raise RuntimeError('QQ service component exited with status '+str(child.returncode))
+        if desktop.poll() is not None:
+            raise RuntimeError('QQ login desktop exited with status '+str(desktop.returncode))
+        if qq_proc.poll() is not None:
+            raise RuntimeError('QQ process exited with status '+str(qq_proc.returncode))
+        if bridge_restart_req.exists():
+            bridge_restart_req.unlink(missing_ok=True)
+            restart_snow_bridge('WhaleTalk: restarting SnowLuma bridge on request while keeping QQ online')
+        elif snow.poll() is not None:
+            now=time.monotonic()
+            bridge_crash_times=[t for t in bridge_crash_times if now-t<600]
+            if len(bridge_crash_times)>=5:
+                raise RuntimeError('SnowLuma bridge exited repeatedly with status '+str(snow.returncode))
+            bridge_crash_times.append(now)
+            exit_status=snow.returncode
+            wait_until=time.monotonic()+2.0
+            while not stopping and time.monotonic()<wait_until:
+                if desktop.poll() is not None or qq_proc.poll() is not None:
+                    break
+                time.sleep(.2)
+            if stopping:
+                break
+            if desktop.poll() is not None:
+                raise RuntimeError('QQ login desktop exited with status '+str(desktop.returncode))
+            if qq_proc.poll() is not None:
+                raise RuntimeError('QQ process exited with status '+str(qq_proc.returncode))
+            restart_snow_bridge('WhaleTalk: SnowLuma bridge exited with status '+str(exit_status)+'; restarting bridge while keeping QQ online')
         time.sleep(.3)
     return 0
 
@@ -172,7 +234,7 @@ if __name__=='__main__':
         for child in reversed(children):
             try: os.killpg(child.pid,signal.SIGTERM)
             except ProcessLookupError: pass
-        deadline=time.monotonic()+8
+        deadline=time.monotonic()+10
         while any(child.poll() is None for child in children) and time.monotonic()<deadline: time.sleep(.1)
         # QQ can leave helpers after its main process exits: terminate every owned group.
         for child in reversed(children):

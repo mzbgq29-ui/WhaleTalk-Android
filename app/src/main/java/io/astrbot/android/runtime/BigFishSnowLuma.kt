@@ -229,6 +229,17 @@ class BigFishSnowLuma(private val context: Context) {
     }
 
     fun password(): String = File(state, "bootstrap-password").readText().trim()
+
+    fun requestBridgeRestart(): Boolean = runCatching {
+        state.mkdirs()
+        val request = File(state, "restart-bridge.req")
+        val tmp = File(state, "restart-bridge.req.new")
+        tmp.writeText(System.currentTimeMillis().toString())
+        Os.chmod(tmp.path, 384)
+        Os.rename(tmp.path, request.path)
+        true
+    }.getOrDefault(false)
+
     companion object {
         const val COMMAND = "exec /usr/bin/python3 /manager/extensions/snowluma/launch.py"
         const val PREPARE_TIMEOUT_MS = 15 * 60 * 1000L

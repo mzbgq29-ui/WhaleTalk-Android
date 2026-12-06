@@ -24,4 +24,17 @@ class OneBotDropTrackerTest {
         tracker.observe(OneBotState.UNCONFIGURED, 2, 3, canRecover = false)
         assertFalse(tracker.observe(OneBotState.DISCONNECTED, 2, 3, canRecover = true))
     }
+
+    @Test fun consecutiveDropThresholdIgnoresTransientBlipsAndResetsOnReconnect() {
+        val tracker = OneBotDropTracker(requiredConsecutiveDrops = 3)
+        assertFalse(tracker.observe(OneBotState.CONNECTED, 1, 2, canRecover = true))
+        assertFalse(tracker.observe(OneBotState.DISCONNECTED, 1, 2, canRecover = true))
+        assertFalse(tracker.observe(OneBotState.DISCONNECTED, 1, 2, canRecover = true))
+        // Self-healing before threshold must reset the drop counter.
+        assertFalse(tracker.observe(OneBotState.CONNECTED, 1, 2, canRecover = true))
+        assertFalse(tracker.observe(OneBotState.DISCONNECTED, 1, 2, canRecover = true))
+        assertFalse(tracker.observe(OneBotState.DISCONNECTED, 1, 2, canRecover = true))
+        assertTrue(tracker.observe(OneBotState.DISCONNECTED, 1, 2, canRecover = true))
+        assertFalse(tracker.observe(OneBotState.DISCONNECTED, 1, 2, canRecover = true))
+    }
 }
