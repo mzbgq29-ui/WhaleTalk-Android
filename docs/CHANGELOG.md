@@ -1,5 +1,18 @@
 # 更新记录
 
+## v1.9.5（鲸语 WhaleTalk）
+
+管理器版本 `1.9.5`，版本代码 `100907`，包名为 `dev.whaletalk.android`。同签名的 1.4.0～1.9.4 可直接覆盖升级。
+
+### QQ 在线与恢复链路深度加固（响应 v1.9.4 代码审计）
+
+- **解耦 QQ 离线恢复与 OneBot 历史连接状态**：新增 `QqOfflineTracker`，即使冷启动或重启 AstrBot 后 OneBot 尚未建立过连接，连续 3 次确认 QQ `OFFLINE` 也能独立触发有限恢复；同时支持 QQ 在线而新代次 AstrBot 尚未首连时的通道恢复，并将非连续 `UNKNOWN` 从断连计数中清零。
+- **修复桥接软重启后的 401/短暂空表误判**：`SnowLumaHealth` 收到旧 token 的 `401` 时在同一轮立即重新认证重试；`bigfish_snowluma.py` 写入 `bridge-status.json` 就绪状态，软重启期间短暂空账号列表不再误报 `LOGGED_OUT` 终止恢复；仅在明确确认 QQ `OFFLINE` 时才走完整重启，避免误杀在线 QQ。
+- **修复停服落盘窗口与进程组残留**：`bigfish_snowluma.py` 改为分阶段停服（先停 QQ 进程组并按整个进程组存活等待最多 7 秒，保持 Xvfb/D-Bus 可用，避免 `dbus-run-session` 先退出导致 QQ 被提前强杀；再停桥接与桌面），并在桥接软重启时始终清理整个旧进程组并确认 6099 端口释放、新端口就绪；`desktop.sh` 改为有界等待加 `SIGKILL` 收尾，杜绝无期限 `wait`。统一 `DesktopEngine` / `SnowLumaEngine` 停服等待至 15 秒，并在 `reconcile` 同时等待 6099 与 5920 端口释放。
+- **增强切网/休眠假在线检测与 DNS 热更新**：`SnowLumaHealth` 纳入 `get_status.good` 链路健康度；`NetworkConnectivity` 监听 `onLinkPropertiesChanged` 与网络句柄变化，Wi-Fi ↔ 5G 切网或仅更换 DNS 时立即刷新 `resolv.conf` 并唤醒健康复查；保留最多 2 个系统 DNS（兼容双 DNS/私网）加国内兜底 DNS；后台降级状态轮询加快至 10 秒。
+- **加固并发写入、自动备份与 AstrBot 隔离重启**：`syncResolvConf` 与 `machine-id` 持久化改为加锁 + 唯一临时文件 + `fsync` + 原子重命名并安全解析容器内符号链接；自动备份统一守护主 QQ 与独立桌面 QQ，繁忙推迟时记录退避避免每 15 分钟重复唤醒；自动恢复重启 AstrBot 时不再顺带触发可能停止 QQ 的通用配置应用流程。
+- **补齐正式发布清单一致性与故障注入测试**：发布工作流在重编 `libprocess-runner.so` / `libterminal-runner.so` 后同步更新 `notices.zip` 内的 `release-inventory.json` 与 `noticesSha256`，并由 `verify_release.py` 校验；修复同 tag 重跑发布时的上一版本基线选择；新增真实子进程故障注入测试（`dbus-run-session` 提前退出、父进程崩溃残留监听端口、`desktop.sh` 忽略 `SIGTERM` 清理）。
+
 ## v1.9.4（鲸语 WhaleTalk）
 
 管理器版本 `1.9.4`，版本代码 `100906`，包名为 `dev.whaletalk.android`。同签名的 1.4.0～1.9.3 可直接覆盖升级。

@@ -13,6 +13,7 @@ root = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser()
 parser.add_argument("--sdk", type=Path, required=True)
 parser.add_argument("--previous-apk", type=Path)
+parser.add_argument("--native-build", type=Path, help="Optional native-build.json to verify rebuilt manager runners and release-inventory.json")
 parser.add_argument("--expected-certificate-sha256", default="f24ca4cc7c55c8c53845ec383a90b771573cdd86fb89d3865d087bc8d2aa5a96",
                     help="Explicit expected certificate for an independently signed build")
 args = parser.parse_args()
@@ -64,9 +65,21 @@ with zipfile.ZipFile(apk) as archive:
     source_hash=hashlib.sha256()
     for part in ["guest_compat.c","proc_locks.py","guest-compat"]: source_hash.update(archive.read("assets/runtime/desktop/"+part))
     assert source_hash.hexdigest()==compatibility["sourceSHA256"]
+    native_build = None
+    if args.native_build:
+        native_build = json.loads(args.native_build.read_text(encoding="utf-8"))
+        for program in native_build["programs"]:
+            assert hashlib.sha256((root / program["source"]).read_bytes()).hexdigest() == program["sourceSha256"], program["source"]
+            assert hashlib.sha256(archive.read(program["file"])).hexdigest() == program["sha256"], program["file"]
     with zipfile.ZipFile(__import__("io").BytesIO(archive.read("assets/third-party/notices.zip"))) as notices:
         assert "bigfish/vendor/PersonaLibrary/LICENSE" in notices.namelist()
         assert "bigfish/vendor/TavernLibrary/provenance.json" in notices.namelist()
+        if native_build is not None and "release-inventory.json" in notices.namelist():
+            inventory = json.loads(notices.read("release-inventory.json"))
+            recorded = {entry["file"]: entry["sha256"] for entry in inventory.get("native", {}).get("arm64-v8a", [])}
+            for program in native_build["programs"]:
+                name = Path(program["file"]).name
+                assert recorded.get(name) == program["sha256"], f"release-inventory.json mismatch for {name}"
     with archive.open("assets/bootstrap/arm64-v8a/ubuntu.tar.bin") as stream: assert digest(stream) == metadata["sha256"]
     qq = json.loads(archive.read("assets/bigfish/qq-package.json"))
     assert json.loads(archive.read("assets/runtime/desktop/sources.json"))["qq"] == qq
@@ -89,7 +102,7 @@ if apk.resolve() != output.resolve(): shutil.copy2(apk, output)
 with output.open('rb') as stream: assert digest(stream) == checksum
 report = {"apk": output.name, "bytes": output.stat().st_size, "sha256": checksum, "certificateSHA256": certificate,
           "schemes": ["v1", "v2", "v3"], "applicationId": application_id, "versionName": version, "versionCode": version_code,
-          "minSdk": 26, "targetSdk": 35, "abi": "arm64-v8a", "debuggable": False, "bundledRuntimeSHA256": metadata["sha256"], "bundledQqVersion": qq["version"], "bundledQqSHA256": qq["sha256"], "upgrade": upgrade}
+          "minSdk": 26, "targetSdk": 35, "abi": "arm64-v8a", "debuggable": False, "bundledRuntimeSHA256": metadata["sha256"], "bundledQqVersion": qq["version"], "bundledQqSHA256": qq["sha256"], "nativeBuild": native_build, "upgrade": upgrade}
 validation = root / "validation"; validation.mkdir(exist_ok=True)
 (validation / "apk-verification.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
 (validation / "apk-badging.txt").write_text(badging)

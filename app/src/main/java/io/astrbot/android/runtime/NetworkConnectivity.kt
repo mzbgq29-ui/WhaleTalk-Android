@@ -5,6 +5,7 @@ import io.astrbot.android.R
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Handler
@@ -18,7 +19,12 @@ import kotlinx.coroutines.flow.distinctUntilChangedBy
 enum class InternetState { UNKNOWN, DISCONNECTED, CAPTIVE_PORTAL, UNVALIDATED, VALIDATED }
 internal data class InternetCapabilities(val internet: Boolean, val validated: Boolean = false, val captivePortal: Boolean = false)
 
-data class NetworkSnapshot(val state: InternetState = InternetState.UNKNOWN, val checkedAtMillis: Long? = null) {
+data class NetworkSnapshot(
+    val state: InternetState = InternetState.UNKNOWN,
+    val checkedAtMillis: Long? = null,
+    val networkHandle: Long? = null,
+    val dnsServers: List<String> = emptyList(),
+) {
     val title: String get() = when (state) {
         InternetState.UNKNOWN -> AppText.get(R.string.ui_network_status_unknown)
         InternetState.DISCONNECTED -> AppText.get(R.string.ui_network_disconnected)
@@ -52,7 +58,13 @@ object NetworkConnectivity {
     fun snapshot(context: Context): NetworkSnapshot = runCatching {
         val manager = context.getSystemService(ConnectivityManager::class.java)
         val network = manager.activeNetwork
-        NetworkSnapshot(classify(network != null, facts(network?.let(manager::getNetworkCapabilities))), System.currentTimeMillis())
+        val dns = network?.let(manager::getLinkProperties)?.dnsServers.orEmpty().mapNotNull { it.hostAddress }
+        NetworkSnapshot(
+            classify(network != null, facts(network?.let(manager::getNetworkCapabilities))),
+            System.currentTimeMillis(),
+            network?.networkHandle,
+            dns,
+        )
     }.getOrElse { NetworkSnapshot() }
 
     fun observe(context: Context): Flow<NetworkSnapshot> {
@@ -61,24 +73,47 @@ object NetworkConnectivity {
             val manager = application.getSystemService(ConnectivityManager::class.java)
             val lock = Any()
             var current: Network? = null
+            var currentCapabilities: InternetCapabilities? = null
+            var currentDns: List<String> = emptyList()
+            fun emitCurrent() {
+                val net = current
+                trySend(
+                    NetworkSnapshot(
+                        classify(net != null, currentCapabilities),
+                        System.currentTimeMillis(),
+                        net?.networkHandle,
+                        currentDns,
+                    ),
+                )
+            }
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = synchronized(lock) {
                     current = network
+                    currentCapabilities = null
+                    currentDns = runCatching { manager.getLinkProperties(network)?.dnsServers.orEmpty().mapNotNull { it.hostAddress } }.getOrDefault(emptyList())
                     // Wait for this network's capabilities; do not reuse the old default's state.
-                    trySend(NetworkSnapshot(InternetState.UNKNOWN, System.currentTimeMillis()))
-                    Unit
+                    emitCurrent()
                 }
                 override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = synchronized(lock) {
-                    if (current == network) trySend(NetworkSnapshot(classify(true, facts(capabilities)), System.currentTimeMillis()))
-                    Unit
+                    if (current == network) {
+                        currentCapabilities = facts(capabilities)
+                        emitCurrent()
+                    }
+                }
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = synchronized(lock) {
+                    if (current == network) {
+                        currentDns = linkProperties.dnsServers.mapNotNull { it.hostAddress }
+                        emitCurrent()
+                    }
                 }
                 override fun onLost(network: Network) = synchronized(lock) {
                     // A replacement default may already have arrived before the old one is lost.
                     if (current == network) {
                         current = null
-                        trySend(NetworkSnapshot(InternetState.DISCONNECTED, System.currentTimeMillis()))
+                        currentCapabilities = null
+                        currentDns = emptyList()
+                        emitCurrent()
                     }
-                    Unit
                 }
             }
             var registered = false
@@ -87,7 +122,9 @@ object NetworkConnectivity {
                     manager.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
                     registered = true
                     current = manager.activeNetwork
-                    trySend(NetworkSnapshot(classify(current != null, facts(current?.let(manager::getNetworkCapabilities))), System.currentTimeMillis()))
+                    currentCapabilities = facts(current?.let(manager::getNetworkCapabilities))
+                    currentDns = current?.let(manager::getLinkProperties)?.dnsServers.orEmpty().mapNotNull { it.hostAddress }
+                    emitCurrent()
                 }
             }.onFailure {
                 if (registered) runCatching { manager.unregisterNetworkCallback(callback) }
@@ -96,6 +133,6 @@ object NetworkConnectivity {
                 close()
             }
             awaitClose { if (registered) runCatching { manager.unregisterNetworkCallback(callback) } }
-        }.conflate().distinctUntilChangedBy { it.state }
+        }.conflate().distinctUntilChangedBy { Triple(it.state, it.networkHandle, it.dnsServers) }
     }
 }

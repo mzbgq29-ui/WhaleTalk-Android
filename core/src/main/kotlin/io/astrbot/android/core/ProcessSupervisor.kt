@@ -105,7 +105,7 @@ class ProcessSupervisor(
             acquired.getAndSet(null)?.let { orphan ->
                 withContext(NonCancellable + Dispatchers.IO) {
                     orphan.destroy()
-                    if (!orphan.waitFor(2, TimeUnit.SECONDS)) orphan.destroyForcibly()
+                    if (!orphan.waitFor(6, TimeUnit.SECONDS)) orphan.destroyForcibly()
                 }
             }
             if (failure is CancellationException) {

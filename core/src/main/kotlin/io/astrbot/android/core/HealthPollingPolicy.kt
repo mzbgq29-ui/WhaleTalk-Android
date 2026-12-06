@@ -6,6 +6,7 @@ data class HealthPollingInput(
     val generation: Long,
     val visible: Boolean,
     val maintenance: MaintenanceState,
+    val degraded: Boolean = false,
 )
 
 /** Deadlines follow the last completed probe, so unrelated state emissions cannot postpone it. */
@@ -14,7 +15,11 @@ object HealthPollingPolicy {
         if (input.process != ProcessState.RUNNING) return null
         if (completedAtMillis == null || lastGeneration != input.generation) return 0
         val stable = input.health in setOf(HealthState.AVAILABLE, HealthState.DISABLED)
-        val interval = if (!input.visible && input.maintenance == MaintenanceState.IDLE && stable) 30_000L else 5_000L
+        val interval = when {
+            input.visible || input.maintenance != MaintenanceState.IDLE || !stable -> 5_000L
+            input.degraded -> 10_000L
+            else -> 30_000L
+        }
         return (interval - (nowMillis - completedAtMillis).coerceAtLeast(0)).coerceAtLeast(0)
     }
 }

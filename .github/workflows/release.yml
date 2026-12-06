@@ -67,7 +67,7 @@ jobs:
             PREVIOUS="${INPUT_PREVIOUS}"
           else
             PREVIOUS="$(gh release list --limit 20 --json tagName,isDraft,isPrerelease --jq \
-              '[.[] | select((.isDraft|not) and (.isPrerelease|not))][0].tagName' || true)"
+              --arg rel "${RELEASE_TAG}" '[.[] | select((.isDraft|not) and (.isPrerelease|not) and (.tagName != $rel))][0].tagName' || true)"
             if [ -z "${PREVIOUS}" ] || [ "${PREVIOUS}" = "${RELEASE_TAG}" ]; then
               PREVIOUS="${PREVIOUS_FALLBACK_TAG}"
             fi
@@ -187,6 +187,38 @@ jobs:
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           python3 tools/build_support/build_native.py --sdk "$SDK" --ndk "$ANDROID_NDK_HOME" \
             --input-dir .local/inputs/native --output-dir .local/native-built
+          python3 - <<'PY'
+          import hashlib, json, zipfile
+          from pathlib import Path
+          native_build = json.loads(Path(".local/native-built/native-build.json").read_text(encoding="utf8"))
+          updated_hashes = {Path(p["file"]).name: p["sha256"] for p in native_build["programs"]}
+          notices_zip = Path(".local/inputs/assets/third-party/notices.zip")
+          manifest_path = Path(".local/inputs/assets/third-party/manifest.json")
+          tmp_zip = notices_zip.with_suffix(".zip.new")
+          with zipfile.ZipFile(notices_zip, "r") as zin, zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+              for info in zin.infolist():
+                  data = zin.read(info.filename)
+                  if info.filename == "release-inventory.json":
+                      inventory = json.loads(data.decode("utf8"))
+                      arm64_entries = inventory.get("native", {}).get("arm64-v8a", [])
+                      matched = 0
+                      for entry in arm64_entries:
+                          name = entry.get("file")
+                          if name in updated_hashes:
+                              entry["sha256"] = updated_hashes[name]
+                              matched += 1
+                      assert matched == len(updated_hashes), f"Expected {len(updated_hashes)} runner entries in release-inventory.json, updated {matched}"
+                      data = (json.dumps(inventory, ensure_ascii=False, indent=2) + "\n").encode("utf8")
+                  new_info = zipfile.ZipInfo(info.filename, date_time=info.date_time)
+                  new_info.compress_type = info.compress_type
+                  new_info.external_attr = info.external_attr
+                  zout.writestr(new_info, data)
+          tmp_zip.replace(notices_zip)
+          manifest = json.loads(manifest_path.read_text(encoding="utf8"))
+          manifest["noticesSha256"] = hashlib.sha256(notices_zip.read_bytes()).hexdigest()
+          manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
+          print("Synchronized release-inventory.json and noticesSha256 for rebuilt runners:", updated_hashes)
+          PY
 
       - name: Verify Rust extractor with complete bundled runtime
         env:
@@ -288,7 +320,8 @@ jobs:
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           python3 tools/bigfish/verify_release.py --sdk "$SDK" \
             --expected-certificate-sha256 "$WHALETALK_RELEASE_CERT_SHA256" \
-            --previous-apk "$(head -1 "$RUNNER_TEMP/previous-apk.txt")"
+            --previous-apk "$(head -1 "$RUNNER_TEMP/previous-apk.txt")" \
+            --native-build .local/native-built/native-build.json
           python3 tools/build_support/build_rust.py verify-apk \
             --apk app/build/outputs/apk/bundled/release/app-bundled-release.apk
           cp validation/rust-native-verification.json native/rust/target/rust-build.json \

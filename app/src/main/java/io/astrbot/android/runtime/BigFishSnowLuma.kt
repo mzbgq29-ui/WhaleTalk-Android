@@ -233,11 +233,33 @@ class BigFishSnowLuma(private val context: Context) {
     fun requestBridgeRestart(): Boolean = runCatching {
         state.mkdirs()
         val request = File(state, "restart-bridge.req")
-        val tmp = File(state, "restart-bridge.req.new")
-        tmp.writeText(System.currentTimeMillis().toString())
-        Os.chmod(tmp.path, 384)
-        Os.rename(tmp.path, request.path)
+        val tmp = File.createTempFile(".restart-bridge-", ".tmp", state)
+        try {
+            val id = java.util.UUID.randomUUID().toString()
+            java.io.FileOutputStream(tmp).use { out ->
+                out.write(id.toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            Os.chmod(tmp.path, 384)
+            Os.rename(tmp.path, request.path)
+        } finally {
+            tmp.delete()
+        }
         true
+    }.getOrDefault(false)
+
+    /** True while SnowLuma Node is soft-restarting or within the brief hook re-attach grace period. */
+    fun isBridgeRestarting(nowMillis: Long = System.currentTimeMillis()): Boolean = runCatching {
+        if (File(state, "restart-bridge.req").isFile) return true
+        val status = DurableFiles.read(File(state, "bridge-status.json")) ?: return false
+        val phase = status.optString("state")
+        val updatedAt = status.optLong("updatedAtMs", 0L)
+        val age = (nowMillis - updatedAt).coerceAtLeast(0L)
+        when (phase) {
+            "restarting" -> age <= 30_000L
+            "ready" -> status.optInt("generation", 1) > 1 && age <= 15_000L
+            else -> false
+        }
     }.getOrDefault(false)
 
     companion object {

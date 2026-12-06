@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import io.astrbot.android.core.ProcessState
+import io.astrbot.android.core.ServiceId
 import io.astrbot.android.core.SharedBackupPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -222,7 +224,20 @@ class SharedBackupReceiver : BroadcastReceiver() {
         if (intent.action != "dev.whaletalk.android.SHARED_BACKUP") return
         val settings = SharedBackupSettings(context)
         if (settings.isDue(System.currentTimeMillis())) {
-            runCatching { RuntimeService.command(context, "shared-backup", backupId = "automatic") }
+            val qqOrTerminalBusy = RuntimeStore.owner != null && (
+                RuntimeStore.state.value.services[ServiceId.SNOWLUMA]?.let {
+                    it.desiredRunning || it.process in setOf(ProcessState.STARTING, ProcessState.RUNNING)
+                } == true ||
+                    DesktopStore.state.value.qqRunning ||
+                    SnowLumaStore.state.value.active ||
+                    TerminalStore.state.value.running
+                )
+            if (qqOrTerminalBusy) {
+                settings.markAttempt()
+            } else {
+                runCatching { RuntimeService.command(context, "shared-backup", backupId = "automatic") }
+                    .onFailure { settings.markAttempt() }
+            }
         }
         SharedBackupScheduler.schedule(context)
     }

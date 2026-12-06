@@ -164,7 +164,7 @@ class DesktopEngine(private val context: Context, private val scope: CoroutineSc
     private fun terminate(owned: Process?) {
         if (owned == null) return
         owned.destroy()
-        if (!owned.waitFor(8, TimeUnit.SECONDS)) { owned.destroyForcibly(); owned.waitFor(3, TimeUnit.SECONDS) }
+        if (!owned.waitFor(15, TimeUnit.SECONDS)) { owned.destroyForcibly(); owned.waitFor(3, TimeUnit.SECONDS) }
     }
 
     private suspend fun finish(role: String, owned: Owned?, previousOutput: Job?) {

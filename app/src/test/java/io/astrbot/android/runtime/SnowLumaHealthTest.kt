@@ -59,4 +59,23 @@ class SnowLumaHealthTest {
         assertEquals(QqState.UNKNOWN, health.query("private-fixture").state)
         assertEquals(2, server.requestCount)
     }
+    @Test fun reauthenticatesImmediatelyOn401AfterBridgeRestartAndChecksLinkGood() {
+        login()
+        reply("""{"list":[{"uin":"12345678"}]}""")
+        reply("""{"status":"ok","retcode":0,"data":{"online":true,"good":true}}""")
+        assertEquals(QqState.ONLINE, health.query("private-fixture").state)
+
+        // Simulate bridge soft restart: cached token gets 401 -> immediate re-login in the same query.
+        reply("""{"error":"expired"}""", 401)
+        reply("""{"success":true,"token":"fresh-token","mustChangePassword":false}""")
+        reply("""{"list":[{"uin":"12345678"}]}""")
+        reply("""{"status":"ok","retcode":0,"data":{"online":true,"good":false}}""")
+        val degraded = health.query("private-fixture")
+        assertEquals(QqState.OFFLINE, degraded.state)
+        assertEquals("12345678", degraded.account)
+
+        // Empty list during bridge hook re-attach grace window reports UNKNOWN instead of LOGGED_OUT.
+        reply("""{"list":[]}""")
+        assertEquals(QqState.UNKNOWN, health.query("private-fixture", allowEmptyListAsUnknown = true).state)
+    }
 }

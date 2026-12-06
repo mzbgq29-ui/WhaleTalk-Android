@@ -178,6 +178,7 @@ class RuntimeController(private val context: Context, private val scope: Corouti
     private var lastLogRetentionDeferred = 0
     private val preferences = context.getSharedPreferences("manager", Context.MODE_PRIVATE)
     private val histories = ServiceHistoryRepository(context)
+    private val networkRevision = MutableStateFlow(0L)
     private val supervisors = ServiceId.entries.associateWith { id ->
         ProcessSupervisor(id, scope, autoRestart = { AutoReconnectSettings(context).enabled() }, launcher = {
             if (id == ServiceId.SNOWLUMA) {
@@ -237,19 +238,35 @@ class RuntimeController(private val context: Context, private val scope: Corouti
             }
         },
         restartAstrBot = { guard ->
-            var generation: Long? = null
-            execute("restart", ServiceId.ASTRBOT, restartGuard = guard, onRestarted = { generation = it })
-            generation
+            restartAstrBotOnly(guard)
         },
         desired = { preferences.getBoolean("desired_SNOWLUMA", false) },
         maintenance = { RuntimeStore.state.value.maintenance },
         busy = { RuntimeStore.state.value.busy },
     )
 
+    private suspend fun restartAstrBotOnly(guard: () -> Boolean): Long? = commands.withLock {
+        if (!guard()) return@withLock null
+        updateState { it.copy(executing = true, phase = AppText.get(R.string.ui_starting_d784e, ServiceId.ASTRBOT.label)) }
+        try {
+            val supervisor = supervisors.getValue(ServiceId.ASTRBOT)
+            supervisor.stop()
+            supervisor.start()
+            if (activeConnections[ServiceId.ASTRBOT]?.let { it.enabled && it.endpoint != null } == true) {
+                waitForInterface(ServiceId.ASTRBOT)
+            }
+            supervisor.state.value.processGeneration
+        } finally {
+            withContext(NonCancellable) {
+                updateState { it.copy(executing = false) }
+            }
+        }
+    }
+
     private fun qqActiveForAutomaticBackup(): Boolean =
         supervisors.getValue(ServiceId.SNOWLUMA).state.value.let {
             it.desiredRunning || it.process in setOf(ProcessState.STARTING, ProcessState.RUNNING)
-        }
+        } || DesktopStore.state.value.qqRunning || desktopRepository.qqDesired() || SnowLumaStore.state.value.active
 
     internal fun cancelAutomaticReconnect() = autoReconnect.cancel()
 
@@ -287,7 +304,8 @@ class RuntimeController(private val context: Context, private val scope: Corouti
             NetworkConnectivity.observe(context).collect { snapshot ->
                 if (RuntimeStore.owner === owner && RuntimeStore.state.value.environmentInstalled &&
                     snapshot.state in setOf(InternetState.VALIDATED, InternetState.UNVALIDATED)) {
-                    runCatching { runtime.syncResolvConf() }
+                    runCatching { runtime.syncResolvConf(dnsOverride = snapshot.dnsServers.takeIf { it.isNotEmpty() }) }
+                    networkRevision.update { it + 1 }
                 }
             }
         }
@@ -296,7 +314,7 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                 delay(15 * 60 * 1000L)
                 if (RuntimeStore.owner === owner && RuntimeStore.state.value.componentsReady &&
                     !RuntimeStore.state.value.busy && !qqActiveForAutomaticBackup() &&
-                    SharedBackupSettings(context).isDue()) {
+                    !TerminalStore.state.value.running && SharedBackupSettings(context).isDue()) {
                     runCatching { RuntimeService.command(context, "shared-backup", backupId = "automatic") }
                 }
             }
@@ -333,19 +351,31 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                 var observedLaunch: String? = null
                 var completedAt: Long? = null
                 var completedGeneration: Long? = null
-                val polling = combine(supervisor.state, AppVisibility.visible,
-                    RuntimeStore.state.map { it.maintenance }.distinctUntilChanged()) { status, visible, maintenance ->
-                    HealthPollingInput(status.process, status.health, status.processGeneration, visible, maintenance)
+                var observedNetworkRevision = networkRevision.value
+                val polling = combine(
+                    supervisor.state,
+                    AppVisibility.visible,
+                    RuntimeStore.state.map { it.maintenance }.distinctUntilChanged(),
+                    networkRevision,
+                ) { status, visible, maintenance, netRev ->
+                    val degraded = id == ServiceId.SNOWLUMA &&
+                        (status.qq == QqState.OFFLINE || status.oneBot == OneBotState.DISCONNECTED)
+                    HealthPollingInput(status.process, status.health, status.processGeneration, visible, maintenance, degraded) to netRev
                 }.distinctUntilChanged()
                 while (isActive) {
-                    val input = polling.first()
+                    val currentSample = polling.first()
+                    val (input, netRev) = currentSample
+                    if (netRev != observedNetworkRevision) {
+                        observedNetworkRevision = netRev
+                        completedAt = null
+                    }
                     val wait = HealthPollingPolicy.delayMillis(input, completedGeneration, completedAt, android.os.SystemClock.elapsedRealtime())
                     if (wait == null) {
-                        polling.first { it.process == ProcessState.RUNNING }
+                        polling.first { it.first.process == ProcessState.RUNNING }
                         continue
                     }
                     if (wait > 0) {
-                        withTimeoutOrNull(wait) { polling.first { it != input } }
+                        withTimeoutOrNull(wait) { polling.first { it != currentSample } }
                         continue
                     }
                     val before = supervisor.state.value
@@ -380,8 +410,13 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                                 snowEndpoint = connection.endpoint
                                 snowHealth = connection.endpoint?.let { SnowLumaHealth(client, it) }
                             }
-                            runCatching { snowHealth?.query(BigFishSnowLuma(context).password()) ?: QqObservation(QqState.UNKNOWN) }
-                                .getOrDefault(QqObservation(QqState.UNKNOWN))
+                            val snowLumaHelper = BigFishSnowLuma(context)
+                            runCatching {
+                                snowHealth?.query(
+                                    snowLumaHelper.password(),
+                                    allowEmptyListAsUnknown = snowLumaHelper.isBridgeRestarting(),
+                                ) ?: QqObservation(QqState.UNKNOWN)
+                            }.getOrDefault(QqObservation(QqState.UNKNOWN))
                         } else QqObservation(QqState.UNKNOWN)
                         val astrBotSupervisor = supervisors.getValue(ServiceId.ASTRBOT)
                         val astrBot = astrBotSupervisor.state.value
@@ -401,7 +436,7 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                                 event("onebot-state ${before.oneBot.name} -> ${oneBot.name} (qq=${qq.state.name})")
                             }
                             ConnectionAlerts(context).maybeNotify(before.qq, qq.state, before.oneBot, oneBot)
-                            autoReconnect.onChannel(oneBot, before.processGeneration, astrBot.processGeneration)
+                            autoReconnect.onObservation(qq.state, oneBot, before.processGeneration, astrBot.processGeneration)
                             if (before.qq != QqState.ONLINE && qq.state == QqState.ONLINE) {
                                 val hasBackup = RuntimeStore.state.value.backups.isNotEmpty()
                                 val pending = preferences.getBoolean("backup_reminder_pending", true)
@@ -427,8 +462,13 @@ class RuntimeController(private val context: Context, private val scope: Corouti
         if (restartGuard != null && !restartGuard()) return@withLock
         if (action == "shared-backup" && backupId == "automatic") {
             val qqActive = qqActiveForAutomaticBackup()
-            if (!SharedBackupSettings(context).isDue() || TerminalStore.state.value.running || qqActive) {
-                if (qqActive) runCatching { event("自动共享备份已推迟：QQ 正在运行，避免中断登录") }
+            val terminalActive = TerminalStore.state.value.running
+            val settings = SharedBackupSettings(context)
+            if (!settings.isDue() || terminalActive || qqActive) {
+                if (qqActive || terminalActive) {
+                    settings.markAttempt()
+                    if (qqActive) runCatching { event("自动共享备份已推迟：QQ 正在运行，避免中断登录") }
+                }
                 SharedBackupScheduler.schedule(context)
                 return@withLock
             }
@@ -519,7 +559,12 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                                 // The native owner cleans descendants on parent death. Allow that bounded
                                 // cleanup to finish; never kill an unknown process occupying this port.
                                 val endpoint = configuration.read(serviceId).endpoint
-                                if (endpoint != null && serviceId != ServiceId.ASTRBOT) withTimeout(15_000) {
+                                if (serviceId == ServiceId.SNOWLUMA) withTimeout(15_000) {
+                                    while ((endpoint != null && runCatching { checkPortFree(endpoint) }.isFailure) ||
+                                        runCatching { checkPortFree(LocalEndpoint(5920)) }.isFailure) {
+                                        delay(250)
+                                    }
+                                } else if (endpoint != null && serviceId != ServiceId.ASTRBOT) withTimeout(15_000) {
                                     while (runCatching { checkPortFree(endpoint) }.isFailure) delay(250)
                                 }
                                 supervisors.getValue(serviceId).start()

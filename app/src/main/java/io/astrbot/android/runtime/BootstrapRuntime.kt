@@ -283,70 +283,99 @@ class BootstrapRuntime(private val context: Context) {
     private fun processBuilderAt(guestRoot: File, vararg command: String): ProcessBuilder =
         processBuilderAt(guestRoot, isSeccompDisabledForCurrentKernel(context), *command)
 
-    fun syncResolvConf(guestRoot: File = rootfs) {
-        val etc = File(guestRoot, "etc")
-        if (!etc.isDirectory) return
-        val systemDns = runCatching {
-            val manager = context.getSystemService(ConnectivityManager::class.java)
-            val active = manager?.activeNetwork
-            manager?.getLinkProperties(active)?.dnsServers.orEmpty().mapNotNull { it.hostAddress }
-        }.getOrDefault(emptyList())
-        val content = RuntimeDnsPolicy.renderResolvConf(systemDns)
-        val target = File(etc, "resolv.conf")
-        if (target.isFile && !Files.isSymbolicLink(target.toPath()) &&
-            runCatching { target.readText() }.getOrNull() == content) {
-            return
-        }
-        val staged = File(etc, ".resolv.conf.whaletalk.tmp")
-        try {
-            staged.writeText(content)
-            Os.chmod(staged.path, 420)
-            Os.rename(staged.path, target.path)
-        } finally {
-            staged.delete()
-        }
-    }
-
-    private fun ensurePersistentMachineId(guestRoot: File, persistent: File): Pair<File, Boolean> {
-        val dir = File(persistent, "manager").apply { mkdirs() }
-        val target = File(dir, "machine-id")
-        val existing = target.takeIf { it.isFile }?.let { runCatching { it.readText().trim() }.getOrNull() }
-        val value = if (RuntimeDnsPolicy.isValidMachineId(existing)) {
-            existing!!
-        } else {
-            val inherited = listOf(File(guestRoot, "etc/machine-id"), File(guestRoot, "var/lib/dbus/machine-id"))
-                .firstNotNullOfOrNull { candidate ->
-                    runCatching {
-                        if (candidate.isFile) candidate.readText().trim().takeIf(RuntimeDnsPolicy::isValidMachineId) else null
-                    }.getOrNull()
-                }
-            val chosen = inherited ?: ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
-            val staged = File(dir, ".machine-id.tmp")
+    fun syncResolvConf(guestRoot: File = rootfs, dnsOverride: List<String>? = null) {
+        synchronized(resolvLock) {
+            val etc = File(guestRoot, "etc")
+            if (!etc.isDirectory) return
+            val systemDns = dnsOverride ?: runCatching {
+                val manager = context.getSystemService(ConnectivityManager::class.java)
+                val active = manager?.activeNetwork
+                manager?.getLinkProperties(active)?.dnsServers.orEmpty().mapNotNull { it.hostAddress }
+            }.getOrDefault(emptyList())
+            val content = RuntimeDnsPolicy.renderResolvConf(systemDns)
+            val target = File(etc, "resolv.conf")
+            if (target.isFile && !Files.isSymbolicLink(target.toPath()) &&
+                runCatching { target.readText() }.getOrNull() == content) {
+                return
+            }
+            val staged = File.createTempFile(".resolv.conf.", ".tmp", etc)
             try {
-                staged.writeText("$chosen\n")
+                java.io.FileOutputStream(staged).use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                    out.fd.sync()
+                }
                 Os.chmod(staged.path, 420)
                 Os.rename(staged.path, target.path)
             } finally {
                 staged.delete()
             }
-            chosen
         }
-        val guestEtc = File(guestRoot, "etc/machine-id")
-        if (guestEtc.parentFile?.isDirectory == true && !guestEtc.exists() && !Files.isSymbolicLink(guestEtc.toPath())) {
-            runCatching {
-                guestEtc.writeText("$value\n")
-                Os.chmod(guestEtc.path, 420)
+    }
+
+    private fun readGuestFileSafely(guestRoot: File, relativePath: String): String? = runCatching {
+        val candidate = File(guestRoot, relativePath)
+        val path = candidate.toPath()
+        val resolved = if (Files.isSymbolicLink(path)) {
+            val linkTarget = Files.readSymbolicLink(path).toString()
+            if (linkTarget.startsWith("/")) File(guestRoot, linkTarget.trimStart('/'))
+            else File(candidate.parentFile, linkTarget)
+        } else candidate
+        val canonicalRoot = guestRoot.canonicalFile.path
+        val canonicalResolved = resolved.canonicalFile
+        if (!canonicalResolved.path.startsWith("$canonicalRoot/") || !canonicalResolved.isFile) null
+        else canonicalResolved.readText().trim()
+    }.getOrNull()
+
+    private fun ensurePersistentMachineId(guestRoot: File, persistent: File): Pair<File, Boolean> {
+        synchronized(machineIdLock) {
+            val dir = File(persistent, "manager").apply { mkdirs() }
+            val target = File(dir, "machine-id")
+            val existing = target.takeIf { it.isFile }?.let { runCatching { it.readText().trim() }.getOrNull() }
+            val value = if (RuntimeDnsPolicy.isValidMachineId(existing)) {
+                existing!!
+            } else {
+                val inherited = listOf("etc/machine-id", "var/lib/dbus/machine-id")
+                    .firstNotNullOfOrNull { rel ->
+                        readGuestFileSafely(guestRoot, rel)?.takeIf(RuntimeDnsPolicy::isValidMachineId)
+                    }
+                val chosen = inherited ?: ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
+                val staged = File.createTempFile(".machine-id.", ".tmp", dir)
+                try {
+                    java.io.FileOutputStream(staged).use { out ->
+                        out.write("$chosen\n".toByteArray(Charsets.UTF_8))
+                        out.fd.sync()
+                    }
+                    Os.chmod(staged.path, 420)
+                    Os.rename(staged.path, target.path)
+                } finally {
+                    staged.delete()
+                }
+                chosen
             }
-        }
-        val guestDbus = File(guestRoot, "var/lib/dbus/machine-id")
-        val bindDbus = guestDbus.parentFile?.isDirectory == true && !Files.isSymbolicLink(guestDbus.toPath())
-        if (bindDbus && !guestDbus.exists()) {
-            runCatching {
-                guestDbus.writeText("$value\n")
-                Os.chmod(guestDbus.path, 420)
+            val guestEtc = File(guestRoot, "etc/machine-id")
+            val etcPath = guestEtc.toPath()
+            if (guestEtc.parentFile?.isDirectory == true &&
+                !Files.exists(etcPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                runCatching {
+                    guestEtc.writeText("$value\n")
+                    Os.chmod(guestEtc.path, 420)
+                }
             }
+            val guestDbus = File(guestRoot, "var/lib/dbus/machine-id")
+            val dbusPath = guestDbus.toPath()
+            val dbusPointsToEtc = Files.isSymbolicLink(dbusPath) && runCatching {
+                val linkTarget = Files.readSymbolicLink(dbusPath).toString()
+                linkTarget == "/etc/machine-id" || linkTarget.endsWith("/etc/machine-id")
+            }.getOrDefault(false)
+            val bindDbus = guestDbus.parentFile?.isDirectory == true && !dbusPointsToEtc && !Files.isSymbolicLink(dbusPath)
+            if (bindDbus && !Files.exists(dbusPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                runCatching {
+                    guestDbus.writeText("$value\n")
+                    Os.chmod(guestDbus.path, 420)
+                }
+            }
+            return target to bindDbus
         }
-        return target to bindDbus
     }
 
     private fun processBuilderAt(guestRoot: File, disableSeccomp: Boolean, vararg command: String): ProcessBuilder {
@@ -358,10 +387,12 @@ class BootstrapRuntime(private val context: Context) {
         runCatching { syncResolvConf(guestRoot) }
         val machineIdBinding = runCatching { ensurePersistentMachineId(guestRoot, persistent) }.getOrNull()?.let { (file, bindDbus) ->
             buildList {
-                if (File(guestRoot, "etc/machine-id").isFile) {
+                val etcTarget = File(guestRoot, "etc/machine-id").toPath()
+                if (Files.isRegularFile(etcTarget, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                     add("-b"); add("${file.path}:/etc/machine-id")
                 }
-                if (bindDbus && File(guestRoot, "var/lib/dbus/machine-id").isFile) {
+                val dbusTarget = File(guestRoot, "var/lib/dbus/machine-id").toPath()
+                if (bindDbus && Files.isRegularFile(dbusTarget, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                     add("-b"); add("${file.path}:/var/lib/dbus/machine-id")
                 }
             }
@@ -416,6 +447,8 @@ class BootstrapRuntime(private val context: Context) {
 
     companion object {
         private val installationLock = Mutex()
+        private val resolvLock = Any()
+        private val machineIdLock = Any()
         private const val PREF_PROOT_NO_SECCOMP_KERNEL = "proot_no_seccomp_kernel"
         private const val PREF_PROOT_CHILD_VERIFIED_KERNEL = "proot_child_verified_kernel"
 

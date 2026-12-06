@@ -21,20 +21,60 @@ sed -i '/^session.styleOverlay:/d' "$desktop_root/desktop-home/.fluxbox/init"
 printf '\nsession.styleOverlay: %s\n' "$desktop_root/desktop-home/.fluxbox/overlay" >> "$desktop_root/desktop-home/.fluxbox/init"
 desktop_supervisors=()
 xvfb_pid=""
+stop_pids_bounded() {
+    local ticks="$1"
+    shift
+    local pids=("$@")
+    local pid alive
+    for pid in "${pids[@]}"; do
+        test -n "$pid" && kill -TERM "$pid" 2>/dev/null || true
+    done
+    while test "$ticks" -gt 0; do
+        alive=0
+        for pid in "${pids[@]}"; do
+            if test -n "$pid" && kill -0 "$pid" 2>/dev/null; then
+                alive=1
+                break
+            fi
+        done
+        test "$alive" -eq 0 && break
+        sleep 0.1
+        ticks=$((ticks - 1))
+    done
+    for pid in "${pids[@]}"; do
+        test -n "$pid" && kill -KILL "$pid" 2>/dev/null || true
+    done
+    for pid in "${pids[@]}"; do
+        test -n "$pid" && wait "$pid" 2>/dev/null || true
+    done
+}
 desktop_cleanup() {
     trap - EXIT INT TERM HUP
-    for desktop_pid in "${desktop_supervisors[@]}"; do kill -TERM "$desktop_pid" 2>/dev/null || true; done
-    if test -n "$xvfb_pid"; then kill -TERM "$xvfb_pid" 2>/dev/null || true; fi
-    for desktop_pid in "${desktop_supervisors[@]}"; do wait "$desktop_pid" 2>/dev/null || true; done
-    if test -n "$xvfb_pid"; then wait "$xvfb_pid" 2>/dev/null || true; fi
+    stop_pids_bounded 20 "${desktop_supervisors[@]}"
+    if test -n "$xvfb_pid"; then
+        stop_pids_bounded 15 "$xvfb_pid"
+    fi
 }
 supervise_helper() {
     local helper_name="$1"
     local helper_log="$2"
     shift 2
     local helper_pid=""
-    trap 'if test -n "$helper_pid"; then kill -TERM "$helper_pid" 2>/dev/null || true; wait "$helper_pid" 2>/dev/null || true; fi; exit 0' INT TERM HUP
+    local restarts=0
+    local delay=1
+    stop_helper() {
+        trap - INT TERM HUP
+        if test -n "$helper_pid"; then
+            stop_pids_bounded 15 "$helper_pid"
+            helper_pid=""
+        fi
+        exit 0
+    }
+    trap stop_helper INT TERM HUP
     while true; do
+        if test -f "$helper_log" && test "$(wc -c < "$helper_log" 2>/dev/null || echo 0)" -gt 2097152; then
+            : > "$helper_log"
+        fi
         "$@" >> "$helper_log" 2>&1 &
         helper_pid="$!"
         wait "$helper_pid" || true
@@ -42,8 +82,10 @@ supervise_helper() {
         if ! kill -0 "$xvfb_pid" 2>/dev/null; then
             exit 0
         fi
-        printf '%s desktop: %s exited; restarting in 1s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$helper_name" >> "$helper_log" 2>&1 || true
-        sleep 1 &
+        restarts=$((restarts + 1))
+        delay=$((restarts > 5 ? 5 : 1))
+        printf '%s desktop: %s exited; restarting in %ss\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$helper_name" "$delay" >> "$helper_log" 2>&1 || true
+        sleep "$delay" &
         helper_pid="$!"
         wait "$helper_pid" || true
         helper_pid=""

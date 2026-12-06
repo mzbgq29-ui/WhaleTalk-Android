@@ -166,7 +166,7 @@ class SnowLumaEngine(private val context: Context, private val scope: CoroutineS
         if (owned != null) {
             if (owned.isAlive) {
                 owned.destroy()
-                if (!owned.waitFor(8, TimeUnit.SECONDS)) { owned.destroyForcibly(); owned.waitFor(3, TimeUnit.SECONDS) }
+                if (!owned.waitFor(15, TimeUnit.SECONDS)) { owned.destroyForcibly(); owned.waitFor(3, TimeUnit.SECONDS) }
             }
             runCatching { owned.inputStream.close() }
             event("stopped")

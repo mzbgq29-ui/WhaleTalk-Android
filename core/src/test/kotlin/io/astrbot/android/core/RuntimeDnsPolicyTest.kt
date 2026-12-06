@@ -7,8 +7,10 @@ import org.junit.Test
 
 class RuntimeDnsPolicyTest {
     @Test fun selectsActiveSystemDnsPlusDomesticFallbacksWithinGlibcLimit() {
-        val selected = RuntimeDnsPolicy.selectNameservers(listOf("192.168.1.1", "10.0.0.1"))
-        assertEquals(listOf("192.168.1.1", "119.29.29.29", "223.5.5.5"), selected)
+        val selected = RuntimeDnsPolicy.selectNameservers(listOf("192.168.1.1", "10.0.0.1", "10.0.0.2"))
+        assertEquals(listOf("192.168.1.1", "10.0.0.1", "119.29.29.29"), selected)
+        val singleSystem = RuntimeDnsPolicy.selectNameservers(listOf("192.168.1.1"))
+        assertEquals(listOf("192.168.1.1", "119.29.29.29", "223.5.5.5"), singleSystem)
     }
 
     @Test fun filtersInvalidLoopbackAndLinkLocalAddresses() {

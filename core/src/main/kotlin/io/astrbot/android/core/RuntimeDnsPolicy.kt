@@ -18,8 +18,9 @@ object RuntimeDnsPolicy {
         val usableSystem = systemDns.mapNotNull { normalizeAddress(it) }.distinct()
         val preferredSystem = usableSystem.filter { '.' in it } + usableSystem.filter { ':' in it }
         val result = linkedSetOf<String>()
-        // Keep at most one active system DNS so domestic fallback servers stay within glibc's MAXNS=3 limit.
-        preferredSystem.firstOrNull()?.let { result += it }
+        // Preserve up to two active system DNS servers (primary + secondary/VPN) while keeping at least one domestic fallback inside glibc's MAXNS=3 limit.
+        val systemCap = (maxNameservers - 1).coerceAtLeast(1)
+        preferredSystem.take(systemCap).forEach { result += it }
         for (fallback in fallbackNameservers) {
             if (result.size >= maxNameservers) break
             result += fallback
