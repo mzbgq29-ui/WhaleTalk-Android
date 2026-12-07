@@ -18,7 +18,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.nio.file.*
-import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 
 data class BackupInfo(val id: String, val createdAt: Long, val kind: String, val bytes: Long,
@@ -156,20 +155,7 @@ class BackupRepository(private val filesDir: File, private val protectedIds: () 
         deleteTree(staged)
         try {
             copyTree(persistent, staged)
-            val rootMode = Os.lstat(staged.path).st_mode and 511
-            Os.chmod(staged.path, rootMode or 448)
-            for (scope in scopes) {
-                val target = File(staged, scope)
-                val parent = target.parentFile!!
-                requireLocalized(!Files.isSymbolicLink(parent.toPath())) { AppText.get(R.string.ui_the_configuration_parent_directory_is_a_link_current_data) }
-                checkLocalized(parent.isDirectory || parent.mkdirs()) { AppText.get(R.string.ui_cannot_prepare_configuration_directory) }
-                val mode = Os.lstat(parent.path).st_mode and 511
-                Os.chmod(parent.path, mode or 448)
-                DurableFiles.delete(target, writableGuestDirectories = true)
-                copyTree(File(source, scope), target)
-                Os.chmod(parent.path, mode)
-            }
-            Os.chmod(staged.path, rootMode)
+            replacePortableScopes(source, scopes)
             validate(staged)
             writeJournal(beforeId, "prepared")
             move(persistent, previous)
@@ -178,6 +164,68 @@ class BackupRepository(private val filesDir: File, private val protectedIds: () 
         } catch (failure: Throwable) {
             if (!hasPendingRestore) DurableFiles.delete(staged, writableGuestDirectories = true)
             throw failure
+        }
+    }
+
+    private suspend fun replacePortableScopes(source: File, scopes: List<String>) {
+        val root = staged.toPath()
+        val targets = scopes.map { scope ->
+            root.resolve(scope).normalize().also { target ->
+                requireLocalized(target != root && target.startsWith(root)) {
+                    AppText.get(R.string.ui_the_configuration_parent_directory_is_a_link_current_data)
+                }
+            }
+        }
+        val parents = linkedSetOf(root)
+        for (target in targets) {
+            var parent = root
+            for (part in root.relativize(target.parent)) {
+                parent = parent.resolve(part)
+                parents.add(parent)
+            }
+        }
+        // Check every scope before any chmod/delete. A physical immediate parent can
+        // still be reached through a symlink such as home -> another persistent tree.
+        for (parent in parents) {
+            requireLocalized(Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS) ||
+                Files.notExists(parent, LinkOption.NOFOLLOW_LINKS)) {
+                AppText.get(R.string.ui_the_configuration_parent_directory_is_a_link_current_data)
+            }
+        }
+        val changedModes = mutableListOf<Pair<Path, Int>>()
+        var failure: Throwable? = null
+        try {
+            for (parent in parents) {
+                if (Files.notExists(parent, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(parent)
+                val status = Os.lstat(parent.toString())
+                requireLocalized(OsConstants.S_ISDIR(status.st_mode)) {
+                    AppText.get(R.string.ui_the_configuration_parent_directory_is_a_link_current_data)
+                }
+                val mode = status.st_mode and 511
+                if (mode and 448 != 448) {
+                    changedModes.add(parent to mode)
+                    Os.chmod(parent.toString(), mode or 448)
+                }
+            }
+            for ((index, target) in targets.withIndex()) {
+                deleteTree(target.toFile())
+                copyTree(File(source, scopes[index]), target.toFile())
+            }
+        } catch (caught: Throwable) {
+            failure = caught
+            throw caught
+        } finally {
+            var restoreFailure: Throwable? = null
+            for ((parent, mode) in changedModes.asReversed()) {
+                try {
+                    Os.chmod(parent.toString(), mode)
+                } catch (caught: Throwable) {
+                    if (failure != null) failure.addSuppressed(caught)
+                    else if (restoreFailure != null) restoreFailure.addSuppressed(caught)
+                    else restoreFailure = caught
+                }
+            }
+            if (failure == null) restoreFailure?.let { throw it }
         }
     }
 
@@ -192,19 +240,29 @@ class BackupRepository(private val filesDir: File, private val protectedIds: () 
             cleanupRetired(protectedIds())
             return if (cleaned) AppText.get(R.string.ui_previous_automatic_snapshot_cleanup_completed_protected_backups_are_pres) else null
         }
-        requireLocalized(validId(record.getString("id")) && record.getString("phase") in setOf("prepared", "switched", "committed")) {
+        requireLocalized(validId(record.getString("id")) && record.getString("phase") in setOf("prepared", "switched", "rolling-back", "committed")) {
             AppText.get(R.string.ui_unrecognized_restore_record_all_data_is_preserved)
         }
         if (record.getString("phase") == "committed") {
             finishCommitted()
             return AppText.get(R.string.ui_cleanup_from_the_previous_restore_completed)
         }
-        if (previous.exists()) {
+        val phase = record.getString("phase")
+        val hasPrevious = Files.exists(previous.toPath(), LinkOption.NOFOLLOW_LINKS)
+        if (hasPrevious) {
             checkLocalized(previous.isDirectory && !Files.isSymbolicLink(previous.toPath())) { AppText.get(R.string.ui_unexpected_old_data_directory_files_are_preserved) }
+        } else {
+            checkLocalized(phase in setOf("prepared", "rolling-back") &&
+                Files.isDirectory(persistent.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                AppText.get(R.string.ui_old_data_required_for_recovery_is_missing_operation_stopped)
+            }
+        }
+        // Validate the old tree before granting the replay permission. Once durable,
+        // rolling-back also covers a second crash after previous was renamed home.
+        if (phase != "rolling-back") writeJournal(record.getString("id"), "rolling-back")
+        if (hasPrevious) {
             deleteTree(persistent)
             move(previous, persistent)
-        } else {
-            checkLocalized(record.getString("phase") == "prepared" && persistent.isDirectory) { AppText.get(R.string.ui_old_data_required_for_recovery_is_missing_operation_stopped) }
         }
         deleteTree(staged)
         journal.delete()
@@ -326,17 +384,7 @@ class BackupRepository(private val filesDir: File, private val protectedIds: () 
         try { Os.fsync(descriptor) } finally { Os.close(descriptor) }
     }
 
-    private fun deleteTree(directory: File) {
-        if (!Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) return
-        Files.walkFileTree(directory.toPath(), object : SimpleFileVisitor<Path>() {
-            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult { Files.delete(file); return FileVisitResult.CONTINUE }
-            override fun postVisitDirectory(dir: Path, exc: java.io.IOException?): FileVisitResult {
-                if (exc != null) throw exc
-                Files.delete(dir)
-                return FileVisitResult.CONTINUE
-            }
-        })
-    }
+    private fun deleteTree(directory: File) = DurableFiles.delete(directory, writableGuestDirectories = true)
 
     private fun validId(id: String) = runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)
 }

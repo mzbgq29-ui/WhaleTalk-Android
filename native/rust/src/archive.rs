@@ -17,7 +17,20 @@ use jni::JNIEnv;
 
 const BUFFER_BYTES: usize = 128 * 1024;
 const MAX_FILE_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_HARD_LINK_BYTES: u64 = 256 * 1024 * 1024;
 const SIZE_ALLOWANCE: u64 = 1024 * 1024;
+
+#[derive(Clone, Copy)]
+struct ExtractLimits {
+    expected_bytes: u64,
+    max_hard_link_bytes: u64,
+}
+
+fn default_hard_link_budget(expected_bytes: u64) -> u64 {
+    (expected_bytes / 4)
+        .saturating_add(SIZE_ALLOWANCE)
+        .min(MAX_HARD_LINK_BYTES)
+}
 
 struct RegionReader {
     file: File,
@@ -349,6 +362,27 @@ fn extract_reader<R: Read, F: FnMut(i32, i32) -> Result<(), String>>(
     expected_bytes: u64,
     replace: bool,
     cancellation: &AtomicBool,
+    progress: F,
+) -> Result<(), String> {
+    extract_reader_with_limits(
+        source,
+        destination,
+        ExtractLimits {
+            expected_bytes,
+            max_hard_link_bytes: default_hard_link_budget(expected_bytes),
+        },
+        replace,
+        cancellation,
+        progress,
+    )
+}
+
+fn extract_reader_with_limits<R: Read, F: FnMut(i32, i32) -> Result<(), String>>(
+    source: R,
+    destination: &Path,
+    limits: ExtractLimits,
+    replace: bool,
+    cancellation: &AtomicBool,
     mut progress: F,
 ) -> Result<(), String> {
     crate::check_cancelled(cancellation)?;
@@ -357,6 +391,7 @@ fn extract_reader<R: Read, F: FnMut(i32, i32) -> Result<(), String>>(
         return Err("Archive staging root must be a real directory".into());
     }
     let root = fs::canonicalize(destination).map_err(|error| error.to_string())?;
+    let expected_bytes = limits.expected_bytes;
     let maximum = expected_bytes
         .checked_add(SIZE_ALLOWANCE)
         .ok_or("Archive size limit overflow")?;
@@ -461,6 +496,7 @@ fn extract_reader<R: Read, F: FnMut(i32, i32) -> Result<(), String>>(
         entries,
         i32::try_from(links.len()).map_err(|error| error.to_string())?,
     )?;
+    let mut hard_link_total = 0_u64;
     for link in links.iter().filter(|link| link.hard) {
         crate::check_cancelled(cancellation)?;
         let source = root.join(entry_path(&link.target)?);
@@ -479,6 +515,12 @@ fn extract_reader<R: Read, F: FnMut(i32, i32) -> Result<(), String>>(
         if metadata.len() > MAX_FILE_BYTES {
             return Err("Archive hard-link source exceeds the file size limit".into());
         }
+        hard_link_total = hard_link_total
+            .checked_add(metadata.len())
+            .ok_or("Archive hard-link size overflow")?;
+        if hard_link_total > limits.max_hard_link_bytes {
+            return Err("Invalid extracted hard-link size".into());
+        }
         let mut output = destination_file(&root, &link.path, replace, !replace, None)?;
         copy_checked(
             &mut input,
@@ -495,12 +537,25 @@ fn extract_reader<R: Read, F: FnMut(i32, i32) -> Result<(), String>>(
     }
     for link in links.iter().filter(|link| !link.hard) {
         crate::check_cancelled(cancellation)?;
-        ensure_directory(
-            &root,
-            link.path.parent().unwrap_or_else(|| Path::new("")),
-            None,
-        )?;
-        let path = root.join(&link.path);
+        let parent_relative = link.path.parent().unwrap_or_else(|| Path::new(""));
+        ensure_directory(&root, parent_relative, None)?;
+        let canonical_parent =
+            fs::canonicalize(root.join(parent_relative)).map_err(|error| error.to_string())?;
+        if !canonical_parent.starts_with(&root) || !canonical_parent.is_dir() {
+            return Err("Archive parent is outside the staging tree or is not a directory".into());
+        }
+        let Some(file_name) = link.path.file_name() else {
+            return Err("Invalid archive path: link has no file name".into());
+        };
+        let canonical_relative = canonical_parent
+            .strip_prefix(&root)
+            .map_err(|_| "Archive parent is outside the staging tree")?
+            .join(file_name);
+        if canonical_relative.to_str().is_none() {
+            return Err("Invalid archive path encoding".into());
+        }
+        let rewritten = link_target(&canonical_relative, &link.target)?;
+        let path = canonical_parent.join(file_name);
         if replace {
             match fs::symlink_metadata(&path) {
                 Ok(metadata) if metadata.is_dir() => {
@@ -511,8 +566,7 @@ fn extract_reader<R: Read, F: FnMut(i32, i32) -> Result<(), String>>(
                 Err(error) => return Err(error.to_string()),
             }
         }
-        std::os::unix::fs::symlink(link_target(&link.path, &link.target)?, path)
-            .map_err(|error| error.to_string())?;
+        std::os::unix::fs::symlink(rewritten, path).map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -841,6 +895,84 @@ mod tests {
         assert!(extract(&bytes, &root, 0, false).is_err());
         assert!(!root.join("too-large").exists());
         assert!(extract(&bytes, &root, u64::MAX, false).is_err());
+    }
+
+    #[test]
+    fn deferred_symlink_through_symlink_cannot_escape_staging_root() {
+        let sandbox = Sandbox::new();
+        let root = sandbox.root();
+        let escape = fixture(|builder| {
+            link(builder, "a/b/c/loop", "/", false);
+            link(builder, "a/b/c/loop/escape", "../../outside", false);
+        });
+        assert!(extract(&escape, &root, 0, false).is_err());
+        assert!(fs::symlink_metadata(root.join("escape")).is_err());
+
+        let merged_root = sandbox.0.join("merged-usr");
+        fs::create_dir(&merged_root).unwrap();
+        let merged = fixture(|builder| {
+            file(builder, "usr/bin/placeholder", b"ok");
+            file(builder, "etc/alternatives/awk", b"awk-bin");
+            link(builder, "bin", "usr/bin", false);
+            link(builder, "bin/awk", "/etc/alternatives/awk", false);
+        });
+        extract(&merged, &merged_root, 9, false).unwrap();
+        assert_eq!(
+            fs::read_link(merged_root.join("usr/bin/awk")).unwrap(),
+            Path::new("../../etc/alternatives/awk")
+        );
+        assert_eq!(fs::read(merged_root.join("bin/awk")).unwrap(), b"awk-bin");
+    }
+
+    #[test]
+    fn hard_link_copies_enforce_total_size_budget() {
+        let sandbox = Sandbox::new();
+        let root = sandbox.root();
+        let bytes = fixture(|builder| {
+            file(builder, "base.bin", &[b'x'; 64]);
+            link(builder, "copy-1.bin", "base.bin", true);
+            link(builder, "copy-2.bin", "base.bin", true);
+            link(builder, "copy-3.bin", "base.bin", true);
+        });
+        let blocked = extract_reader_with_limits(
+            Cursor::new(&bytes),
+            &root,
+            ExtractLimits {
+                expected_bytes: 64,
+                max_hard_link_bytes: 128,
+            },
+            false,
+            &AtomicBool::new(false),
+            |_, _| Ok(()),
+        );
+        assert!(blocked.is_err());
+        assert!(!root.join("copy-3.bin").exists());
+
+        let allowed_root = sandbox.0.join("allowed-hardlinks");
+        fs::create_dir(&allowed_root).unwrap();
+        extract_reader_with_limits(
+            Cursor::new(&bytes),
+            &allowed_root,
+            ExtractLimits {
+                expected_bytes: 64,
+                max_hard_link_bytes: 192,
+            },
+            false,
+            &AtomicBool::new(false),
+            |_, _| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(fs::read(allowed_root.join("copy-3.bin")).unwrap().len(), 64);
+
+        let default_root = sandbox.0.join("default-hardlink-budget");
+        fs::create_dir(&default_root).unwrap();
+        let amplification = fixture(|builder| {
+            file(builder, "base.bin", &vec![b'x'; 65_536]);
+            for index in 0..17 {
+                link(builder, &format!("copy-{index}.bin"), "base.bin", true);
+            }
+        });
+        assert!(extract(&amplification, &default_root, 65_536, false).is_err());
     }
 
     #[test]

@@ -460,6 +460,7 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                         terminalSessionId: Long? = null, desktopLan: Boolean = false, desktopLanPort: Int = 6082,
                         restartGuard: (() -> Boolean)? = null, onRestarted: ((Long) -> Unit)? = null): Unit = commands.withLock {
         if (restartGuard != null && !restartGuard()) return@withLock
+        if (restartGuard == null && action in setOf("start", "restart", "stop")) autoReconnect.cancel()
         if (action == "shared-backup" && backupId == "automatic") {
             val qqActive = qqActiveForAutomaticBackup()
             val terminalActive = TerminalStore.state.value.running
@@ -718,8 +719,14 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                         withContext(Dispatchers.IO) { bigFishSetup.deferred() }
                     if (appliesDraft) configureBigFish(startRequested = true)
                     val ids = if (appliesDraft) targets.filterNot { it == ServiceId.ASTRBOT } else targets
+                    // Installation/configuration can suspend after admission. Revalidate the fault
+                    // immediately before destructive work; the guard excludes this command's busy flag.
+                    if (restartGuard != null && !restartGuard()) return@withLock
                     if (ServiceId.SNOWLUMA in ids) { snowluma.stop(); desktopRepository.setQqDesired(false); desktop.stopQq() }
-                    if (action == "restart") ids.reversed().forEach { supervisors.getValue(it).stop() }
+                    if (action == "restart") for (serviceId in ids.reversed()) {
+                        if (restartGuard != null && !restartGuard()) return@withLock
+                        supervisors.getValue(serviceId).stop()
+                    }
                     for (serviceId in ids) {
                         if (restartGuard == null) {
                             checkLocalized(preferences.edit().putBoolean("desired_${serviceId.name}", true).commit()) { AppText.get(R.string.ui_unable_to_save_runtime_preferences_check_storage_space) }

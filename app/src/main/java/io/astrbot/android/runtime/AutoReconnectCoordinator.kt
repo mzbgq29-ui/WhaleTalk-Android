@@ -26,14 +26,8 @@ object AutoReconnectStore {
     val state = MutableStateFlow(AutoReconnectStatus())
 }
 
-/**
- * Schedules bounded recovery after confirmed OneBot drops or persistent QQ OFFLINE states.
- * When QQ is ONLINE (or UNKNOWN during bridge transition), never terminates the QQ process:
- * recovers OneBot by soft-restarting only the SnowLuma Node bridge or AstrBot.
- * Full SnowLuma/QQ restart is restricted to explicitly confirmed QQ OFFLINE states.
- */
+/** Recovery budgets belong to a continuous fault, not to the processes restarted to repair it. */
 internal class AutoReconnectCoordinator(
-    private val context: Context,
     private val scope: CoroutineScope,
     private val astrBot: StateFlow<ServiceStatus>,
     private val snowLuma: StateFlow<ServiceStatus>,
@@ -43,71 +37,156 @@ internal class AutoReconnectCoordinator(
     private val desired: () -> Boolean,
     private val maintenance: () -> MaintenanceState,
     private val busy: () -> Boolean,
+    private val enabled: () -> Boolean,
+    private val bridgeRestarting: () -> Boolean = { false },
+    private val notifyGiveUp: (String) -> Unit = {},
+    private val notifyProcessDropout: (String) -> Unit = {},
+    private val notifyProcessRecovered: (String) -> Unit = {},
+    private val writeLog: (String) -> Unit = {},
 ) {
-    private enum class RecoveryReason { ONEBOT_DROP, QQ_OFFLINE }
+    constructor(
+        context: Context,
+        scope: CoroutineScope,
+        astrBot: StateFlow<ServiceStatus>,
+        snowLuma: StateFlow<ServiceStatus>,
+        restart: suspend (() -> Boolean) -> Long?,
+        restartBridge: suspend (() -> Boolean) -> Boolean,
+        restartAstrBot: suspend (() -> Boolean) -> Long?,
+        desired: () -> Boolean,
+        maintenance: () -> MaintenanceState,
+        busy: () -> Boolean,
+    ) : this(scope, astrBot, snowLuma, restart, restartBridge, restartAstrBot, desired, maintenance, busy,
+        enabled = { AutoReconnectSettings(context).enabled() },
+        bridgeRestarting = { BigFishSnowLuma(context).isBridgeRestarting() },
+        notifyGiveUp = { ConnectionAlerts(context).notifyGiveUp(it) },
+        notifyProcessDropout = { ConnectionAlerts(context).notifyProcessDropout(it) },
+        notifyProcessRecovered = { ConnectionAlerts(context).notifyProcessRecovered(it) },
+        writeLog = { RuntimeStore.log(context, LogCategory.MANAGER).append("${java.time.Instant.now()} auto-reconnect $it") },
+    )
 
+    private enum class RecoveryReason(val layer: String) { CHANNEL("消息通道"), QQ("QQ 连接") }
+    private class Budget {
+        var epoch = 0L
+        var attempts = 0
+        var exhausted = false
+    }
+
+    private val budgets = RecoveryReason.entries.associateWith { Budget() }
     private var job: Job? = null
+    private var activeReason: RecoveryReason? = null
     private val observations = combine(snowLuma, astrBot, ::Pair)
-    // Require 3 consecutive confirmed drops/offline samples before acting.
-    private val channelDrop = OneBotDropTracker(requiredConsecutiveDrops = 3)
-    private val qqOffline = QqOfflineTracker(requiredConsecutiveOffline = 3)
+    private var channelDrop = OneBotDropTracker(requiredConsecutiveDrops = 3)
+    private var qqOffline = QqOfflineTracker(requiredConsecutiveOffline = 3)
 
+    /** Only an explicit user action rearms both layers without evidence of recovery. */
     @Synchronized fun cancel() {
         job?.cancel()
+        activeReason = null
+        budgets.values.forEach { it.epoch++; it.attempts = 0; it.exhausted = false }
+        channelDrop = OneBotDropTracker(requiredConsecutiveDrops = 3)
+        qqOffline = QqOfflineTracker(requiredConsecutiveOffline = 3)
         AutoReconnectStore.state.value = AutoReconnectStatus()
     }
 
     @Synchronized fun onObservation(nextQq: QqState, nextOneBot: OneBotState, snowGeneration: Long, astrGeneration: Long) {
         val snow = snowLuma.value
         val bot = astrBot.value
+        if (snow.process != ProcessState.RUNNING || snow.processGeneration != snowGeneration) return
+        if (nextQq == QqState.ONLINE) recovered(RecoveryReason.QQ)
+        if (nextOneBot == OneBotState.CONNECTED && bot.process == ProcessState.RUNNING && bot.processGeneration == astrGeneration) {
+            recovered(RecoveryReason.CHANNEL)
+        }
         val idle = job?.isActive != true && !busy() && maintenance() == MaintenanceState.IDLE
-        val canRecoverChannel = idle && nextOneBot == OneBotState.DISCONNECTED &&
+        val canRecoverChannel = idle && !budgets.getValue(RecoveryReason.CHANNEL).exhausted &&
+            // Confirmed QQ OFFLINE belongs to the QQ budget, even if OneBot was previously connected.
+            nextQq != QqState.OFFLINE && nextOneBot == OneBotState.DISCONNECTED &&
             eligibleForChannel(snow, bot, snowGeneration, astrGeneration)
-        val canRecoverOffline = idle && nextQq == QqState.OFFLINE &&
+        val canRecoverOffline = idle && !budgets.getValue(RecoveryReason.QQ).exhausted && nextQq == QqState.OFFLINE &&
             eligibleForQqOffline(snow, snowGeneration)
-
         val offlineTriggered = qqOffline.observe(nextQq, snowGeneration, canRecoverOffline)
-        val channelTriggered = channelDrop.observe(
-            nextOneBot,
-            snowGeneration,
-            astrGeneration,
-            canRecoverChannel && !offlineTriggered,
-            qqOnline = nextQq == QqState.ONLINE,
-        )
-        when {
-            offlineTriggered -> job = scope.launch { recoverQqOffline(snowGeneration) }
-            channelTriggered -> job = scope.launch { recoverChannel(snowGeneration, astrGeneration) }
+        val channelTriggered = channelDrop.observe(nextOneBot, snowGeneration, astrGeneration,
+            canRecoverChannel && !offlineTriggered, qqOnline = nextQq == QqState.ONLINE)
+        val reason = when {
+            offlineTriggered -> RecoveryReason.QQ
+            channelTriggered -> RecoveryReason.CHANNEL
+            else -> return
         }
-        if (nextOneBot == OneBotState.CONNECTED) {
-            val status = AutoReconnectStore.state.value
-            if (status.layer == CHANNEL) AutoReconnectStore.state.compareAndSet(status, AutoReconnectStatus())
-        }
-        if (nextQq == QqState.ONLINE) {
-            val status = AutoReconnectStore.state.value
-            if (status.layer == QQ_LINK) AutoReconnectStore.state.compareAndSet(status, AutoReconnectStatus())
+        val epoch = budgets.getValue(reason).epoch
+        activeReason = reason
+        job = scope.launch {
+            try {
+                if (reason == RecoveryReason.QQ) recoverQqOffline(snowGeneration, epoch)
+                else recoverChannel(snowGeneration, astrGeneration, epoch)
+            } finally {
+                synchronized(this@AutoReconnectCoordinator) {
+                    if (budgets.getValue(reason).epoch == epoch && activeReason == reason) activeReason = null
+                }
+            }
         }
     }
 
+    /** Must be called under this coordinator's monitor. Automatic STARTING never calls this. */
+    private fun recovered(reason: RecoveryReason) {
+        val budget = budgets.getValue(reason)
+        if (budget.attempts == 0 && !budget.exhausted && activeReason != reason) return
+        budget.epoch++
+        budget.attempts = 0
+        budget.exhausted = false
+        if (activeReason == reason) { job?.cancel(); activeReason = null }
+        val status = AutoReconnectStore.state.value
+        if (status.layer == reason.layer) AutoReconnectStore.state.compareAndSet(status, inactiveStatus())
+    }
+
+    @Synchronized private fun current(reason: RecoveryReason, epoch: Long): Boolean =
+        budgets.getValue(reason).let { it.epoch == epoch && !it.exhausted }
+
+    @Synchronized private fun nextAttempt(reason: RecoveryReason, epoch: Long): Int? {
+        if (!current(reason, epoch)) return null
+        val budget = budgets.getValue(reason)
+        if (budget.attempts < CHANNEL_RECOVERY_DELAYS.size) return budget.attempts
+        budget.exhausted = true
+        AutoReconnectStore.state.value = AutoReconnectStatus(layer = reason.layer, attempt = budget.attempts, exhausted = true)
+        notifyGiveUp(reason.layer)
+        return null
+    }
+
+    @Synchronized private fun consumeAttempt(reason: RecoveryReason, epoch: Long): Boolean {
+        if (nextAttempt(reason, epoch) == null) return false
+        budgets.getValue(reason).attempts++
+        return true
+    }
+
+    @Synchronized private fun publish(reason: RecoveryReason, epoch: Long, pending: AutoReconnectStatus) {
+        if (current(reason, epoch)) AutoReconnectStore.state.value = pending
+    }
+
+    @Synchronized private fun clearPending(reason: RecoveryReason, epoch: Long, pending: AutoReconnectStatus) {
+        // An old cancelled job may finish after a new user-started recovery has published equal data.
+        if (current(reason, epoch)) AutoReconnectStore.state.compareAndSet(pending, inactiveStatus())
+    }
+
+    @Synchronized private fun inactiveStatus(): AutoReconnectStatus = budgets.entries.firstOrNull { it.value.exhausted }
+        ?.let { (reason, budget) -> AutoReconnectStatus(layer = reason.layer, attempt = budget.attempts, exhausted = true) }
+        ?: AutoReconnectStatus()
+
     private fun eligibleForQqOffline(snow: ServiceStatus, snowGeneration: Long): Boolean =
         snow.process == ProcessState.RUNNING && snow.processGeneration == snowGeneration &&
-            snow.qq !in setOf(QqState.LOGGED_OUT, QqState.VERIFICATION_REQUIRED) &&
-            AutoReconnectSettings(context).enabled() && desired()
+            snow.qq !in setOf(QqState.LOGGED_OUT, QqState.VERIFICATION_REQUIRED) && enabled() && desired()
 
     private fun eligibleForChannel(snow: ServiceStatus, bot: ServiceStatus, snowGeneration: Long, astrGeneration: Long): Boolean =
-        eligibleForQqOffline(snow, snowGeneration) &&
-            bot.process == ProcessState.RUNNING && bot.processGeneration == astrGeneration
+        eligibleForQqOffline(snow, snowGeneration) && bot.process == ProcessState.RUNNING && bot.processGeneration == astrGeneration
 
-    private suspend fun recoverChannel(initialGeneration: Long, initialAstrGeneration: Long) {
-        val coroutine = currentCoroutineContext()
+    private suspend fun recoverChannel(initialGeneration: Long, initialAstrGeneration: Long, epoch: Long) {
+        val reason = RecoveryReason.CHANNEL
         var snowGen = initialGeneration
         var astrGen = initialAstrGeneration
         var observationTimedOut = false
-        for ((index, wait) in CHANNEL_RECOVERY_DELAYS.withIndex()) {
-            val pending = AutoReconnectStatus(layer = CHANNEL, attempt = index + 1, delayMillis = wait)
-            synchronized(this) {
-                coroutine.ensureActive()
-                AutoReconnectStore.state.value = pending
-            }
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val index = nextAttempt(reason, epoch) ?: return
+            val wait = CHANNEL_RECOVERY_DELAYS[index]
+            val pending = AutoReconnectStatus(layer = reason.layer, attempt = index + 1, delayMillis = wait)
+            publish(reason, epoch, pending)
             var usedSoftAction = false
             try {
                 val interrupted = withTimeoutOrNull(wait) {
@@ -115,41 +194,41 @@ internal class AutoReconnectCoordinator(
                         !eligibleForChannel(snow, bot, snowGen, astrGen) || snow.oneBot == OneBotState.CONNECTED
                     }
                 }
-                if (interrupted != null) return
+                if (interrupted != null || busy()) return
+                // Admission checks busy before calling out. Safety guards remain valid while the
+                // controller owns its command mutex and reports itself as executing.
                 val canRetry: () -> Boolean = {
                     val snow = snowLuma.value
-                    val canRetryChannel = snow.oneBot == OneBotState.DISCONNECTED ||
+                    val disconnected = snow.oneBot == OneBotState.DISCONNECTED ||
                         (observationTimedOut && snow.oneBot == OneBotState.UNKNOWN)
-                    eligibleForChannel(snow, astrBot.value, snowGen, astrGen) &&
-                        canRetryChannel && !busy() && maintenance() == MaintenanceState.IDLE
+                    current(reason, epoch) && eligibleForChannel(snow, astrBot.value, snowGen, astrGen) &&
+                        disconnected && maintenance() == MaintenanceState.IDLE
                 }
-                val currentQq = snowLuma.value.qq
-                if (currentQq == QqState.OFFLINE) {
-                    // Only perform a full SnowLuma/QQ restart when QQ is explicitly confirmed OFFLINE.
+                if (!canRetry()) return
+                if (snowLuma.value.qq == QqState.OFFLINE) {
+                    val qqEpoch = synchronized(this) { budgets.getValue(RecoveryReason.QQ).epoch }
+                    // Both entry points share the same complete-QQ-restart budget.
+                    if (!consumeAttempt(RecoveryReason.QQ, qqEpoch) || !consumeAttempt(reason, epoch)) return
+                    val stillOffline = { canRetry() && current(RecoveryReason.QQ, qqEpoch) && snowLuma.value.qq == QqState.OFFLINE }
                     log("OneBot 持续断开且 QQ 已确认离线，尝试重启 QQ 服务恢复")
-                    snowGen = restart(canRetry) ?: return
+                    snowGen = restart(stillOffline) ?: return
                 } else {
-                    // QQ is ONLINE or UNKNOWN (e.g. bridge transitioning): NEVER kill the QQ process.
+                    if (!consumeAttempt(reason, epoch)) return
                     usedSoftAction = true
                     if (index == 1) {
-                        log("OneBot 持续断开且 QQ 未离线（${currentQq.name}），仅重启 AstrBot 恢复消息通道（保持 QQ 在线）")
-                        val nextAstrGen = restartAstrBot(canRetry) ?: return
-                        astrGen = nextAstrGen
+                        log("OneBot 持续断开，仅重启 AstrBot 恢复消息通道（保持 QQ 在线）")
+                        astrGen = restartAstrBot(canRetry) ?: return
                     } else {
-                        log("OneBot 持续断开且 QQ 未离线（${currentQq.name}），仅重启 SnowLuma 桥接进程（保持 QQ 在线）")
+                        log("OneBot 持续断开，仅重启 SnowLuma 桥接进程（保持 QQ 在线）")
                         if (!restartBridge(canRetry)) return
                         waitForBridgeTransition(snowGen, astrGen)
                     }
                 }
-            } finally {
-                AutoReconnectStore.state.compareAndSet(pending, AutoReconnectStatus())
-            }
-            val observeWindow = if (usedSoftAction) 45_000L else 75_000L
-            val result = withTimeoutOrNull(observeWindow) {
+            } finally { clearPending(reason, epoch, pending) }
+            val result = withTimeoutOrNull(if (usedSoftAction) 45_000L else 75_000L) {
                 observations.first { (snow, bot) ->
                     !eligibleForChannel(snow, bot, snowGen, astrGen) ||
-                        snow.oneBot == OneBotState.CONNECTED ||
-                        snow.oneBot == OneBotState.UNCONFIGURED
+                        snow.oneBot == OneBotState.CONNECTED || snow.oneBot == OneBotState.UNCONFIGURED
                 }
             }
             observationTimedOut = result == null
@@ -159,98 +238,72 @@ internal class AutoReconnectCoordinator(
             if (observationTimedOut && snow.oneBot == OneBotState.UNKNOWN) continue
             if (snow.oneBot != OneBotState.DISCONNECTED) return
         }
-        synchronized(this) {
-            coroutine.ensureActive()
-            AutoReconnectStore.state.value = AutoReconnectStatus(layer = CHANNEL, attempt = CHANNEL_RECOVERY_DELAYS.size, exhausted = true)
-        }
-        ConnectionAlerts(context).notifyGiveUp(CHANNEL)
     }
 
-    private suspend fun recoverQqOffline(initialGeneration: Long) {
-        val coroutine = currentCoroutineContext()
+    private suspend fun recoverQqOffline(initialGeneration: Long, epoch: Long) {
+        val reason = RecoveryReason.QQ
         var snowGen = initialGeneration
-        for ((index, wait) in CHANNEL_RECOVERY_DELAYS.withIndex()) {
-            val pending = AutoReconnectStatus(layer = QQ_LINK, attempt = index + 1, delayMillis = wait)
-            synchronized(this) {
-                coroutine.ensureActive()
-                AutoReconnectStore.state.value = pending
-            }
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val index = nextAttempt(reason, epoch) ?: return
+            val wait = CHANNEL_RECOVERY_DELAYS[index]
+            val pending = AutoReconnectStatus(layer = reason.layer, attempt = index + 1, delayMillis = wait)
+            publish(reason, epoch, pending)
             try {
                 val interrupted = withTimeoutOrNull(wait) {
-                    snowLuma.first { snow ->
-                        !eligibleForQqOffline(snow, snowGen) || snow.qq == QqState.ONLINE
-                    }
+                    snowLuma.first { snow -> !eligibleForQqOffline(snow, snowGen) || snow.qq == QqState.ONLINE }
                 }
-                if (interrupted != null) return
+                if (interrupted != null || busy()) return
                 val canRetry: () -> Boolean = {
                     val snow = snowLuma.value
-                    eligibleForQqOffline(snow, snowGen) && snow.qq == QqState.OFFLINE &&
-                        !busy() && maintenance() == MaintenanceState.IDLE
+                    current(reason, epoch) && eligibleForQqOffline(snow, snowGen) && snow.qq == QqState.OFFLINE &&
+                        maintenance() == MaintenanceState.IDLE
                 }
+                if (!canRetry() || !consumeAttempt(reason, epoch)) return
                 log("QQ 持续离线（第 ${index + 1} 次），尝试重启 QQ 服务恢复")
                 snowGen = restart(canRetry) ?: return
-            } finally {
-                AutoReconnectStore.state.compareAndSet(pending, AutoReconnectStatus())
-            }
+            } finally { clearPending(reason, epoch, pending) }
             val result = withTimeoutOrNull(75_000L) {
-                snowLuma.first { snow ->
-                    !eligibleForQqOffline(snow, snowGen) || snow.qq == QqState.ONLINE
-                }
+                snowLuma.first { snow -> !eligibleForQqOffline(snow, snowGen) || snow.qq == QqState.ONLINE }
             }
             val snow = result ?: snowLuma.value
-            if (!eligibleForQqOffline(snow, snowGen) || snow.qq == QqState.ONLINE) return
-            if (snow.qq != QqState.OFFLINE) return
+            if (!eligibleForQqOffline(snow, snowGen) || snow.qq != QqState.OFFLINE) return
         }
-        synchronized(this) {
-            coroutine.ensureActive()
-            AutoReconnectStore.state.value = AutoReconnectStatus(layer = QQ_LINK, attempt = CHANNEL_RECOVERY_DELAYS.size, exhausted = true)
-        }
-        ConnectionAlerts(context).notifyGiveUp(QQ_LINK)
     }
 
     private suspend fun waitForBridgeTransition(snowGen: Long, astrGen: Long) {
-        val helper = BigFishSnowLuma(context)
-        val deadline = System.currentTimeMillis() + 15_000L
-        while (System.currentTimeMillis() < deadline) {
-            if (!eligibleForChannel(snowLuma.value, astrBot.value, snowGen, astrGen)) return
-            if (!helper.isBridgeRestarting()) return
+        repeat(30) {
+            if (!eligibleForChannel(snowLuma.value, astrBot.value, snowGen, astrGen) || !bridgeRestarting()) return
             delay(500)
         }
     }
 
     fun onProcess(id: ServiceId, previous: ServiceStatus, next: ServiceStatus) {
-        // Manual restarts transition the supervisors directly and may never call cancel().
         if (next.process == ProcessState.STOPPED || next.process == ProcessState.STARTING) {
             val status = AutoReconnectStore.state.value
-            if (status.layer == CHANNEL || status.layer == QQ_LINK || status.layer == id.label) {
-                AutoReconnectStore.state.compareAndSet(status, AutoReconnectStatus())
+            // Process status is presentation only. In particular, automatic retries cannot rearm a budget.
+            if (!status.exhausted && (status.layer in RecoveryReason.entries.map { it.layer } || status.layer == id.label)) {
+                AutoReconnectStore.state.compareAndSet(status, inactiveStatus())
             }
         }
         if (previous.process in setOf(ProcessState.RUNNING, ProcessState.STARTING) && next.process == ProcessState.CRASHED) {
             log("${id.label} 进程异常退出：${next.detail}")
-            ConnectionAlerts(context).notifyProcessDropout(id.label)
+            notifyProcessDropout(id.label)
             if (next.detail.contains("已暂停自动重启")) {
                 AutoReconnectStore.state.value = AutoReconnectStatus(layer = id.label, exhausted = true)
-                ConnectionAlerts(context).notifyGiveUp(id.label)
+                notifyGiveUp(id.label)
             }
         }
         if (previous.process == ProcessState.CRASHED && next.process == ProcessState.RUNNING) {
             log("${id.label} 进程已自动恢复")
-            ConnectionAlerts(context).notifyProcessRecovered(id.label)
+            notifyProcessRecovered(id.label)
             if (AutoReconnectStore.state.value.layer == id.label) AutoReconnectStore.state.value = AutoReconnectStatus()
         }
     }
 
-    private fun log(message: String) {
-        runCatching {
-            RuntimeStore.log(context, LogCategory.MANAGER).append("${java.time.Instant.now()} auto-reconnect $message")
-        }
-    }
+    private fun log(message: String) { runCatching { writeLog(message) } }
 
     private companion object {
-        const val CHANNEL = "消息通道"
-        const val QQ_LINK = "QQ 连接"
-        // Give SnowLuma's built-in 5s WS reconnect and QQ's own network reconnect time to self-heal first.
         val CHANNEL_RECOVERY_DELAYS = listOf(15_000L, 30_000L, 60_000L)
     }
 }

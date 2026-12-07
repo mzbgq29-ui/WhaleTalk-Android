@@ -74,6 +74,7 @@ jobs:
           python3 tools/bigfish/tests/check_snowluma_launch.py
           python3 tools/bigfish/tests/check_desktop_preparation.py
           python3 tools/bigfish/tests/check_ipc_path_length.py
+          python3 tools/bigfish/tests/check_process_runners.py
       - name: Check workbench tasks and fish letters
         run: |
           python -m pip install 'aiohttp>=3.11.18,<4' 'Pillow>=11.2.1,<14'
@@ -130,7 +131,7 @@ jobs:
             adb install -r inputs/app/build/outputs/apk/bootstrap/debug/app-bootstrap-debug.apk
             adb install -r inputs/app/build/outputs/apk/androidTest/bootstrap/debug/app-bootstrap-debug-androidTest.apk
             mkdir -p reports
-            adb shell am instrument -w -r -e class io.astrbot.android.NativeCoreInstrumentedTest,io.astrbot.android.NativeArchiveInstrumentedTest,io.astrbot.android.NativeArchiveScanTest,io.astrbot.android.NativeImageInstrumentedTest,io.astrbot.android.NativeFilesInstrumentedTest,io.astrbot.android.SnowPortableBackupTest,io.astrbot.android.SharedBackupArchiveTest dev.whaletalk.android.test/androidx.test.runner.AndroidJUnitRunner | tee reports/native-android-tests.txt
+            adb shell am instrument -w -r -e class io.astrbot.android.NativeCoreInstrumentedTest,io.astrbot.android.NativeArchiveInstrumentedTest,io.astrbot.android.NativeArchiveScanTest,io.astrbot.android.NativeImageInstrumentedTest,io.astrbot.android.NativeFilesInstrumentedTest,io.astrbot.android.SnowPortableBackupTest,io.astrbot.android.SharedBackupArchiveTest,io.astrbot.android.BackupRecoveryInstrumentedTest dev.whaletalk.android.test/androidx.test.runner.AndroidJUnitRunner | tee reports/native-android-tests.txt
             test -n "$(sed -n '/^OK ([1-9][0-9]* tests*)/p' reports/native-android-tests.txt)"
             ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|shortMsg=' reports/native-android-tests.txt
       - name: Upload Android JNI execution results

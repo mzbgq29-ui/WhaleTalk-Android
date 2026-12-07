@@ -77,6 +77,23 @@ static int signal_adopted_children(int signal_number) {
     return count;
 }
 
+/* Reap exited orphans while a long-lived root is running. Inspect before
+ * reaping: the root must keep its PID/PGID reserved until group cleanup. A
+ * bounded batch also lets stop handling run if descendants keep exiting. */
+static int root_exited(pid_t root) {
+    for (int checked = 0; checked < 64; checked++) {
+        siginfo_t info = {0};
+        if (waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT) < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (!info.si_pid) break;
+        if (info.si_pid == root) return 1;
+        while (waitpid(info.si_pid, NULL, WNOHANG) < 0 && errno == EINTR) { }
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "process-runner: missing command\n"); return 64; }
     const pid_t original_parent = getppid();
@@ -115,10 +132,9 @@ int main(int argc, char **argv) {
         return 72;
     }
     long long stop_started = 0;
-    siginfo_t info = {0};
     while (1) {
         if (getppid() != original_parent && !stop_signal) stop_signal = SIGTERM;
-        if (waitid(P_PID, (id_t) child, &info, WEXITED | WNOHANG | WNOWAIT) == 0 && info.si_pid == child) break;
+        if (root_exited(child)) break;
         if (stop_signal && stop_started == 0) {
             kill(-child, SIGTERM);
             stop_started = monotonic_ms();

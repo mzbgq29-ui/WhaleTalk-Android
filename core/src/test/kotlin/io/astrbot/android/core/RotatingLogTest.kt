@@ -95,4 +95,20 @@ class RotatingLogTest {
             }
         } finally { directory.deleteRecursively() }
     }
+
+    @Test fun tailRefusesSymlinkedFileAndDirectory() {
+        val outer = Files.createTempDirectory("log-tail-symlink").toFile()
+        try {
+            val secret = File(outer, "outside.log").apply { writeText("sensitive-data\n") }
+            val dir = File(outer, "logs").apply { mkdirs() }
+            Files.createSymbolicLink(File(dir, "manager.log").toPath(), secret.toPath())
+            val log = RotatingLog(dir, "manager")
+            assertEquals("[日志文件为链接，已省略]", log.tail(10))
+
+            val linkDir = File(outer, "linked-logs")
+            Files.createSymbolicLink(linkDir.toPath(), dir.toPath())
+            val dirLog = RotatingLog(linkDir, "manager")
+            assertEquals("[日志目录为链接，已省略]", dirLog.tail(10))
+        } finally { outer.deleteRecursively() }
+    }
 }

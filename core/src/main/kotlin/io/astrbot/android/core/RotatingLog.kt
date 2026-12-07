@@ -27,8 +27,10 @@ class RotatingLog(private val directory: File, private val name: String,
     }
     @Synchronized fun tail(lines: Int = 160): String {
         require(lines in 1..1000)
+        if (Files.isSymbolicLink(directory.toPath())) return "[日志目录为链接，已省略]"
         val file = File(directory, "$name.log")
-        if (!file.exists()) return "暂无日志"
+        if (Files.isSymbolicLink(file.toPath())) return "[日志文件为链接，已省略]"
+        if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return "暂无日志"
         // Existing files may predate normalization or the current redaction rules.
         return SecretRedactor.redact(NativeLogs.tail(file, lines))
     }

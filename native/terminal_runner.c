@@ -18,16 +18,9 @@
  * 2=EOF. stdout is raw terminal data. Only the owning app writes these pipes. */
 static volatile sig_atomic_t stopping = 0;
 static void stop_requested(int value) { stopping = value; }
-static int write_all(int fd, const void *bytes, size_t size) {
-    const char *next = bytes;
-    while (size) {
-        ssize_t count = write(fd, next, size);
-        if (count < 0 && errno == EINTR && !stopping) continue;
-        if (count <= 0) return -1;
-        next += count;
-        size -= (size_t) count;
-    }
-    return 0;
+static int nonblocking(int fd) {
+    int flags = fcntl(fd, F_GETFL);
+    return flags < 0 ? -1 : fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 static int dimension(const char *text) {
     char *end = NULL;
@@ -54,6 +47,7 @@ int main(int argc, char **argv) {
     if (ptsname_r(master, slave_name, sizeof(slave_name)) != 0) return 70;
     struct winsize size = { .ws_row = (unsigned short) rows, .ws_col = (unsigned short) columns };
     if (ioctl(master, TIOCSWINSZ, &size) < 0) return 70;
+    if (nonblocking(master) < 0 || nonblocking(STDOUT_FILENO) < 0) return 70;
     pid_t parent = getpid();
     pid_t child = fork();
     if (child < 0) return 71;
@@ -68,26 +62,58 @@ int main(int argc, char **argv) {
         execvp(argv[3], &argv[3]);
         perror("terminal-runner: exec"); _exit(127);
     }
-    unsigned char incoming[8197], output[8192];
+    /* At most one frame in each direction is pending. Backpressure in either
+     * direction must still allow the other direction and stop signals to run. */
+    unsigned char incoming[8197], input[8192], output[8192];
     size_t used = 0, expected = 5;
-    int input_closed = 0, failed = 0;
+    size_t input_used = 0, input_sent = 0, output_used = 0, output_sent = 0;
+    int input_closed = 0, pty_closed = 0, failed = 0;
     while (!stopping) {
-        struct pollfd fds[2] = {{ master, POLLIN, 0 }, { input_closed ? -1 : STDIN_FILENO, POLLIN, 0 }};
-        int ready = poll(fds, 2, 500);
+        if (pty_closed && output_used == 0) break;
+        short master_events = (output_used == 0 ? POLLIN : 0) | (input_used ? POLLOUT : 0);
+        struct pollfd fds[3] = {
+            { pty_closed || !master_events ? -1 : master, master_events, 0 },
+            { input_closed || input_used || pty_closed ? -1 : STDIN_FILENO, POLLIN, 0 },
+            { output_used ? STDOUT_FILENO : -1, POLLOUT, 0 }
+        };
+        int ready = poll(fds, 3, 500);
         if (ready < 0 && errno == EINTR) continue;
         if (ready < 0) { failed = 1; break; }
-        if (fds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
+        if (stopping) break;
+        if ((fds[0].revents | fds[1].revents | fds[2].revents) & POLLNVAL) { failed = 1; break; }
+        if (fds[2].revents & (POLLOUT | POLLHUP | POLLERR)) {
+            ssize_t count = write(STDOUT_FILENO, output + output_sent, output_used - output_sent);
+            if (count > 0) {
+                output_sent += (size_t) count;
+                if (output_sent == output_used) output_sent = output_used = 0;
+            } else if (count == 0 || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) {
+                failed = 1; break;
+            }
+        }
+        if (output_used == 0 && (fds[0].revents & (POLLIN | POLLHUP | POLLERR))) {
             ssize_t count = read(master, output, sizeof(output));
-            if (count <= 0) break;
-            if (write_all(STDOUT_FILENO, output, (size_t) count) < 0) break;
+            if (count > 0) output_used = (size_t) count;
+            else if (count == 0 || errno == EIO) pty_closed = 1;
+            else if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) { failed = 1; break; }
+        }
+        if (input_used && !pty_closed && (fds[0].revents & (POLLOUT | POLLHUP | POLLERR))) {
+            ssize_t count = write(master, input + input_sent, input_used - input_sent);
+            if (count > 0) {
+                input_sent += (size_t) count;
+                if (input_sent == input_used) input_sent = input_used = 0;
+            } else if (count < 0 && errno == EIO) {
+                /* A closed slave may still have buffered output to drain. */
+                input_closed = 1; input_sent = input_used = 0;
+            } else if (count == 0 || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) {
+                failed = 1; break;
+            }
         }
         if (fds[1].revents & (POLLIN | POLLHUP | POLLERR)) {
             ssize_t count = read(STDIN_FILENO, incoming + used, expected - used);
             if (count < 0 && errno == EINTR) continue;
             if (count <= 0) {
                 if (used) { failed = 1; break; }
-                const char eof = 4;
-                write_all(master, &eof, 1);
+                input[0] = 4; input_used = 1;
                 input_closed = 1;
                 continue;
             }
@@ -100,7 +126,10 @@ int main(int argc, char **argv) {
                 expected = 5 + length;
             }
             if (used == expected) {
-                if (incoming[0] == 0 && write_all(master, incoming + 5, used - 5) < 0) break;
+                if (incoming[0] == 0) {
+                    input_used = used - 5;
+                    memcpy(input, incoming + 5, input_used);
+                }
                 if (incoming[0] == 1) {
                     unsigned int cols = ((unsigned int) incoming[5] << 8) | incoming[6];
                     unsigned int lines = ((unsigned int) incoming[7] << 8) | incoming[8];
@@ -109,15 +138,15 @@ int main(int argc, char **argv) {
                     if (ioctl(master, TIOCSWINSZ, &size) < 0) { failed = 1; break; }
                 }
                 if (incoming[0] == 2) {
-                    const char eof = 4;
-                    write_all(master, &eof, 1);
+                    input[0] = 4; input_used = 1;
                     input_closed = 1;
                 }
                 used = 0; expected = 5;
             }
         }
         siginfo_t info = {0};
-        if (waitid(P_PID, (id_t) child, &info, WEXITED | WNOHANG | WNOWAIT) == 0 && info.si_pid == child && ready == 0) break;
+        if (waitid(P_PID, (id_t) child, &info, WEXITED | WNOHANG | WNOWAIT) == 0 &&
+            info.si_pid == child && ready == 0 && output_used == 0) break;
     }
     /* Child PID stays unreaped until after signalling, so a recycled PID cannot be targeted. */
     close(master);
