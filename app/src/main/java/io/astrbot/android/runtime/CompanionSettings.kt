@@ -4,13 +4,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class CompanionSettings(val memory: Boolean = true, val summaries: Boolean = false,
-    val naturalReplies: Boolean = true, val groupChat: Boolean = false, val summaryEvents: Int = 20) {
+    val naturalReplies: Boolean = true, val groupChat: Boolean = false, val summaryEvents: Int = 20,
+    val groupMemberIdentity: Boolean = true) {
     init { require(summaryEvents in 8..100) { "记忆总结间隔应在 8–100 条消息之间" } }
     fun json() = JSONObject().put("memory", memory).put("summaries", summaries).put("naturalReplies", naturalReplies)
         .put("groupChat", groupChat).put("summaryEvents", summaryEvents)
+        .put("groupMemberIdentity", groupMemberIdentity)
     companion object {
         fun read(v: JSONObject?) = if (v == null) CompanionSettings() else CompanionSettings(v.optBoolean("memory", true),
-            v.optBoolean("summaries"), v.optBoolean("naturalReplies", true), v.optBoolean("groupChat"), v.optInt("summaryEvents", 20))
+            v.optBoolean("summaries"), v.optBoolean("naturalReplies", true), v.optBoolean("groupChat"), v.optInt("summaryEvents", 20),
+            v.optBoolean("groupMemberIdentity", true))
     }
 }
 
@@ -64,6 +67,9 @@ internal object CompanionConfiguration {
         val platform = section(this, "platform_settings")
         section(platform, "segmented_reply").put("enable", options.naturalReplies).put("only_llm_result", true)
             .put("interval_method", "random").put("interval", "0.4,1.2").put("words_count_threshold", 180)
+        val providers = section(this, "provider_settings")
+        providers.put("identifier", options.groupMemberIdentity)
+        providers.put("group_name_display", options.groupMemberIdentity)
         if (options.groupChat) {
             platform.put("empty_mention_waiting", false)
             val ltm = section(this, "provider_ltm_settings")

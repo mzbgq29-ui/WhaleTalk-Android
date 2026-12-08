@@ -46,7 +46,8 @@ import kotlinx.coroutines.sync.withLock
         Text("例如告诉她「我喜欢……」或让她记住约定。工具调用、记忆注入会使用当前聊天模型的额度；关闭自动总结后也不需要额外服务密钥。", style = MaterialTheme.typography.bodySmall)
     }
     StudioCard("更自然地聊天") {
-        StudioSwitch("拟人分段回复", "将较短文字回复分段，间隔约 0.4–1.2 秒；不额外调用模型。", options.naturalReplies, enabled) { options = options.copy(naturalReplies = it) }
+        StudioSwitch("拟人分段回复", "将较短文字回复按句分段，间隔约 0.4–1.2 秒，自动保护成对引号、括号与标点；不额外调用模型。", options.naturalReplies, enabled) { options = options.copy(naturalReplies = it) }
+        StudioSwitch("群聊区分发言人", "群聊中携带每位群成员的昵称与 QQ 号，避免把多人认成同一个人；默认开启。", options.groupMemberIdentity, enabled) { options = options.copy(groupMemberIdentity = it) }
         StudioSwitch("拟人群聊增强", "Chat Plus 只在已允许的群参与；读空气判断复用主模型，会增加 API 用量，默认关闭。", options.groupChat, enabled) { options = options.copy(groupChat = it) }
         Text("群聊增强需要先在「回应方式」添加群号，并关闭「群聊仅 @ 回应」。空群名单不会被解释成全部群。主动空闲发消息、额外图片接口、语音及独立网页面板均关闭。", style = MaterialTheme.typography.bodySmall)
         StudioTile("回应方式", "调整群号、唤醒方式与允许名单", { vm.go(StudioPage.ACCESS) })

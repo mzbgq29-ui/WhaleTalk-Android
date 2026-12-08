@@ -255,12 +255,121 @@ class AutoReconnectCoordinatorTest {
         fixture.coordinator.cancel()
     }
 
+    @Test fun abortedQqRecoveryRearmsAfterBusyAdmission() = runTest {
+        val fixture = Fixture(this)
+        fixture.triggerOffline()
+        runCurrent()
+        fixture.busy = true
+        advanceTimeBy(15_000); runCurrent()
+        assertEquals(0, fixture.fullRestarts)
+        fixture.busy = false
+        fixture.triggerOffline()
+        advanceTimeBy(15_000); runCurrent()
+        assertEquals(1, fixture.fullRestarts)
+        fixture.coordinator.cancel()
+    }
+
+    @Test fun onlineUnknownEscalatesToSoftChannelRecoveryWithoutRestartingQq() = runTest {
+        val fixture = Fixture(this)
+        repeat(6) { fixture.sample(qq = QqState.ONLINE, oneBot = OneBotState.UNKNOWN) }
+        runCurrent()
+        advanceTimeBy(15_000); runCurrent()
+        assertEquals(0, fixture.fullRestarts)
+        assertEquals(1, fixture.softActions)
+        fixture.coordinator.cancel()
+    }
+
+    @Test fun onlineUnknownAbortCanTriggerAgainAfterBusyClears() = runTest {
+        val fixture = Fixture(this)
+        repeat(6) { fixture.sample(qq = QqState.ONLINE, oneBot = OneBotState.UNKNOWN) }
+        runCurrent()
+        fixture.busy = true
+        advanceTimeBy(15_000); runCurrent()
+        assertEquals(0, fixture.softActions)
+        fixture.busy = false
+        fixture.sample(qq = QqState.ONLINE, oneBot = OneBotState.UNKNOWN)
+        advanceTimeBy(15_000); runCurrent()
+        assertEquals(1, fixture.softActions)
+        fixture.coordinator.cancel()
+    }
+
+    @Test fun exhaustedBudgetRearmsAfterCooldownButOnlyTwice() = runTest {
+        val fixture = Fixture(this)
+        fixture.triggerChannel()
+        advanceTimeBy(300_000); runCurrent()
+        assertEquals(3, fixture.softActions)
+        fixture.clockMillis = 15 * 60_000L + 1
+        fixture.coordinator.onNetworkValidated()
+        fixture.triggerChannel()
+        advanceTimeBy(300_000); runCurrent()
+        assertEquals(6, fixture.softActions)
+        fixture.clockMillis = 30 * 60_000L + 2
+        fixture.coordinator.onNetworkValidated()
+        fixture.triggerChannel()
+        advanceTimeBy(300_000); runCurrent()
+        assertEquals(9, fixture.softActions)
+        fixture.clockMillis = 60 * 60_000L
+        fixture.coordinator.onNetworkValidated()
+        fixture.triggerChannel()
+        advanceTimeBy(300_000); runCurrent()
+        assertEquals(9, fixture.softActions)
+        fixture.coordinator.cancel()
+    }
+
+    @Test fun sameNetworkLongCooldownRearmsBudgetAtMostTwice() = runTest {
+        val fixture = Fixture(this)
+        fixture.triggerChannel()
+        advanceTimeBy(300_000); runCurrent()
+        assertEquals(3, fixture.softActions)
+
+        fixture.clockMillis = 15 * 60_000L + 1
+        fixture.sample(oneBot = OneBotState.DISCONNECTED) // no network transition callback
+        fixture.triggerChannel()
+        advanceTimeBy(300_000); runCurrent()
+        assertEquals(6, fixture.softActions)
+
+        fixture.clockMillis = 30 * 60_000L + 2
+        fixture.sample(oneBot = OneBotState.DISCONNECTED)
+        fixture.triggerChannel()
+        advanceTimeBy(300_000); runCurrent()
+        assertEquals(9, fixture.softActions)
+
+        fixture.clockMillis = 60 * 60_000L
+        fixture.sample(oneBot = OneBotState.DISCONNECTED)
+        fixture.triggerChannel()
+        advanceTimeBy(300_000); runCurrent()
+        assertEquals(9, fixture.softActions)
+        fixture.coordinator.cancel()
+    }
+
+    @Test fun confirmedChannelRecoveryResetsNetworkRearmAllowance() = runTest {
+        val fixture = Fixture(this)
+        fixture.triggerChannel()
+        advanceTimeBy(300_000); runCurrent()
+        assertEquals(3, fixture.softActions)
+
+        fixture.clockMillis = 15 * 60_000L
+        fixture.sample(oneBot = OneBotState.DISCONNECTED) // same-network long-cooldown rearm
+        fixture.sample(oneBot = OneBotState.CONNECTED) // confirmed recovery clears the rearm history
+
+        fixture.triggerChannel()
+        advanceTimeBy(300_000); runCurrent()
+        assertEquals(6, fixture.softActions)
+        fixture.clockMillis += 120_000L
+        fixture.coordinator.onNetworkValidated()
+        fixture.triggerChannel()
+        advanceTimeBy(300_000); runCurrent()
+        assertEquals(9, fixture.softActions)
+        fixture.coordinator.cancel()
+    }
+
     private class Fixture(scope: CoroutineScope) {
         val astr = MutableStateFlow(running(ServiceId.ASTRBOT))
         val snow = MutableStateFlow(running(ServiceId.SNOWLUMA).copy(qq = QqState.ONLINE, oneBot = OneBotState.DISCONNECTED))
         var busy = false
         var fullRestarts = 0
         var softActions = 0
+        var clockMillis = 0L
         val giveUps = mutableListOf<String>()
         var beforeFullRestart: suspend (() -> Boolean) -> Unit = {}
         var beforeBridgeRestart: suspend (() -> Boolean) -> Unit = {}
@@ -287,6 +396,7 @@ class AutoReconnectCoordinatorTest {
             },
             desired = { true }, maintenance = { MaintenanceState.IDLE }, busy = { busy }, enabled = { true },
             notifyGiveUp = { giveUps.add(it) },
+            clockMillis = { clockMillis },
         )
 
         private fun restartProcess(state: MutableStateFlow<ServiceStatus>) {

@@ -50,6 +50,8 @@ class BigFishConfigTest {
         assertEquals(BigFishConfig.MODEL, result.getJSONObject("agent_runner").getJSONObject("config").getJSONObject("model").getString("provider_id"))
         assertEquals(1, result.getJSONObject("agent_runner").getJSONObject("config").getJSONObject("model").getInt("request_max_retries"))
         assertEquals("none", result.getJSONObject("provider_settings").getString("computer_use_runtime"))
+        assertTrue(result.getJSONObject("provider_settings").getBoolean("identifier"))
+        assertTrue(result.getJSONObject("provider_settings").getBoolean("group_name_display"))
         // Export the actual builder output for a separate pinned-upstream semantic check.
         val fixture = java.io.File("build/bigfish-fixtures/astrbot.json")
         fixture.parentFile!!.mkdirs(); fixture.writeText(result.toString(2))

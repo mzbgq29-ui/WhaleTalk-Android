@@ -1,5 +1,23 @@
 # 更新记录
 
+## v1.9.7（鲸语 WhaleTalk）
+
+管理器版本 `1.9.7`，版本代码 `100909`，包名为 `dev.whaletalk.android`。同签名的 1.4.0～1.9.6 可直接覆盖升级。
+
+### 修复用户集中反馈的 4 项核心体验与稳定性问题
+
+- **修复久置后偶发不回消息（长时后台保活与断连自愈）**：
+  - 修复 `aiocqhttp==1.4.4` 反向 WebSocket 同账号重连竞态：通过运行期版本校验补丁（`whaletalk_runtime_patches.py`）校验关闭中的连接对象身份，防止旧连接退出时误删新连接的 API 句柄导致永久 `ApiNotAvailable`；
+  - 增强观测与自动恢复状态机：`observer/main.py` 过滤已关闭或状态不确定的 socket，避免将死连接误报为在线；`AutoReconnectCoordinator` 新增连续 6 次 `QQ 在线 + OneBot 未知` 的软通道恢复（仅重启桥接或 AstrBot，不误杀在线 QQ）、中止恢复预算回滚、QQ 离线中止重武装（`QqOfflineTracker.rearmAfterAbortedRecovery`），以及网络进入 `VALIDATED`（短冷却 2 分钟 / 长冷却 15 分钟）和同网久置（15 分钟）的有限重武装（每个连续故障周期严格上限 2 次，确认恢复后清零）；
+  - 强化后台保活：`RuntimeService` 将 `PARTIAL_WAKE_LOCK` 调整为 15 分钟持有、4 分钟续期，并按服务活跃态动态管理 `WifiLock`（Android 10+ 使用低延迟模式，空闲/销毁时自动释放）。
+- **修复拟人语段回复标点符号错乱**：
+  - 针对 AstrBot 4.29.x 默认正则切分破坏成对引号/括号/强调符的问题，运行期补丁接管默认语段切分与 `aiocqhttp` 流式回退切分，保护 `“”`、`‘’`、`「」`、`『』`、`（）`、`()`、`【】`、`[]`、`《》`、`〈〉`、`""`、`*...*`、`**...**`、代码块、行内代码、URL 与小数不被拆断，自动将闭合标点吸附到前一段末尾并消除纯标点孤立气泡；同时完整保留用户自定义正则和 `words` 模式。
+- **修复群聊把不同成员认成同一个人**：
+  - `BigFishConfig` 与 `CompanionConfiguration` 默认开启 `provider_settings.identifier` 与 `provider_settings.group_name_display`（覆盖升级用户首次启动 AstrBot 自动生效），并在「拟人能力」页面新增「群聊区分发言人」开关；
+  - 运行期补丁为群聊消息追加清晰的多发言人身份提醒（优先使用群名片/昵称与 QQ 号），并在 `astrbot_plugin_group_chat_plus` 写入与刷新官方会话历史时保留并从 `<system_reminder>` 回填 `Conversation.history` 中的发言人信息，避免群成员全部退化成同一「群友」。
+- **完善 GitHub 新手下载与安装指引**：
+  - 在 `README.md`、`docs/INSTALL.md` 与 GitHub Release 发布页顶部新增新手说明与三步下载安装指引，清晰说明 GitHub 仓库用途、直达 Releases 页面、优先下载 `.apk`（被拦截时再下 `.zip`），并明确提醒勿误下 `source.zip` / `Source code` / `SHA256.txt`。
+
 ## v1.9.6（鲸语 WhaleTalk）
 
 管理器版本 `1.9.6`，版本代码 `100908`，包名为 `dev.whaletalk.android`。同签名的 1.4.0～1.9.5 可直接覆盖升级。

@@ -18,7 +18,7 @@ internal class AstrBotStartup(private val context: Context) {
         nonce = null
         consumedRestart = null
         directory.mkdirs()
-        for (name in listOf("log_limits.py", "managed_restart.py", "astrbot_instance.py", "launch_astrbot.py")) {
+        for (name in listOf("log_limits.py", "managed_restart.py", "whaletalk_runtime_patches.py", "astrbot_instance.py", "launch_astrbot.py")) {
             val script = AtomicFile(File(directory, name))
             val output = script.startWrite()
             try {

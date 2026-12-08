@@ -30,4 +30,24 @@ class QqOfflineTrackerTest {
         assertFalse(tracker.observe(QqState.OFFLINE, snowGeneration = 2, canRecover = true))
         assertTrue(tracker.observe(QqState.OFFLINE, snowGeneration = 2, canRecover = true))
     }
+
+    @Test fun abortedRecoveryCanBeRearmedWithoutAllowingDuplicateTriggerWhileReserved() {
+        val tracker = QqOfflineTracker(requiredConsecutiveOffline = 3)
+        repeat(2) { assertFalse(tracker.observe(QqState.OFFLINE, snowGeneration = 7, canRecover = true)) }
+        assertTrue(tracker.observe(QqState.OFFLINE, snowGeneration = 7, canRecover = true))
+        repeat(20) { assertFalse(tracker.observe(QqState.OFFLINE, snowGeneration = 7, canRecover = true)) }
+
+        tracker.rearmAfterAbortedRecovery(snowGeneration = 7)
+        repeat(2) { assertFalse(tracker.observe(QqState.OFFLINE, snowGeneration = 7, canRecover = true)) }
+        assertTrue(tracker.observe(QqState.OFFLINE, snowGeneration = 7, canRecover = true))
+    }
+
+    @Test fun abortedRecoveryDoesNotRearmAnotherGeneration() {
+        val tracker = QqOfflineTracker(requiredConsecutiveOffline = 1)
+        assertTrue(tracker.observe(QqState.OFFLINE, snowGeneration = 3, canRecover = true))
+
+        tracker.rearmAfterAbortedRecovery(snowGeneration = 4)
+
+        assertFalse(tracker.observe(QqState.OFFLINE, snowGeneration = 3, canRecover = true))
+    }
 }

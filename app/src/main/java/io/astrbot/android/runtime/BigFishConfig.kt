@@ -69,6 +69,8 @@ internal object BigFishConfig {
             .put("rate_limit", JSONObject().put("time", 60).put("count", options.mode.repliesPerMinute).put("strategy", "discard"))
         val providers = document.optJSONObject("provider_settings") ?: JSONObject().also { document.put("provider_settings", it) }
         providers.put("enable", true)
+        if (!providers.has("identifier")) providers.put("identifier", true)
+        if (!providers.has("group_name_display")) providers.put("group_name_display", true)
         providers.put("max_quoted_fallback_images", if (options.vision) 2 else 0)
         providers.put("image_compress_options", JSONObject().put("max_size", 1024))
         // This mobile edition intentionally has no audio pipeline.

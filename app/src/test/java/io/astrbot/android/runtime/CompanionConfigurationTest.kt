@@ -44,7 +44,22 @@ class CompanionConfigurationTest {
         val next = CompanionConfiguration.bot(original, CompanionSettings(groupChat = true))
         assertEquals("kept", next.getString("custom"))
         assertTrue(next.getJSONObject("platform_settings").getJSONObject("segmented_reply").getBoolean("only_llm_result"))
+        assertTrue(next.getJSONObject("provider_settings").getBoolean("identifier"))
+        assertTrue(next.getJSONObject("provider_settings").getBoolean("group_name_display"))
         assertFalse(next.getJSONObject("provider_ltm_settings").getJSONObject("active_reply").getBoolean("enable"))
         assertTrue(original.getJSONObject("provider_ltm_settings").getJSONObject("active_reply").getBoolean("enable"))
+    }
+    @Test fun groupMemberIdentityDefaultsOnForLegacySettingsAndCanBeDisabledExplicitly() {
+        val legacy = CompanionSettings.read(JSONObject("""{"memory":true,"summaries":false,"naturalReplies":true,"groupChat":false,"summaryEvents":20}"""))
+        assertTrue(legacy.groupMemberIdentity)
+        val enabledBot = CompanionConfiguration.bot(JSONObject(), legacy)
+        assertTrue(enabledBot.getJSONObject("provider_settings").getBoolean("identifier"))
+        assertTrue(enabledBot.getJSONObject("provider_settings").getBoolean("group_name_display"))
+
+        val disabled = CompanionSettings.read(CompanionSettings(groupMemberIdentity = false).json())
+        assertFalse(disabled.groupMemberIdentity)
+        val disabledBot = CompanionConfiguration.bot(JSONObject(), disabled)
+        assertFalse(disabledBot.getJSONObject("provider_settings").getBoolean("identifier"))
+        assertFalse(disabledBot.getJSONObject("provider_settings").getBoolean("group_name_display"))
     }
 }

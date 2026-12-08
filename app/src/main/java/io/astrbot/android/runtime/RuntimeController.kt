@@ -302,6 +302,9 @@ class RuntimeController(private val context: Context, private val scope: Corouti
         SharedBackupScheduler.schedule(context)
         scope.launch(Dispatchers.IO) {
             NetworkConnectivity.observe(context).collect { snapshot ->
+                if (RuntimeStore.owner === owner && snapshot.state == InternetState.VALIDATED) {
+                    autoReconnect.onNetworkValidated()
+                }
                 if (RuntimeStore.owner === owner && RuntimeStore.state.value.environmentInstalled &&
                     snapshot.state in setOf(InternetState.VALIDATED, InternetState.UNVALIDATED)) {
                     runCatching { runtime.syncResolvConf(dnsOverride = snapshot.dnsServers.takeIf { it.isNotEmpty() }) }

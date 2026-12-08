@@ -21,6 +21,7 @@ nonce = os.environ["ASTRBOT_MANAGER_OBSERVATION_NONCE"]
 target = Path("/manager/astrbot-startup.json")
 log_policy = "pending"
 restart_policy = "pending"
+runtime_patches = {}
 launch_id = uuid.uuid4().hex
 
 
@@ -29,6 +30,7 @@ def record(phase, version=""):
     with temporary.open("w", encoding="utf-8") as stream:
         json.dump({"schema": 1, "nonce": nonce, "migration": phase, "version": version,
                    "logPolicy": log_policy, "restartPolicy": restart_policy,
+                   "runtimePatches": runtime_patches,
                    "launchId": launch_id}, stream)
         stream.flush()
         os.fsync(stream.fileno())
@@ -42,9 +44,11 @@ from astrbot import __version__
 from astrbot.core import core_lifecycle
 from log_limits import install as install_log_limits
 from managed_restart import install as install_restart
+from whaletalk_runtime_patches import install as install_runtime_patches
 
 log_policy = install_log_limits()
 restart_policy = install_restart(__version__, lambda: record("restart-requested", __version__))
+runtime_patches = install_runtime_patches(__version__)
 record("pending", __version__)
 
 original = getattr(core_lifecycle, "migra", None)

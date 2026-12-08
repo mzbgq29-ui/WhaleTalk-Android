@@ -22,6 +22,30 @@ def fingerprint(nonce, config):
     )))
 
 
+def websocket_closed(ws):
+    """Read common close flags without sending or calling anything on the socket.
+
+    Quart's pinned Websocket wrapper does not expose a close flag, so absence of
+    both attributes deliberately keeps the existing collection-membership
+    behavior. A present flag that cannot be read as a bool is unknown: callers
+    must not promote that socket to universal/connected.
+    """
+    for name in ("closed", "_closed"):
+        try:
+            value = getattr(ws, name)
+        except AttributeError:
+            continue
+        except Exception:
+            return None
+        if isinstance(value, bool):
+            if value:
+                return True
+        elif value is not None:
+            return None
+    # No exposed flag is not evidence that this pinned Quart wrapper is dead.
+    return False
+
+
 class AndroidConnectionObserver(Star):
     async def initialize(self):
         self.nonce = os.environ.get("ASTRBOT_MANAGER_OBSERVATION_NONCE", "")
@@ -50,12 +74,24 @@ class AndroidConnectionObserver(Star):
                     api = getattr(bot, "_wsr_api_clients", None)
                     events = getattr(bot, "_wsr_event_clients", None)
                     if supported and isinstance(api, dict) and isinstance(events, set):
-                        universal = {ws for ws in api.values() if ws in events}
+                        api_states = {ws: websocket_closed(ws) for ws in api.values()}
+                        event_states = {ws: websocket_closed(ws) for ws in events}
+                        # Explicitly closed sockets cannot prove a live channel.
+                        # Unknown flags are kept out of `universal` and mark the
+                        # result partial so Android returns UNKNOWN, not CONNECTED.
+                        live_api = {account: ws for account, ws in api.items()
+                                    if api_states[ws] is not True and api_states[ws] is not None}
+                        live_events = {ws for ws in events if event_states[ws] is not True
+                                       and event_states[ws] is not None}
+                        universal = {ws for ws in live_api.values() if ws in live_events}
+                        uncertain = any(state is None for state in api_states.values()) or any(
+                            state is None for state in event_states.values())
                         entry.update(supported=True,
                                      universal=[digest(self.nonce, str(account))
-                                                for account, ws in api.items() if ws in universal],
-                                     partial=any(ws not in universal for ws in api.values())
-                                             or any(ws not in universal for ws in events))
+                                                for account, ws in live_api.items() if ws in universal],
+                                     partial=uncertain
+                                             or any(ws not in universal for ws in live_api.values())
+                                             or any(ws not in universal for ws in live_events))
                     adapters.append(entry)
                 value = {"schema": 1, "nonce": self.nonce,
                          "elapsedMs": int(time.clock_gettime(time.CLOCK_BOOTTIME) * 1000),

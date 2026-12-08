@@ -40,4 +40,11 @@ class QqOfflineTracker(private val requiredConsecutiveOffline: Int = 3) {
         }
         return false
     }
+
+    /** Release a reservation when the recovery job ended without recovering this generation. */
+    fun rearmAfterAbortedRecovery(snowGeneration: Long) {
+        if (generation != snowGeneration) return
+        triggeredForGeneration = false
+        consecutiveOffline = 0
+    }
 }

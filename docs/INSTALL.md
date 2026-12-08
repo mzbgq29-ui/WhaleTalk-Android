@@ -1,9 +1,16 @@
 # 安装与使用
 
-## 1. 安装
+## 1. 下载与安装
 
-1. 确认手机是 ARM64、Android 8 或更新版本，并预留至少 6 GB 空间。
-2. 在 [Releases 下载页](https://github.com/mzbgq29-ui/WhaleTalk-Android/releases/latest) 下载 APK ZIP，解压后点击 APK。首次从文件管理器安装时，按 Android 提示允许该来源安装应用。
+> [!NOTE]
+> 如果你是从视频链接点进 GitHub 仓库的：GitHub 是开源代码与安装包托管网站，页面里的文件目录是源码，**下载安装包请进入 Releases 页面**。
+
+1. 确认手机是 **ARM64、Android 8.0 或更新版本**，并预留至少 **6 GB** 可用空间（不支持 iPhone/iPad/电脑）。
+2. 打开 **[GitHub Releases 最新版下载页](https://github.com/mzbgq29-ui/WhaleTalk-Android/releases/latest)**，滑到底部展开 **Assets** 附件列表：
+   - **推荐直接下载 `WhaleTalk-Android-x.x.x-arm64-v8a.apk`**（约 1 GB），下载完成后点击安装；
+   - 如果浏览器拦截 `.apk`，也可下载 **`WhaleTalk-Android-x.x.x-arm64-v8a.zip`**，用文件管理器解压后安装里面的 `.apk`；
+   - **不要下载 `source.zip`、`Source code` 或 `SHA256.txt`**，那些是开发者源码与校验文件，无法在手机上直接安装。
+   - 首次从浏览器或文件管理器安装时，按 Android 提示允许「安装未知应用」。
 3. 鲸语使用独立包名，可以与旧应用并存。启动鲸语前请先停止旧应用的服务。
 4. 需要迁移时，先在旧应用的「备份与恢复」导出备份，再在鲸语中导入。不同包名的数据不会自动共享。
 

@@ -12,14 +12,25 @@
 [![License](https://img.shields.io/github/license/mzbgq29-ui/WhaleTalk-Android?color=4E5D73&style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/mzbgq29-ui/WhaleTalk-Android?style=flat-square)](https://github.com/mzbgq29-ui/WhaleTalk-Android/stargazers)
 
-[下载安装包](https://github.com/mzbgq29-ui/WhaleTalk-Android/releases/latest) · [上手教程](docs/INSTALL.md) · [更新日志](docs/CHANGELOG.md) · [排障指南](docs/TROUBLESHOOTING.md) · [源码构建](docs/BUILD.md)
+[立即下载安卓安装包（Releases）](https://github.com/mzbgq29-ui/WhaleTalk-Android/releases/latest) · [上手教程](docs/INSTALL.md) · [更新日志](docs/CHANGELOG.md) · [排障指南](docs/TROUBLESHOOTING.md) · [源码构建](docs/BUILD.md)
 
 </div>
 
 ---
 
+> [!IMPORTANT]
+> **新手先看：这是什么网站？怎么下载安装包？**
+>
+> - **这个网站是什么**：这里是「鲸语 WhaleTalk」在 **GitHub** 上的开源代码主页，用来公开源码、版本说明与安装包发布，**不是**直接在线聊天的网页。
+> - **手机怎么下载安装（3 步）**：
+>   1. 点击这里进入最新版下载页：**[👉 前往 GitHub Releases 最新版下载页](https://github.com/mzbgq29-ui/WhaleTalk-Android/releases/latest)**
+>   2. 在页面下方找到 **Assets**（手机端可能需要点一下展开附件列表）
+>   3. 直接下载 **`WhaleTalk-Android-x.x.x-arm64-v8a.apk`**（约 1 GB，下载后点击安装即可；若手机浏览器拦截 `.apk`，可下载同名的 `.zip` 解压后安装里面的 `.apk`）
+> - **不要下错文件**：带 `source.zip`、`Source code`、`SHA256.txt` 的文件是给开发者看的源码或校验文件，**不是安卓安装包**。
+> - **设备要求**：仅支持 **Android 8.0 及以上的 ARM64 手机**（无需 Root，不支持 iPhone/iPad/电脑）。
+
 > [!TIP]
-> **鲸语 v1.9.6** 聚焦核心可靠性与边界安全加固：修复自动重连预算耗尽后仍循环重启及过期离线误杀在线 QQ 的隐患；加固备份恢复回滚断点续做、共享恢复全祖先符号链接校验与只读目录清理；修复原生终端 PTY 双向背压死锁与进程运行器收养僵尸累积；强化 Rust 归档解包硬链接容量记账、延迟符号链接隔离、原生日志尾读防符号链接/防 OOM，以及鱼鱼工作台损坏状态自愈与限时管道清理。完整变更见[更新日志](docs/CHANGELOG.md)。
+> **鲸语 v1.9.7** 集中修复四项高频用户反馈：解决久置后断连不回（修复 `aiocqhttp` 反向 WS 同号断开误删新连接、补齐 `ONLINE + UNKNOWN` 软恢复、有界冷却重武装与 WakeLock/WifiLock 保活）；修复拟人语段回复标点错乱（成对引号/括号/代码块保护，杜绝孤立标点气泡）；修复群聊把多人认成同一人（默认开启群成员身份标识、新增群聊区分发言人开关并补齐 `group_chat_plus` 历史发言人透传）；完善 GitHub 新手三步下载 APK 指引。完整变更见[更新日志](docs/CHANGELOG.md)。
 
 ## 核心特性
 
@@ -42,13 +53,13 @@
 > [!NOTE]
 > - **设备要求**：Android 8.0 及以上、ARM64 (`arm64-v8a`) 手机，**无需 Root**。
 > - **存储空间**：完整 APK 约 1 GB，解压并运行环境建议预留 **至少 6 GB** 可用空间。
-> - **包名与升级**：鲸语使用独立包名 `dev.whaletalk.android`，1.4.0～1.9.5 同签名版本可直接覆盖升级至 1.9.6。若从 1.3.9 或更早的版本迁移，请先在旧版导出备份，再导入新版。
+> - **包名与升级**：鲸语使用独立包名 `dev.whaletalk.android`，1.4.0～1.9.6 同签名版本可直接覆盖升级至 1.9.7。若从 1.3.9 或更早的版本迁移，请先在旧版导出备份，再导入新版。
 
 ## 运行组件
 
 | 组件 | 作用说明 | 版本 / 备注 |
 | :--- | :--- | :--- |
-| **Android 壳体** | 原生 Compose 操作台、服务守护、备份与诊断 | WhaleTalk 1.9.6（MIT） |
+| **Android 壳体** | 原生 Compose 操作台、服务守护、备份与诊断 | WhaleTalk 1.9.7（MIT） |
 | **思考引擎** | 对话管理、人设、知识库、插件与模型调度 | AstrBot（本机运行） |
 | **QQ 连接层** | 协议接入、OneBot 消息通道与版本锁定守护 | SnowLuma 2.4.2 · Linux QQ 3.2.35-54395 |
 | **容器运行层** | 免 Root 本机隔离用户态运行环境 | PRoot + Ubuntu ARM64 |

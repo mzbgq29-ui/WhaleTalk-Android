@@ -8,6 +8,8 @@ import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import io.astrbot.android.MainActivity
@@ -27,6 +29,7 @@ class RuntimeService : Service() {
     private lateinit var controller: RuntimeController
     private val operations = ConcurrentHashMap.newKeySet<Job>()
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -36,10 +39,21 @@ class RuntimeService : Service() {
         startForeground(NOTIFICATION_ID, notification(AppText.get(R.string.ui_preparing_runtime_tasks)))
         wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "astrbot:runtime")
             .apply { setReferenceCounted(false) }
+        wifiLock = runCatching {
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            getSystemService(WifiManager::class.java).createWifiLock(mode, "astrbot:runtime")
+                .apply { setReferenceCounted(false) }
+        }.getOrNull()
+        runCatching { wifiLock?.acquire() }
         scope.launch {
             while (isActive) {
-                wakeLock?.acquire(10 * 60 * 1000L)
-                delay(9 * 60 * 1000L)
+                runCatching { wakeLock?.acquire(15 * 60 * 1000L) }
+                delay(4 * 60 * 1000L)
             }
         }
         controller = RuntimeController(this, scope)
@@ -67,6 +81,7 @@ class RuntimeService : Service() {
                 // Health timestamps and log output can change without changing the notification.
                 .distinctUntilChanged()
                 .collectLatest { (_, detail) ->
+                    updateWifiLock()
                     getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(detail))
             }
         }
@@ -106,6 +121,7 @@ class RuntimeService : Service() {
                 intent?.getBooleanExtra("desktopLan", false) ?: false, intent?.getIntExtra("desktopLanPort", 6082) ?: 6082)
             intent?.removeExtra("sshPassword")
             RuntimeStore.state.update { it.copy(completedOperation = requestId) }
+            updateWifiLock()
             if (idle() && RuntimeStore.state.value.pendingRequests.size <= 1) stopSelf(startId)
         }
         operations.add(operation)
@@ -123,6 +139,15 @@ class RuntimeService : Service() {
     private fun idle() = RuntimeStore.state.value.services.values.none { it.desiredRunning } &&
         !SshStore.state.value.running && !CpolarStore.state.value.running && !TerminalStore.state.value.running && !DesktopStore.state.value.running && !HarnessStore.state.value.active && !SnowLumaStore.state.value.active
 
+    private fun updateWifiLock() = runCatching {
+        val lock = wifiLock ?: return@runCatching
+        if (idle()) {
+            if (lock.isHeld) lock.release()
+        } else if (!lock.isHeld) {
+            lock.acquire()
+        }
+    }
+
     override fun onDestroy() {
         lifecycleEvent("destroyed")
         val closingOperations = operations.toList()
@@ -131,6 +156,7 @@ class RuntimeService : Service() {
             try { closingOperations.joinAll(); controller.close() }
             finally {
                 wakeLock?.let { if (it.isHeld) it.release() }
+                runCatching { wifiLock?.let { if (it.isHeld) it.release() } }
                 scope.cancel()
             }
         }

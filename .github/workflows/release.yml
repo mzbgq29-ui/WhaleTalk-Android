@@ -370,14 +370,21 @@ jobs:
           cert = os.environ["CERT"]
           notes = f"""# 鲸语 {tag.lstrip('v')}
 
+          ## 📱 手机怎么下载安装（新手必看）
+
+          1. 向下滚动到本页最底部的 **Assets**（手机端如折叠请点击展开）。
+          2. **直接点击下载 `WhaleTalk-Android-{tag.lstrip('v')}-arm64-v8a.apk`**（约 1 GB），下载完成后点击安装即可（适用于 Android 8.0 及以上 ARM64 手机，无需 Root）。
+          3. 如果手机浏览器拦截 `.apk`，可改为下载 **`WhaleTalk-Android-{tag.lstrip('v')}-arm64-v8a.zip`**，解压后安装里面的 `.apk`。
+          4. **无需下载** `source.zip`、`Source code` 与 `SHA256.txt`（仅用于开发者构建与文件校验）。
+
           {body}
 
-          ## 下载
+          ## 全部附件说明
 
-          - **WhaleTalk-Android-{tag.lstrip('v')}-arm64-v8a.zip**：完整安装包，解压后安装其中的 APK；适用于 Android 8.0 及以上的 ARM64 手机。
-          - **WhaleTalk-Android-{tag.lstrip('v')}-arm64-v8a.apk**：同一安装包的 APK，可直接下载安装。
-          - **WhaleTalk-Android-{tag.lstrip('v')}-source.zip**：对应版本的源码。
-          - **WhaleTalk-{tag.lstrip('v')}-SHA256.txt**：安装包及源码摘要。
+          - **WhaleTalk-Android-{tag.lstrip('v')}-arm64-v8a.apk**：手机直接安装版 APK（推荐）。
+          - **WhaleTalk-Android-{tag.lstrip('v')}-arm64-v8a.zip**：同一安装包的压缩包形式，解压后安装其中的 APK。
+          - **WhaleTalk-Android-{tag.lstrip('v')}-source.zip**：对应版本的开源源码（开发者用）。
+          - **WhaleTalk-{tag.lstrip('v')}-SHA256.txt**：安装包及源码校验摘要（开发者/验包用）。
 
           ## 签名说明
 
