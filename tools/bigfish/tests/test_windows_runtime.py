@@ -39,11 +39,11 @@ class LaunchTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.app = self.root / "鲸语 AstrBot"
         self.app.mkdir()
         (self.app / "main.py").write_text("", encoding="utf-8")
-        self.patches = ROOT / "app/src/main/assets/runtime"
+        self.patches = (ROOT / "app/src/main/assets/runtime").resolve()
         self.environment = {"WHALETALK_ASTRBOT_DIR": str(self.app),
                             "WHALETALK_MANAGER_DIR": str(self.root / "管理器"),
                             "WHALETALK_PATCHES_DIR": str(self.patches),
@@ -101,7 +101,7 @@ class LaunchTests(unittest.TestCase):
         with mock.patch.object(launch.os, "replace", side_effect=OSError("replace failed")):
             with self.assertRaises(OSError):
                 launch.atomic_json(target, {"new": True})
-        self.assertEqual(json.loads(target.read_text()), {"old": True})
+        self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {"old": True})
         self.assertFalse(list(self.root.glob("*.tmp")))
 
     def test_atomic_write_syncs_before_replace(self):
@@ -163,7 +163,7 @@ class LaunchTests(unittest.TestCase):
             path = self.app / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
-        bridge = ROOT / "desktop/runtime/launch_astrbot_win.py"
+        bridge = (ROOT / "desktop/runtime/launch_astrbot_win.py").resolve()
         result = subprocess.run([sys.executable, str(bridge), "--test-option", "鲸语"],
                                 env={**os.environ, **self.environment, "PYTHONUTF8": "1"}, text=True,
                                 encoding="utf-8", errors="replace", capture_output=True, check=False)
@@ -239,7 +239,7 @@ class LaunchTests(unittest.TestCase):
         def original(executable):
             return [executable, str(self.app / "main.py"), "--port", "6185"]
         module = types.SimpleNamespace(_build_restart_argv=original)
-        bridge = ROOT / "desktop/runtime/launch_astrbot_win.py"
+        bridge = (ROOT / "desktop/runtime/launch_astrbot_win.py").resolve()
         self.assertEqual(launch.adapt_windows_restart(module, self.app / "main.py", bridge), "managed")
         self.assertEqual(module._build_restart_argv("python.exe"), ["python.exe", str(bridge), "--port", "6185"])
         same_wrapper = module._build_restart_argv
@@ -272,26 +272,26 @@ class LaunchTests(unittest.TestCase):
     def test_migration_success_preserves_return(self):
         lifecycle, record, _ = self.migration_fixture("    return value\n")
         self.assertEqual(asyncio.run(lifecycle.migra(123)), 123)
-        self.assertEqual(json.loads(record.path.read_text())["migration"], "passed")
+        self.assertEqual(json.loads(record.path.read_text(encoding="utf-8"))["migration"], "passed")
 
     def test_migration_caught_error_log_marks_failed(self):
         lifecycle, record, namespace = self.migration_fixture("    logger.error('caught')\n    return value\n")
         logger = namespace["logger"]
         self.assertEqual(asyncio.run(lifecycle.migra(123)), 123)
-        self.assertEqual(json.loads(record.path.read_text())["migration"], "failed")
+        self.assertEqual(json.loads(record.path.read_text(encoding="utf-8"))["migration"], "failed")
         logger.error("outside migration")
-        self.assertEqual(json.loads(record.path.read_text())["migration"], "failed")
+        self.assertEqual(json.loads(record.path.read_text(encoding="utf-8"))["migration"], "failed")
 
     def test_migration_exception_is_not_swallowed(self):
         lifecycle, record, _ = self.migration_fixture("    raise ValueError('upstream failure')\n")
         with self.assertRaisesRegex(ValueError, "upstream failure"):
             asyncio.run(lifecycle.migra(None))
-        self.assertEqual(json.loads(record.path.read_text())["migration"], "failed")
+        self.assertEqual(json.loads(record.path.read_text(encoding="utf-8"))["migration"], "failed")
 
     def test_migration_unsupported_contract_never_reports_passed(self):
         record = launch.StartupRecord(self.paths)
         self.assertFalse(launch.observe_migration(types.SimpleNamespace(migra=lambda: None), "4.29.3", record))
-        self.assertEqual(json.loads(record.path.read_text())["migration"], "unsupported")
+        self.assertEqual(json.loads(record.path.read_text(encoding="utf-8"))["migration"], "unsupported")
 
     def test_launch_installs_shared_helpers_and_executes_selected_main(self):
         calls = []
@@ -314,7 +314,7 @@ class LaunchTests(unittest.TestCase):
         run.assert_called_once_with(str(self.app / "main.py"), run_name="__main__")
         self.assertEqual(calls, ["bootstrap"])
         self.assertEqual(Path.cwd(), previous)
-        state = json.loads((self.paths.manager / "astrbot-startup.json").read_text())
+        state = json.loads((self.paths.manager / "astrbot-startup.json").read_text(encoding="utf-8"))
         self.assertEqual(state["logPolicy"], "bounded")
         self.assertEqual(state["restartPolicy"], "managed")
         self.assertEqual(state["runtimePatches"], {"groupIdentityGuard": "installed"})
@@ -324,7 +324,7 @@ class BuildTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
 
     def mutated_lock(self, mutation):
         lock = json.loads(builder.DEFAULT_LOCK.read_text(encoding="utf-8"))
@@ -506,7 +506,7 @@ class BuildTests(unittest.TestCase):
         with mock.patch.object(Path, "rename", failing_rename):
             with self.assertRaises(OSError):
                 builder.publish_directory(stage, output)
-        self.assertEqual((output / "old").read_text(), "preserved")
+        self.assertEqual((output / "old").read_text(encoding="utf-8"), "preserved")
 
     def test_archive_cannot_be_inside_runtime(self):
         directory = self.root / "runtime"
@@ -666,7 +666,7 @@ class PackageTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.runtime = self.root / "payload"
         self.runtime.mkdir()
         (self.runtime / "shared").mkdir()
