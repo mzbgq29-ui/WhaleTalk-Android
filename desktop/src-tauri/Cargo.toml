@@ -1,0 +1,48 @@
+[package]
+name = "whaletalk-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+build = "build.rs"
+default-run = "whaletalk-desktop"
+
+[lib]
+name = "whaletalk_desktop"
+
+[build-dependencies]
+tauri-build = "=2.0.6"
+# Keep the Tauri code generator/runtime family on one tested API generation.
+tauri-codegen = "=2.0.5"
+tauri-utils = "=2.2.0"
+
+[dependencies]
+whaletalk-core = { path = "../crates/whaletalk-core" }
+tauri = { version = "=2.3.1", features = ["tray-icon", "image-png", "image-ico"] }
+tauri-macros = "=2.0.5"
+tauri-runtime = "=2.4.0"
+tauri-runtime-wry = "=2.4.1"
+tauri-utils = "=2.2.0"
+tauri-plugin-dialog = "=2.2.1"
+tauri-plugin-autostart = "=2.2.0"
+serde = { version = "=1.0.219", features = ["derive"] }
+serde_json = "=1.0.140"
+thiserror = "=2.0.12"
+uuid = { version = "=1.16.0", features = ["v4"] }
+zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
+reqwest = { version = "=0.12.15", default-features = false, features = ["json", "stream", "native-tls"] }
+tokio = { version = "=1.44.2", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "net"] }
+tokio-util = { version = "=0.7.14", features = ["rt"] }
+futures-util = "=0.3.31"
+semver = "=1.0.26"
+
+[target.'cfg(windows)'.dependencies]
+window-vibrancy = "=0.6.0"
+windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Console", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+tempfile = "=3.19.1"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

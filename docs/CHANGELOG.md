@@ -1,5 +1,11 @@
 # 更新记录
 
+## 未发布 · Windows PC 预览
+
+- 新增 Windows 10/11 x64 桌面端架构：Rust + Tauri v2 液态玻璃 UI，独立 `desktop/` Workspace，嵌入式 Python/AstrBot、SnowLuma Win64 与隔离托管官方 NTQQ。
+- 新增 Windows 安装版 `setup.exe`、绿色便携 `portable.zip` 与 SHA-256 清单的 GitHub Actions 云编译流程；支持 bootstrap 联调和正式来源锁定后的 bundled 离线包。
+- 新增 Windows 安装、源码构建、运行层锁定和手机 ↔ 电脑双向备份文档；既有 v1.9.7 历史条目保持不变。
+
 ## v1.9.7（鲸语 WhaleTalk）
 
 管理器版本 `1.9.7`，版本代码 `100909`，包名为 `dev.whaletalk.android`。同签名的 1.4.0～1.9.6 可直接覆盖升级。

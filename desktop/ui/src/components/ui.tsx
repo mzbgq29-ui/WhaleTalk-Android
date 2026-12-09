@@ -1,0 +1,19 @@
+import { useState, type ReactNode } from 'react';
+import { Search, Eye, EyeOff, Copy, Check, ArrowUpRight, Waves } from 'lucide-react';
+import { useApp } from '../state/AppContext';
+import { isTauri } from '../api/bridge';
+export function PageHeader({ eyebrow, title, description, actions }: { eyebrow: string; title: string; description: string; actions?: ReactNode }) { return <div className="page-header"><div><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div>{actions && <div className="header-actions">{actions}</div>}</div>; }
+export function SectionTitle({ title, children }: { title: string; children?: ReactNode }) { return <div className="section-title"><h2>{title}</h2>{children}</div>; }
+export function Field({ label, value, onChange, hint, placeholder, secret, multiline, type = 'text', rows = 4, maxLength }: { label: string; value: string; onChange: (value: string) => void; hint?: string; placeholder?: string; secret?: boolean; multiline?: boolean; type?: string; rows?: number; maxLength?: number }) {
+  const [reveal, setReveal] = useState(false);
+  return <label className="field"><span className="field-label">{label}</span>{multiline ? <textarea value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} rows={rows} maxLength={maxLength} spellCheck={false} /> : <span className="field-wrapper"><input type={secret && !reveal ? 'password' : type} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} maxLength={maxLength} spellCheck={false} autoComplete={secret ? 'off' : undefined} />{secret && <button type="button" className="icon-button" aria-label={reveal ? '隐藏密钥' : '显示密钥'} onClick={() => setReveal(!reveal)}>{reveal ? <EyeOff size={16} /> : <Eye size={16} />}</button>}</span>}{hint && <span className="field-hint">{hint}</span>}</label>;
+}
+export function SearchField({ value, onChange, placeholder = '搜索…' }: { value: string; onChange: (text: string) => void; placeholder?: string }) { return <label className="search"><Search size={15} /><input aria-label={placeholder} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} /></label>; }
+export function CopyButton({ text, label = '复制' }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false); const { notify } = useApp();
+  return <button type="button" className="text-button" onClick={() => { navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800); }).catch(() => notify('复制未完成，请检查剪贴板权限', 'error')); }}>{copied ? <Check size={13} /> : <Copy size={13} />}{copied ? '已复制' : label}</button>;
+}
+export function Empty({ title, description, children }: { title: string; description: string; children?: ReactNode }) { return <div className="empty-state"><Waves size={34} /><h3>{title}</h3><p>{description}</p>{children}</div>; }
+export function NativeManagement({ title = '在管理后台继续配置', path = '/' }: { title?: string; path?: string }) { return isTauri ? <div className="notice"><ArrowUpRight size={16} /><div>此项操作由 AstrBot 管理后台提供。<br /><a href={`http://127.0.0.1:6185${path}`} target="_blank" rel="noreferrer">{title} ↗</a></div></div> : null; }
+export function formatBytes(bytes: number) { if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`; if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`; if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`; return `${bytes} B`; }
+export function Sparkline({ values, color = 'var(--primary)' }: { values: number[]; color?: string }) { return <svg className="sparkline" viewBox="0 0 180 30" preserveAspectRatio="none" aria-hidden="true"><path d={`M ${values.map((v, i) => `${i * 180 / (values.length - 1)},${30 - v}`).join(' L ')}`} fill="none" stroke={color} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>; }

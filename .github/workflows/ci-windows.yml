@@ -1,0 +1,102 @@
+name: Windows Desktop CI
+on:
+  push:
+    paths:
+      - 'desktop/**'
+      - 'runtime/windows-sources.lock.json'
+      - 'runtime/projects.lock.json'
+      - 'tools/build_support/build_windows_runtime.py'
+      - 'tools/build_support/package_windows_release.py'
+      - 'tools/bigfish/tests/requirements-windows.txt'
+      - 'tools/bigfish/tests/test_windows_runtime.py'
+      - 'app/src/main/assets/runtime/**'
+      - 'app/src/main/assets/bigfish/**'
+      - 'app/src/main/assets/workbench/**'
+      - 'app/src/main/res/drawable-nodpi/whale_girl.png'
+      - '.github/workflows/ci-windows.yml'
+      - '.github/workflows/release-windows.yml'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'runtime/windows-sources.lock.json'
+      - 'runtime/projects.lock.json'
+      - 'tools/build_support/build_windows_runtime.py'
+      - 'tools/build_support/package_windows_release.py'
+      - 'tools/bigfish/tests/requirements-windows.txt'
+      - 'tools/bigfish/tests/test_windows_runtime.py'
+      - 'app/src/main/assets/runtime/**'
+      - 'app/src/main/assets/bigfish/**'
+      - 'app/src/main/assets/workbench/**'
+      - 'app/src/main/res/drawable-nodpi/whale_girl.png'
+      - '.github/workflows/ci-windows.yml'
+      - '.github/workflows/release-windows.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-desktop:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.85.1'
+          components: rustfmt, clippy
+      - name: Check Rust formatting
+        working-directory: desktop
+        run: cargo fmt --all -- --check
+      # generate_context! embeds frontendDist during clippy/test, so build it first.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/ui/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: desktop/ui
+        run: npm ci
+      - name: Check frontend types
+        working-directory: desktop/ui
+        run: npm run typecheck
+      - name: Build frontend
+        working-directory: desktop/ui
+        run: npm run build
+      - name: Check independent Rust lockfile
+        working-directory: desktop
+        run: cargo metadata --locked --format-version 1 > "${{ runner.temp }}/windows-workspace.json"
+      - name: Check Rust warnings
+        working-directory: desktop
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test Rust workspace
+        working-directory: desktop
+        run: cargo test --locked --workspace
+      - name: Link Windows executable
+        run: cargo build --locked --manifest-path desktop/Cargo.toml --bin whaletalk-desktop
+      - name: Check runtime lock
+        run: python tools/build_support/build_windows_runtime.py --check-lock
+      - name: Run Windows Python unit tests
+        run: |
+          python -m pip install -r tools/bigfish/tests/requirements-windows.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tools/bigfish/tests -v
+      - name: Assemble offline bootstrap runtime
+        run: python tools/build_support/build_windows_runtime.py --mode bootstrap --output "${{ runner.temp }}/whaletalk-bootstrap" --archive "${{ runner.temp }}/whaletalk-bootstrap.zip"
+      - name: Upload independent Rust lockfile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: WhaleTalk-Windows-Rust-lockfile
+          if-no-files-found: warn
+          path: desktop/Cargo.lock
+      - name: Upload bootstrap runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: WhaleTalk-Windows-bootstrap
+          if-no-files-found: error
+          path: ${{ runner.temp }}/whaletalk-bootstrap.zip

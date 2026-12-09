@@ -1,0 +1,178 @@
+name: Release Windows
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      checkout_ref:
+        description: 'Commit, branch or tag to build (blank: workflow ref)'
+        required: false
+        default: ''
+      release_tag:
+        description: 'Release tag matching v<desktop version>; blank: checksum preview Artifact only'
+        required: false
+        default: ''
+      runtime_mode:
+        description: 'bootstrap: UI/package preview; bundled: complete offline runtime (all six pins required)'
+        type: choice
+        options: [bootstrap, bundled]
+        default: bootstrap
+      runtime_lock_url:
+        description: 'Optional HTTPS URL of a complete windows-sources.lock.json for bundled builds'
+        required: false
+        default: ''
+      runtime_lock_sha256:
+        description: 'Required SHA-256 of runtime_lock_url when supplied'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-windows
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Resolve build refs
+        id: refs
+        env:
+          INPUT_CHECKOUT: ${{ inputs.checkout_ref }}
+          INPUT_RELEASE: ${{ inputs.release_tag }}
+          INPUT_MODE: ${{ inputs.runtime_mode }}
+        run: |
+          $checkout = if ($env:INPUT_CHECKOUT) { $env:INPUT_CHECKOUT } else { $env:GITHUB_REF }
+          $release = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            $env:INPUT_RELEASE
+          } elseif ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { '' }
+          # Tag builds stay bootstrap until the repository lock is fully verified.
+          # Explicit bundled dispatches fail closed on pending pins.
+          $mode = if ($env:INPUT_MODE) { $env:INPUT_MODE } else { 'bootstrap' }
+          foreach ($value in @($checkout, $release, $mode)) {
+            if ($value -match "[\r\n]") { throw 'Multiline build inputs are not supported' }
+          }
+          "checkout=$checkout" >> $env:GITHUB_OUTPUT
+          "release_tag=$release" >> $env:GITHUB_OUTPUT
+          "runtime_mode=$mode" >> $env:GITHUB_OUTPUT
+
+      - name: Checkout application sources
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.refs.outputs.checkout }}
+          lfs: true
+          fetch-depth: 0
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/ui/package-lock.json
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.85.1'
+          components: rustfmt, clippy
+      - name: Install frontend dependencies
+        working-directory: desktop/ui
+        run: npm ci
+      - name: Check frontend types
+        working-directory: desktop/ui
+        run: npm run typecheck
+      - name: Build frontend
+        working-directory: desktop/ui
+        run: npm run build
+      - name: Install packaging tools
+        run: |
+          npm install --global @tauri-apps/cli@2.3.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install -r tools/bigfish/tests/requirements-windows.txt
+      - name: Check independent Rust lockfile
+        working-directory: desktop
+        run: cargo metadata --locked --format-version 1 > "${{ runner.temp }}/windows-workspace.json"
+      - name: Check Rust formatting
+        working-directory: desktop
+        run: cargo fmt --all -- --check
+      - name: Check Rust warnings
+        working-directory: desktop
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test Rust workspace
+        working-directory: desktop
+        run: cargo test --locked --workspace
+      - name: Check runtime lock
+        run: python tools/build_support/build_windows_runtime.py --check-lock
+      - name: Run Windows Python unit tests
+        run: python -m unittest discover -s tools/bigfish/tests -v
+      - name: Assemble selected runtime and bundle configuration
+        id: prepare
+        env:
+          RELEASE_TAG: ${{ steps.refs.outputs.release_tag }}
+          RUNTIME_MODE: ${{ steps.refs.outputs.runtime_mode }}
+          RUNTIME_LOCK_URL: ${{ inputs.runtime_lock_url }}
+          RUNTIME_LOCK_SHA256: ${{ inputs.runtime_lock_sha256 }}
+        run: |
+          python tools/build_support/package_windows_release.py prepare --mode "$env:RUNTIME_MODE" --runtime desktop/target/windows-runtime --config desktop/target/windows-release.conf.json
+      - name: Build Tauri NSIS release
+        working-directory: desktop/src-tauri
+        run: tauri build --ci --bundles nsis --config ../target/windows-release.conf.json -- --locked
+      - name: Package setup portable and SHA256
+        run: |
+          python tools/build_support/package_windows_release.py package --runtime desktop/target/windows-runtime --binary desktop/target/release/WhaleTalk.exe --installer-dir desktop/target/release/bundle/nsis --dist desktop/target/windows-dist
+      - name: Upload Windows release preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: WhaleTalk-Windows-${{ steps.prepare.outputs.version }}-x64-${{ steps.refs.outputs.runtime_mode }}
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            desktop/target/windows-dist/WhaleTalk-Windows-${{ steps.prepare.outputs.version }}-x64-setup.exe
+            desktop/target/windows-dist/WhaleTalk-Windows-${{ steps.prepare.outputs.version }}-x64-portable.zip
+            desktop/target/windows-dist/WhaleTalk-Windows-${{ steps.prepare.outputs.version }}-SHA256.txt
+      - name: Publish GitHub Release
+        if: steps.refs.outputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.refs.outputs.release_tag }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+          RUNTIME_MODE: ${{ steps.refs.outputs.runtime_mode }}
+        run: |
+          $target = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $existingTag = git rev-parse --verify "refs/tags/$env:RELEASE_TAG^{commit}" 2>$null
+          if ($LASTEXITCODE -eq 0 -and $existingTag -ne $target) {
+            throw 'Release tag points at a different commit; build that tag explicitly'
+          }
+          $notes = Join-Path $env:RUNNER_TEMP 'windows-release-notes.md'
+          @(
+            "# 鲸语 $env:VERSION · Windows x64"
+            ''
+            "运行层模式：$env:RUNTIME_MODE。bootstrap 仅供界面与打包预览，启动服务需要完整 bundled 运行层。"
+            ''
+            '安装版选 *-x64-setup.exe；便携版完整解压 *-x64-portable.zip 后运行 WhaleTalk.exe。'
+            '程序当前未做 Authenticode 签名；SHA256.txt 用于文件完整性校验。使用说明见仓库 docs/INSTALL-WINDOWS.md。'
+          ) | Set-Content -Encoding utf8 $notes
+          gh release view "$env:RELEASE_TAG" --repo "$env:GH_REPO" *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create "$env:RELEASE_TAG" --repo "$env:GH_REPO" --target "$target" --title "鲸语 $env:VERSION" --notes-file "$notes"
+            # Android may have created the same Release between view and create.
+            if ($LASTEXITCODE -ne 0) {
+              gh release view "$env:RELEASE_TAG" --repo "$env:GH_REPO" *> $null
+              if ($LASTEXITCODE -ne 0) { throw 'Could not create or find the shared Release' }
+            }
+          }
+          $prefix = "desktop/target/windows-dist/WhaleTalk-Windows-$env:VERSION"
+          gh release upload "$env:RELEASE_TAG" --repo "$env:GH_REPO" "$prefix-x64-setup.exe" "$prefix-x64-portable.zip" "$prefix-SHA256.txt" --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Existing Android release title/notes/assets are preserved.

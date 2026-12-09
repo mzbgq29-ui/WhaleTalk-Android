@@ -1,0 +1,62 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { api, isTauri, subscribe } from '../api/bridge';
+import type { ConfigDocument, RuntimeSnapshot } from '../api/types';
+
+export type Workspace = 'home' | 'chat' | 'tools' | 'settings';
+export type Theme = 'system' | 'light' | 'dark';
+export interface Preferences { theme: Theme; glass: boolean; tray: boolean; autostart: boolean }
+export interface Toast { id: number; message: string; tone: 'success' | 'error' | 'info' }
+function storedPrefs(): Preferences {
+  try { return { theme: 'system', glass: true, tray: true, autostart: false, ...JSON.parse(localStorage.getItem('whaletalk-ui') ?? '{}') }; } catch { return { theme: 'system', glass: true, tray: true, autostart: false }; }
+}
+export function redact(text: string) { return text.replace(/(Bearer\s+)[^\s"']+/giu, '$1[已隐藏]').replace(/\bsk-[A-Za-z0-9_-]+/gu, '[已隐藏]').replace(/((?:api[_-]?key|password|token|secret)\s*[=:]\s*)[^\s,;]+/giu, '$1[已隐藏]'); }
+interface Context {
+  workspace: Workspace; section: string; navigate: (workspace: Workspace, section?: string) => void;
+  runtime: RuntimeSnapshot | null; config: ConfigDocument; refresh: () => Promise<void>; refreshConfig: () => Promise<void>;
+  busy: string; run: <T>(label: string, task: () => Promise<T>, success?: string) => Promise<T | undefined>;
+  notify: (message: string, tone?: Toast['tone']) => void; toasts: Toast[]; dismiss: (id: number) => void;
+  prefs: Preferences; setPrefs: (patch: Partial<Preferences>) => void; dark: boolean;
+  persona: string; setPersona: (name: string) => void; pending: boolean; setPending: (value: boolean) => void; reconnects: number;
+}
+const AppContext = createContext<Context | null>(null);
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [workspace, setWorkspace] = useState<Workspace>('home'), [section, setSection] = useState('overview');
+  const [runtime, setRuntime] = useState<RuntimeSnapshot | null>(null), [config, setConfig] = useState<ConfigDocument>({ value: {} });
+  const [busy, setBusy] = useState(''), busyRef = useRef(false);
+  const [toasts, setToasts] = useState<Toast[]>([]), toastCounter = useRef(0);
+  const [prefs, updatePrefs] = useState(storedPrefs), [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
+  const [persona, updatePersona] = useState(() => localStorage.getItem('whaletalk-persona-label') ?? '深海鲸鱼娘');
+  const [pending, updatePending] = useState(() => sessionStorage.getItem('whaletalk-pending') === 'true'), [reconnects, setReconnects] = useState(0);
+  const notify = useCallback((message: string, tone: Toast['tone'] = 'info') => { const id = ++toastCounter.current; setToasts(list => [...list.slice(-3), { id, message: redact(message).slice(0, 400), tone }]); }, []);
+  const dismiss = useCallback((id: number) => setToasts(list => list.filter(t => t.id !== id)), []);
+  const refresh = useCallback(async () => { setRuntime(await api.runtime_snapshot()); }, []);
+  const refreshConfig = useCallback(async () => { setConfig(await api.config_read()); }, []);
+  const run = useCallback(async <T,>(label: string, task: () => Promise<T>, success?: string): Promise<T | undefined> => {
+    if (busyRef.current) { notify('请等待当前操作完成'); return undefined; }
+    busyRef.current = true; setBusy(label);
+    try { const result = await task(); if (success) notify(success, 'success'); return result; }
+    catch (error) { notify(error instanceof Error ? error.message : String(error), 'error'); return undefined; }
+    finally { busyRef.current = false; setBusy(''); }
+  }, [notify]);
+  useEffect(() => {
+    let disposed = false; const unlisteners: (() => void)[] = [];
+    Promise.all([refresh(), refreshConfig()]).catch(error => { if (!disposed) notify(String(error), 'error'); });
+    const listen = async () => {
+      const off = await subscribe('runtime:state', setRuntime); if (disposed) off(); else unlisteners.push(off);
+      const recovery = await subscribe('runtime:recovery', event => { if (event.success) setReconnects(n => n + 1); }); if (disposed) recovery(); else unlisteners.push(recovery);
+    };
+    listen().catch(error => notify(String(error), 'error'));
+    // Current Phase 2 host has an internal event bus; polling also handles tray actions.
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') refresh().catch(() => {}); }, 5000);
+    return () => { disposed = true; unlisteners.forEach(off => off()); clearInterval(timer); };
+  }, [notify, refresh, refreshConfig]);
+  useEffect(() => { const query = matchMedia('(prefers-color-scheme: dark)'); const change = () => setSystemDark(query.matches); query.addEventListener('change', change); return () => query.removeEventListener('change', change); }, []);
+  const dark = prefs.theme === 'dark' || (prefs.theme === 'system' && systemDark);
+  useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; document.documentElement.dataset.glass = prefs.glass ? 'full' : 'reduced'; document.documentElement.style.colorScheme = dark ? 'dark' : 'light'; }, [dark, prefs.glass]);
+  const setPrefs = useCallback((patch: Partial<Preferences>) => updatePrefs(old => { const next = { ...old, ...patch }; try { localStorage.setItem('whaletalk-ui', JSON.stringify(next)); } catch { /* Continue in memory. */ } return next; }), []);
+  const navigate = useCallback((next: Workspace, sub = 'overview') => { setWorkspace(next); setSection(sub); }, []);
+  const setPersona = useCallback((name: string) => { updatePersona(name); localStorage.setItem('whaletalk-persona-label', name); }, []);
+  const setPending = useCallback((value: boolean) => { updatePending(value); sessionStorage.setItem('whaletalk-pending', String(value)); }, []);
+  return <AppContext.Provider value={{ workspace, section, navigate, runtime, config, refresh, refreshConfig, busy, run, notify, toasts, dismiss, prefs, setPrefs, dark, persona, setPersona, pending, setPending, reconnects }}>{children}{!isTauri && <span className="preview-indicator"><i />本地演示</span>}</AppContext.Provider>;
+}
+export function useApp() { const value = useContext(AppContext); if (!value) throw new Error('AppProvider missing'); return value; }
