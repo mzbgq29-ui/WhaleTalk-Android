@@ -141,8 +141,8 @@ class LaunchTests(unittest.TestCase):
     def test_separate_launch_process_respects_existing_owner(self):
         with launch.AstrBotInstance(self.app):
             result = subprocess.run([sys.executable, str(ROOT / "desktop/runtime/launch_astrbot_win.py")],
-                                    env={**os.environ, **self.environment}, text=True,
-                                    capture_output=True, check=False)
+                                    env={**os.environ, **self.environment, "PYTHONUTF8": "1"}, text=True,
+                                    encoding="utf-8", errors="replace", capture_output=True, check=False)
         self.assertEqual(result.returncode, 73, result.stderr)
         self.assertIn("startup blocked", result.stdout)
         self.assertFalse((self.paths.manager / "astrbot-startup.json").exists())
@@ -165,8 +165,8 @@ class LaunchTests(unittest.TestCase):
             path.write_text(content, encoding="utf-8")
         bridge = ROOT / "desktop/runtime/launch_astrbot_win.py"
         result = subprocess.run([sys.executable, str(bridge), "--test-option", "鲸语"],
-                                env={**os.environ, **self.environment}, text=True,
-                                capture_output=True, check=False)
+                                env={**os.environ, **self.environment, "PYTHONUTF8": "1"}, text=True,
+                                encoding="utf-8", errors="replace", capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         state = json.loads((self.paths.manager / "astrbot-startup.json").read_text(encoding="utf-8"))
         self.assertEqual(state["migration"], "passed")
@@ -347,9 +347,10 @@ class BuildTests(unittest.TestCase):
     def test_bootstrap_command_and_shared_asset_hashes(self):
         output = self.root / "runtime"
         result = subprocess.run([sys.executable, str(ROOT / "tools/build_support/build_windows_runtime.py"),
-                                 "--mode", "bootstrap", "--output", str(output)], text=True, capture_output=True, check=False)
+                                 "--mode", "bootstrap", "--output", str(output)], text=True,
+                                encoding="utf-8", errors="replace", capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
-        manifest = json.loads((output / "manifest.json").read_text())
+        manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
         self.assertFalse(manifest["runtimeReady"])
         self.assertEqual(manifest["mode"], "bootstrap")
         for entry in manifest["files"]:
