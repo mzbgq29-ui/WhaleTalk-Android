@@ -37,6 +37,17 @@ pub(crate) fn validate_identifier(value: &str, label: &str) -> Result<(), String
     Ok(())
 }
 
+pub(crate) fn open_managed_path<R: tauri::Runtime>(
+    _app: tauri::AppHandle<R>,
+    path: std::path::PathBuf,
+) -> Result<(), String> {
+    crate::paths::validate_absolute(&path).map_err(safe_error)?;
+    if !path.is_dir() {
+        return Err("数据目录不存在".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::validate_identifier;
@@ -48,15 +59,4 @@ mod tests {
             assert!(validate_identifier(value, "服务").is_err());
         }
     }
-}
-
-pub(crate) fn open_managed_path<R: tauri::Runtime>(
-    _app: tauri::AppHandle<R>,
-    path: std::path::PathBuf,
-) -> Result<(), String> {
-    crate::paths::validate_absolute(&path).map_err(safe_error)?;
-    if !path.is_dir() {
-        return Err("数据目录不存在".into());
-    }
-    Ok(())
 }

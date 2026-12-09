@@ -24,8 +24,13 @@ pub fn clear(_window: &tauri::WebviewWindow) -> Result<()> {
 }
 #[cfg(test)]
 mod tests {
+    use super::{apply_mica, clear};
+    use crate::error::Result;
+
     #[test]
-    fn non_windows_effect_is_safe() {
-        assert!(true);
+    fn window_effect_signatures_compile() {
+        let apply: fn(&tauri::WebviewWindow, bool) -> Result<()> = apply_mica;
+        let reset: fn(&tauri::WebviewWindow) -> Result<()> = clear;
+        assert_ne!(apply as usize, reset as usize);
     }
 }
