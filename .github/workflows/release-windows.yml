@@ -14,10 +14,10 @@ on:
         required: false
         default: ''
       runtime_mode:
-        description: 'bootstrap: UI/package preview; bundled: complete offline runtime (all six pins required)'
+        description: 'bundled: complete offline runtime (default); bootstrap: lightweight UI preview'
         type: choice
-        options: [bootstrap, bundled]
-        default: bootstrap
+        options: [bundled, bootstrap]
+        default: bundled
       runtime_lock_url:
         description: 'Optional HTTPS URL of a complete windows-sources.lock.json for bundled builds'
         required: false
@@ -37,7 +37,7 @@ concurrency:
 jobs:
   release:
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     defaults:
       run:
         shell: pwsh
@@ -53,9 +53,8 @@ jobs:
           $release = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
             $env:INPUT_RELEASE
           } elseif ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { '' }
-          # Tag builds stay bootstrap until the repository lock is fully verified.
-          # Explicit bundled dispatches fail closed on pending pins.
-          $mode = if ($env:INPUT_MODE) { $env:INPUT_MODE } else { 'bootstrap' }
+          # Default to bundled so GitHub Releases ship a ready-to-use all-in-one installer.
+          $mode = if ($env:INPUT_MODE) { $env:INPUT_MODE } else { 'bundled' }
           foreach ($value in @($checkout, $release, $mode)) {
             if ($value -match "[\r\n]") { throw 'Multiline build inputs are not supported' }
           }
@@ -161,10 +160,14 @@ jobs:
           @(
             "# 鲸语 $env:VERSION · Windows x64"
             ''
-            "运行层模式：$env:RUNTIME_MODE。bootstrap 仅供界面与打包预览，启动服务需要完整 bundled 运行层。"
+            if ($env:RUNTIME_MODE -eq 'bundled') {
+              '完整一键安装版（bundled）：已内置 Python 3.13、AstrBot 4.29.3、陪伴插件、SnowLuma 2.4.2 与独立托管官方 NTQQ 9.9.37.54395，下载后直接安装即可使用，无需手动配置环境。'
+            } else {
+              '轻量预览版（bootstrap）：仅供桌面界面与打包结构预览，启动服务需使用 bundled 完整版。'
+            }
             ''
-            '安装版选 *-x64-setup.exe；便携版完整解压 *-x64-portable.zip 后运行 WhaleTalk.exe。'
-            '程序当前未做 Authenticode 签名；SHA256.txt 用于文件完整性校验。使用说明见仓库 docs/INSTALL-WINDOWS.md。'
+            '安装版选 *-x64-setup.exe；绿色便携版完整解压 *-x64-portable.zip 后运行 WhaleTalk.exe。'
+            '程序当前未做 Authenticode 签名，若 Windows SmartScreen 提示请选择「更多信息 → 仍要运行」；SHA256.txt 用于文件完整性校验。使用说明见仓库 docs/INSTALL-WINDOWS.md。'
           ) | Set-Content -Encoding utf8 $notes
           gh release view "$env:RELEASE_TAG" --repo "$env:GH_REPO" *> $null
           if ($LASTEXITCODE -ne 0) {

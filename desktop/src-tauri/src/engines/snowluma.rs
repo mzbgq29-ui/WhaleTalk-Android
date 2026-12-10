@@ -138,12 +138,15 @@ impl SnowLumaEngine {
         let _ = self.ensure_password()?;
         if !self.processes.is_running(ServiceId::SnowLuma).await {
             let root = self.paths.runtime("snowluma")?;
+            let state = self.state_dir().display().to_string();
             let mut env = BTreeMap::new();
             env.insert("WHALETALK_SNOWLUMA_DIR".into(), root.display().to_string());
-            env.insert(
-                "WHALETALK_SNOWLUMA_STATE".into(),
-                self.state_dir().display().to_string(),
-            );
+            env.insert("WHALETALK_SNOWLUMA_STATE".into(), state.clone());
+            env.insert("SNOWLUMA_WEBUI_HOST".into(), "127.0.0.1".into());
+            env.insert("SNOWLUMA_WEBUI_PORT".into(), self.port.to_string());
+            env.insert("SNOWLUMA_DATA_DIR".into(), state);
+            env.insert("SNOWLUMA_ACCEPT_EULA".into(), "1".into());
+            env.insert("SNOWLUMA_ACCEPT_PRIVACY".into(), "1".into());
             self.processes
                 .spawn(
                     ServiceId::SnowLuma,

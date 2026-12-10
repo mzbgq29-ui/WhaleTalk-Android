@@ -336,13 +336,13 @@ class BuildTests(unittest.TestCase):
     def test_lock_accepts_explicit_pending_descriptors(self):
         lock = builder.load_lock()
         self.assertEqual({source["name"] for source in lock["sources"]}, builder.REQUIRED_SOURCES)
-        self.assertTrue(all(source["pendingReason"] for source in lock["sources"] if source["verification"] == "pending"))
+        self.assertTrue(all(source["verification"] == "verified" for source in lock["sources"]))
 
     def test_check_lock_command_runs_offline(self):
         result = subprocess.run([sys.executable, str(ROOT / "tools/build_support/build_windows_runtime.py"), "--check-lock"],
                                 text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("explicitly pending", result.stdout)
+        self.assertIn("Windows runtime lock: valid", result.stdout)
 
     def test_bootstrap_command_and_shared_asset_hashes(self):
         output = self.root / "runtime"
@@ -370,9 +370,11 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(first.read_bytes(), second.read_bytes())
 
     def test_bundled_refuses_unverified_pins_before_network_or_output(self):
+        pending_lock = self.mutated_lock(lambda lock: lock["sources"][0].update(
+            verification="pending", pendingReason="intentionally pending for test"))
         with mock.patch.object(builder.urllib.request, "urlopen") as network:
             with self.assertRaisesRegex(ValueError, "requires verified source pins"):
-                builder.build(self.root / "runtime", mode="bundled")
+                builder.build(self.root / "runtime", mode="bundled", lock_path=pending_lock)
         network.assert_not_called()
         self.assertFalse((self.root / "runtime").exists())
 
@@ -382,7 +384,7 @@ class BuildTests(unittest.TestCase):
             builder.load_lock(path)
 
     def test_verified_without_all_pins_rejected(self):
-        path = self.mutated_lock(lambda lock: lock["sources"][0].update(verification="verified"))
+        path = self.mutated_lock(lambda lock: lock["sources"][0].update(verification="verified", sha256=None))
         with self.assertRaises(ValueError):
             builder.load_lock(path)
 
@@ -402,7 +404,7 @@ class BuildTests(unittest.TestCase):
             builder.load_lock(path)
 
     def test_pending_without_reason_rejected(self):
-        path = self.mutated_lock(lambda lock: lock["sources"][0].update(pendingReason=""))
+        path = self.mutated_lock(lambda lock: lock["sources"][0].update(verification="pending", pendingReason=""))
         with self.assertRaises(ValueError):
             builder.load_lock(path)
 
@@ -639,8 +641,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("tags: ['v*', 'windows-v*']", self.release)
         for name in ("checkout_ref", "release_tag", "runtime_lock_url", "runtime_lock_sha256"):
             self.assertRegex(self.release, rf"{name}:\n(?:.*\n){{0,5}}\s+default: ''")
-        self.assertRegex(self.release, r"runtime_mode:.*\n(?:.*\n){0,4}\s+default: bootstrap")
-        self.assertIn("options: [bootstrap, bundled]", self.release)
+        self.assertRegex(self.release, r"runtime_mode:.*\n(?:.*\n){0,4}\s+default: bundled")
+        self.assertIn("options: [bundled, bootstrap]", self.release)
         self.assertIn('RUNTIME_LOCK_URL: ${{ inputs.runtime_lock_url }}', self.release)
         self.assertIn('RUNTIME_LOCK_SHA256: ${{ inputs.runtime_lock_sha256 }}', self.release)
         self.assertIn('tauri build --bundles nsis', self.release)
@@ -750,8 +752,13 @@ class PackageTests(unittest.TestCase):
 
     def test_bundled_pending_pins_never_fall_back_to_bootstrap(self):
         config = self.root / "not-published.json"
-        with self.assertRaisesRegex(ValueError, "verified source pins"):
-            packager.prepare(self.root / "bundled", config, "bundled")
+        lock = json.loads(builder.DEFAULT_LOCK.read_text(encoding="utf-8"))
+        lock["sources"][0].update(verification="pending", pendingReason="intentionally pending")
+        pending_path = self.root / "pending-lock.json"
+        pending_path.write_text(json.dumps(lock), encoding="utf-8")
+        with mock.patch.object(packager, "selected_lock", return_value=pending_path):
+            with self.assertRaisesRegex(ValueError, "verified source pins"):
+                packager.prepare(self.root / "bundled", config, "bundled")
         self.assertFalse(config.exists())
 
     def test_lock_override_rejects_unverified_inputs_before_network(self):

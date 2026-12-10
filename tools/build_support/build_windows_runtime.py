@@ -85,8 +85,8 @@ def load_lock(path=DEFAULT_LOCK):
         safe_relative(source["destination"])
         if not source["destination"].startswith("runtime/"):
             raise ValueError("Components must stay inside runtime/")
-        if source.get("archive") not in ("zip", "tar.gz"):
-            raise ValueError("Only portable ZIP and tar.gz sources are supported")
+        if source.get("archive") not in ("zip", "tar.gz", "nsis-7z", "pypi"):
+            raise ValueError("Only portable ZIP, tar.gz, nsis-7z and pypi sources are supported")
         strip = source.get("stripComponents")
         if isinstance(strip, bool) or not isinstance(strip, int) or not 0 <= strip <= 8:
             raise ValueError("Invalid stripComponents")
@@ -108,7 +108,10 @@ def load_lock(path=DEFAULT_LOCK):
         if size is not None and (isinstance(size, bool) or not isinstance(size, int) or size <= 0):
             raise ValueError("Source byte length must be positive")
         if source.get("verification") == "verified":
-            if None in (url, digest, size):
+            if source.get("archive") == "pypi":
+                if url is None:
+                    raise ValueError("Verified pypi sources require an HTTPS index URL")
+            elif None in (url, digest, size):
                 raise ValueError("Verified sources require URL, SHA-256 and byte length")
         elif source.get("verification") == "pending":
             if not isinstance(source.get("pendingReason"), str) or not source["pendingReason"].strip():
@@ -184,9 +187,71 @@ def verified_download(source, cache):
     return target
 
 
+def unpack_nsis_7z(archive_path, source, destination):
+    """Extract an official Windows NTQQ NSIS/7z installer into a clean portable tree."""
+    seven_zip = shutil.which("7z") or shutil.which("7z.exe")
+    if not seven_zip:
+        for candidate in (Path("C:/Program Files/7-Zip/7z.exe"), Path("C:/Program Files (x86)/7-Zip/7z.exe")):
+            if candidate.is_file():
+                seven_zip = str(candidate)
+                break
+    if not seven_zip:
+        raise ValueError("7z is required on Windows runners to extract nsis-7z sources")
+    with tempfile.TemporaryDirectory(prefix="whaletalk-nsis-") as tmp:
+        stage = Path(tmp) / "level1"
+        stage.mkdir()
+        subprocess.run([seven_zip, "x", "-y", f"-o{stage}", str(archive_path)], check=True)
+        qq_root = None
+        for hit in sorted(stage.rglob("QQ.exe")):
+            if hit.is_file() and not hit.is_symlink():
+                qq_root = hit.parent
+                break
+        if qq_root is None:
+            nested = sorted(stage.rglob("*.7z"))
+            for inner in nested:
+                inner_dir = Path(tmp) / f"inner-{inner.stem}"
+                inner_dir.mkdir(exist_ok=True)
+                subprocess.run([seven_zip, "x", "-y", f"-o{inner_dir}", str(inner)], check=True)
+                for hit in sorted(inner_dir.rglob("QQ.exe")):
+                    if hit.is_file() and not hit.is_symlink():
+                        qq_root = hit.parent
+                        break
+                if qq_root is not None:
+                    break
+        if qq_root is None:
+            raise ValueError(f"Could not locate QQ.exe inside extracted {source['name']} installer")
+        skip_names = {"$pluginsdir", "$temp", "uninstall.exe", "uninst.exe"}
+        total = 0
+        for item in sorted(qq_root.rglob("*")):
+            if item.is_symlink():
+                continue
+            rel = item.relative_to(qq_root)
+            if any(part.lower() in skip_names for part in rel.parts):
+                continue
+            rel_posix = rel.as_posix()
+            safe_relative(rel_posix)
+            target = destination / rel
+            if item.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            elif item.is_file():
+                total += item.stat().st_size
+                if total > MAX_UNPACKED_BYTES:
+                    raise ValueError("Extracted nsis-7z exceeds unpacked byte budget")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(item, target)
+
+
 def unpack_source(archive_path, source, staging):
+    if source["archive"] == "pypi":
+        return
     destination = staging / source["destination"]
     destination.mkdir(parents=True, exist_ok=True)
+    if source["archive"] == "nsis-7z":
+        unpack_nsis_7z(archive_path, source, destination)
+        for relative in source["expectedPaths"]:
+            if not (destination / relative).is_file():
+                raise ValueError(f"Source layout mismatch: {source['name']} missing {relative}")
+        return
     seen = set()
     portable_prefixes = {}
     total = 0
@@ -324,12 +389,34 @@ def prepare_companion_sources(staging):
     shutil.copytree(shared / "workbench", seed / "plugins/astrbot_plugin_whaletalk_workbench")
 
 
-def install_wheels(staging):
+def install_wheels(staging, wheels_source=None):
     if os.name != "nt":
         raise ValueError("Bundled dependency installation requires a Windows x64 build host")
     python = staging / "runtime/python/python.exe"
     wheelhouse = staging / "runtime/wheelhouse"
     lock = wheelhouse / "requirements.lock.txt"
+    if wheels_source and wheels_source.get("archive") == "pypi":
+        requirements = staging / "runtime/astrbot/requirements.txt"
+        if not requirements.is_file():
+            raise ValueError("AstrBot requirements.txt is missing before PyPI dependency install")
+        environment = {**os.environ, "PYTHONNOUSERSITE": "1", "PIP_CONFIG_FILE": os.devnull,
+                       "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PYTHONUTF8": "1"}
+        environment.pop("PYTHONPATH", None)
+        subprocess.run([str(python), "-I", "-m", "pip", "install", "--prefer-binary",
+                        "--no-warn-script-location", "--index-url", wheels_source["url"],
+                        "--requirement", str(requirements),
+                        "aiocqhttp==1.4.4", "argon2-cffi==25.1.0"], env=environment, check=True)
+        for cache_dir in sorted((staging / "runtime/python").rglob("__pycache__"), reverse=True):
+            if cache_dir.is_dir():
+                shutil.rmtree(cache_dir)
+        subprocess.run([str(python), "-I", "-c",
+                        f"import sys; sys.path.insert(0, r'{staging / 'runtime/astrbot'}'); "
+                        "import astrbot, aiocqhttp, argon2; print('BUNDLED_PYTHON_OK', astrbot.__version__)"],
+                       env=environment, check=True)
+        for relative in wheels_source.get("expectedPaths", []):
+            if not (staging / wheels_source["destination"] / relative).is_file():
+                raise ValueError(f"Bundled Python dependency missing expected file: {relative}")
+        return
     text = lock.read_text(encoding="utf-8")
     validate_wheel_lock(text)
     environment = {**os.environ, "PYTHONNOUSERSITE": "1", "PIP_CONFIG_FILE": os.devnull,
@@ -356,7 +443,9 @@ def manifest_for(staging, lock, mode):
         if path.is_file():
             files.append({"path": path.relative_to(staging).as_posix(), "bytes": path.stat().st_size,
                           "sha256": digest_file(path)})
+    astrbot_version = next((s["version"] for s in lock["sources"] if s["name"] == "astrbot"), "4.29.3")
     return {"schemaVersion": 1, "platform": lock["platform"], "version": lock["version"],
+            "astrbotVersion": astrbot_version,
             "mode": mode, "runtimeReady": mode == "bundled", "files": files,
             "pendingSources": [source["name"] for source in lock["sources"] if source["verification"] == "pending"]}
 
@@ -386,7 +475,7 @@ def reproducible_zip(directory, target):
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
     try:
-        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             for path in sorted(directory.rglob("*")):
                 if not path.is_file():
                     continue
@@ -439,10 +528,14 @@ def build(output, *, mode="bootstrap", lock_path=DEFAULT_LOCK, cache=None, archi
         (staging / "windows-sources.lock.json").write_text(json.dumps(lock, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         if mode == "bundled":
             download_cache = cache_path if cache_path else output.parent / ".windows-runtime-cache"
+            wheels_source = None
             for source in lock["sources"]:
+                if source["archive"] == "pypi":
+                    wheels_source = source
+                    continue
                 unpack_source(verified_download(source, download_cache), source, staging)
             prepare_companion_sources(staging)
-            install_wheels(staging)
+            install_wheels(staging, wheels_source=wheels_source)
         manifest = manifest_for(staging, lock, mode)
         (staging / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         publish_directory(staging, output)
