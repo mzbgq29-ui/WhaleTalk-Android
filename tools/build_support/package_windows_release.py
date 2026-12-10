@@ -65,13 +65,21 @@ def prepare(runtime, config, mode, *, release_tag="", lock_url="", lock_sha256="
     # Resource map directories preserve their children directly beside the .exe.
     # This is the immutable resource root AppPaths expects in both distributions.
     config.parent.mkdir(parents=True, exist_ok=True)
-    merged = json.loads((ROOT / "desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
-    merged.setdefault("bundle", {})["resources"] = {f"{runtime.resolve().as_posix()}/*": ""}
-    merged["bundle"]["windows"] = {
-        **merged["bundle"].get("windows", {}),
-        "webviewInstallMode": {"type": "downloadBootstrapper", "silent": True},
+    tauri_dir = (ROOT / "desktop/src-tauri").resolve()
+    resolved_runtime = runtime.resolve()
+    try:
+        resource_root = os.path.relpath(resolved_runtime, tauri_dir).replace("\\", "/")
+    except ValueError:
+        resource_root = resolved_runtime.as_posix()
+    override = {
+        "bundle": {
+            "resources": {f"{resource_root}/*": ""},
+            "windows": {
+                "webviewInstallMode": {"type": "downloadBootstrapper", "silent": True},
+            },
+        }
     }
-    config.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    config.write_text(json.dumps(override, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if output := os.environ.get("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as stream:
             stream.write(f"version={version}\n")

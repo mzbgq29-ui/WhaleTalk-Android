@@ -124,8 +124,11 @@ jobs:
         run: |
           python tools/build_support/package_windows_release.py prepare --mode "$env:RUNTIME_MODE" --runtime desktop/target/windows-runtime --config desktop/target/windows-release.conf.json
       - name: Build Tauri NSIS release
+        shell: bash
         working-directory: desktop/src-tauri
-        run: tauri build --bundles nsis --config ../target/windows-release.conf.json -- --locked
+        run: |
+          tauri --version
+          tauri build --bundles nsis --config ../target/windows-release.conf.json -- --locked
       - name: Package setup portable and SHA256
         run: |
           python tools/build_support/package_windows_release.py package --runtime desktop/target/windows-runtime --binary desktop/target/release/whaletalk-desktop.exe --installer-dir desktop/target/release/bundle/nsis --dist desktop/target/windows-dist

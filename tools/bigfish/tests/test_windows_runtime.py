@@ -740,7 +740,12 @@ class PackageTests(unittest.TestCase):
             packager.prepare(self.runtime, config, "bundled")
         build.assert_called_once_with(self.runtime, mode="bundled", lock_path=builder.DEFAULT_LOCK)
         value = json.loads(config.read_text(encoding="utf-8"))
-        self.assertEqual(value["bundle"]["resources"], {f"{self.runtime.resolve().as_posix()}/*": ""})
+        tauri_dir = (ROOT / "desktop/src-tauri").resolve()
+        try:
+            expected_root = os.path.relpath(self.runtime.resolve(), tauri_dir).replace("\\", "/")
+        except ValueError:
+            expected_root = self.runtime.resolve().as_posix()
+        self.assertEqual(value["bundle"]["resources"], {f"{expected_root}/*": ""})
         self.assertEqual(value["bundle"]["windows"]["webviewInstallMode"]["type"], "downloadBootstrapper")
 
     def test_bundled_pending_pins_never_fall_back_to_bootstrap(self):
