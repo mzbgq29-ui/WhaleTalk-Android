@@ -743,6 +743,10 @@ class PackageTests(unittest.TestCase):
 
     def test_prepare_maps_resources_beside_executable_and_embeds_webview_installer(self):
         config = self.root / "release.conf.json"
+        (self.runtime / "runtime").mkdir(parents=True, exist_ok=True)
+        (self.runtime / "manager").mkdir(parents=True, exist_ok=True)
+        (self.runtime / "shared").mkdir(parents=True, exist_ok=True)
+        (self.runtime / "manifest.json").write_text("{}", encoding="utf-8")
         with mock.patch.object(builder, "build") as build:
             packager.prepare(self.runtime, config, "bundled")
         build.assert_called_once_with(self.runtime, mode="bundled", lock_path=builder.DEFAULT_LOCK)
@@ -752,7 +756,12 @@ class PackageTests(unittest.TestCase):
             expected_root = os.path.relpath(self.runtime.resolve(), tauri_dir).replace("\\", "/")
         except ValueError:
             expected_root = self.runtime.resolve().as_posix()
-        self.assertEqual(value["bundle"]["resources"], {f"{expected_root}/*": ""})
+        self.assertEqual(value["bundle"]["resources"], {
+            f"{expected_root}/manager/": "manager/",
+            f"{expected_root}/manifest.json": "manifest.json",
+            f"{expected_root}/runtime/": "runtime/",
+            f"{expected_root}/shared/": "shared/",
+        })
         self.assertEqual(value["bundle"]["windows"]["webviewInstallMode"]["type"], "downloadBootstrapper")
 
     def test_bundled_pending_pins_never_fall_back_to_bootstrap(self):

@@ -52,7 +52,7 @@ class WorkbenchAdapterTests(unittest.TestCase):
             self.assertEqual(history.seen("12345", "bilibili"), {video.content_id})
             task = tasks["Tasks"](root)
             task.record("job", "运行中", "12345")
-            self.assertEqual(json.loads(task.status.read_text())["letterOwner"], "12345")
+            self.assertEqual(json.loads(task.status.read_text(encoding="utf-8"))["letterOwner"], "12345")
 
 
 if __name__ == "__main__":

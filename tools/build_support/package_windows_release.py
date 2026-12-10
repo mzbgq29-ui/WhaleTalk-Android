@@ -71,9 +71,18 @@ def prepare(runtime, config, mode, *, release_tag="", lock_url="", lock_sha256="
         resource_root = os.path.relpath(resolved_runtime, tauri_dir).replace("\\", "/")
     except ValueError:
         resource_root = resolved_runtime.as_posix()
+    resources = {}
+    if resolved_runtime.is_dir():
+        for child in sorted(resolved_runtime.iterdir(), key=lambda p: p.name):
+            if child.is_dir():
+                resources[f"{resource_root}/{child.name}/"] = f"{child.name}/"
+            else:
+                resources[f"{resource_root}/{child.name}"] = child.name
+    if not resources:
+        resources = {f"{resource_root}/": ""}
     override = {
         "bundle": {
-            "resources": {f"{resource_root}/*": ""},
+            "resources": resources,
             "windows": {
                 "webviewInstallMode": {"type": "downloadBootstrapper", "silent": True},
             },
@@ -131,6 +140,11 @@ def package(runtime, binary, installer_dir, dist):
     portable = dist / f"{prefix}-x64-portable.zip"
     sums = dist / f"{prefix}-SHA256.txt"
     shutil.copyfile(installers[0], setup)
+    if manifest["mode"] == "bundled" and setup.stat().st_size < 50 * 1024 * 1024:
+        raise ValueError(
+            f"Bundled NSIS installer is unexpectedly small ({setup.stat().st_size} bytes); "
+            "runtime directories were not embedded"
+        )
     with tempfile.TemporaryDirectory(prefix="whaletalk-portable-", dir=dist.parent) as temporary:
         stage = Path(temporary) / "portable"
         shutil.copytree(runtime, stage)
