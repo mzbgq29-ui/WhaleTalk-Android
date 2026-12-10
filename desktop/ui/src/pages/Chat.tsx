@@ -1,86 +1,132 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, MessageCircle, Plus, Square, Trash2, UserRound, Sparkles, MoreHorizontal } from 'lucide-react';
-import { api, isTauri, subscribe } from '../api/bridge';
-import { array, object, payload, rows, string } from '../api/config';
-import type { ChatEvent, Json, Message, Session } from '../api/types';
+import { ArrowUp, Download, History, MessageCircle, PanelLeft, Plus, RefreshCw, Search, Settings2, Sparkles, Square, Trash2, UserRound, Users } from 'lucide-react';
+import { api, subscribe } from '../api/bridge';
+import { array, object, payload, readModel, rows, string } from '../api/config';
+import { download } from '../api/files';
+import type { ChatEvent, Json, JsonObject, Message, Session } from '../api/types';
 import { useApp } from '../state/AppContext';
+import { bot, idOf, Reload, ResourceError, useResource } from '../components/Resource';
 import { LiquidButton } from '../components/glass/LiquidButton';
 import { LiquidOutlinedButton } from '../components/glass/LiquidOutlinedButton';
 import { LiquidPanel } from '../components/glass/LiquidPanel';
 import { LiquidModal } from '../components/glass/LiquidModal';
-import { Empty, Field } from '../components/ui';
+import { LiquidSwitch } from '../components/glass/LiquidSwitch';
+import { CopyButton, Empty, Field, PageHeader, SearchField } from '../components/ui';
 import { Markdown } from '../components/Markdown';
 
 function messageText(value: Json | undefined): string {
-  if (typeof value === 'string') return value;
-  if (Array.isArray(value)) return value.map(v => { const o = object(v); return o.type === 'text' || o.type === 'plain' ? string(o.text, string(o.data)) : ''; }).join('');
-  return '';
+  if(typeof value==='string')return value;
+  if(Array.isArray(value))return value.map(part=>{
+    if(typeof part==='string')return part;
+    const item=object(part);
+    return item.type==='plain'||item.type==='text'||!item.type?string(item.text,string(item.data,string(item.content))):'';
+  }).join('');
+  const content=object(value);
+  if(Array.isArray(content.message))return messageText(content.message);
+  return string(content.text,string(content.content));
 }
 function historyMessages(value: Json): Message[] {
-  const data = payload(value), list = Array.isArray(data) ? data : array(object(data).history ?? object(data).messages);
-  return list.map((raw, i) => { const m = object(raw); return { id: string(m.id, `history-${i}`), role: m.role === 'user' || m.mine === true ? 'user' as const : 'assistant' as const, content: messageText(m.content ?? m.message ?? m.text ?? m.chain), stopped: m.stopped === true }; }).filter(m => !!m.content);
+  const data=payload(value);let list:Json=Array.isArray(data)?data:object(data).history??object(data).messages??[];
+  if(typeof list==='string'){try{list=JSON.parse(list) as Json;}catch{list=[];}}
+  return array(list).map((raw,i)=>{
+    const message=object(raw),content=object(message.content);
+    return {id:string(message.id,`history-${i}`),role:message.role==='user'||message.mine===true||content.type==='user'?'user' as const:'assistant' as const,content:messageText(message.content??message.message??message.text??message.chain),stopped:message.stopped===true};
+  }).filter(message=>!!message.content);
 }
-export function Chat() {
-  const { persona, notify, navigate, runtime } = useApp();
-  const [sessions, setSessions] = useState<Session[]>([]), [selected, setSelected] = useState(''), [messages, setMessages] = useState<Message[]>([]);
-  const [draft, setDraft] = useState(''), [generating, setGenerating] = useState(false), [working, setWorking] = useState(false), [stopping, setStopping] = useState(false);
-  const [deleteId, setDeleteId] = useState(''), [newOpen, setNewOpen] = useState(false), [title, setTitle] = useState('新的海边对话');
-  const current = useRef(''), activeStream = useRef(''), messagesEnd = useRef<HTMLDivElement>(null), scroller = useRef<HTMLDivElement>(null), follow = useRef(true);
-  const listenerReady = useRef<Promise<void>>(Promise.resolve()), generation = useRef(0), warned = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const loadSessions = useCallback(async () => {
-    const value = await api.chat_sessions();
-    const list = rows(value, 'sessions').map(s => ({ id: string(s.session_id, string(s.id)), title: string(s.display_name, string(s.title, '新的对话')), updated: string(s.updated_at, '最近') })).filter(s => s.id);
-    setSessions(list); return list;
-  }, []);
-  const loadHistory = useCallback(async (id: string) => {
-    const stamp = ++generation.current; setWorking(true); current.current = id; setSelected(id);
-    try { const value = await api.chat_history(id); if (stamp === generation.current) { setMessages(historyMessages(value)); follow.current = true; } }
-    catch (e) { notify(String(e), 'error'); } finally { if (stamp === generation.current) setWorking(false); }
-  }, [notify]);
-  useEffect(() => {
-    let disposed = false; let off: (() => void) | undefined;
-    listenerReady.current = subscribe('chat:event', (event: ChatEvent) => {
-      if (event.session !== current.current || disposed) return;
-      if (event.error) notify(event.error, 'error');
-      if (event.done) { setGenerating(false); setStopping(false); activeStream.current = ''; clearTimeout(warned.current); setMessages(old => old.map((m, i) => i === old.length - 1 ? { ...m, stopped: event.cancelled } : m)); return; }
-      let raw = event.data;
-      if (typeof raw === 'string') { if (raw === '[DONE]') return; try { raw = JSON.parse(raw) as Json; } catch { return; } }
-      const data = object(raw);
-      if (data.type === 'error') { notify(string(data.data, '对话未完成'), 'error'); return; }
-      if (data.type !== 'plain' || ['reasoning', 'think'].includes(string(data.chain_type))) return;
-      const text = string(data.data); if (!text) return;
-      clearTimeout(warned.current);
-      setMessages(old => { const list = [...old], last = list.at(-1); if (last?.role === 'assistant') list[list.length - 1] = { ...last, content: data.streaming ? last.content + text : text }; return list; });
-    }).then(fn => { if (disposed) fn(); else off = fn; });
-    listenerReady.current.catch(e => notify(String(e), 'error'));
-    loadSessions().then(list => { if (!disposed && list[0]) void loadHistory(list[0].id); }).catch(e => notify(String(e), 'error'));
-    return () => { disposed = true; off?.(); clearTimeout(warned.current); };
-  }, [loadHistory, loadSessions, notify]);
-  useEffect(() => { if (follow.current) messagesEnd.current?.scrollIntoView({ behavior: 'instant', block: 'end' }); }, [messages, generating]);
-  const create = async () => {
-    if (!title.trim()) return; setWorking(true);
-    try { const result = await api.chat_create_session(title.trim()); const id = string(object(payload(result)).session_id); if (!id) throw new Error('服务未返回会话 ID'); await loadSessions(); setNewOpen(false); await loadHistory(id); }
-    catch (e) { notify(String(e), 'error'); } finally { setWorking(false); }
-  };
-  const send = async () => {
-    if (!draft.trim() || generating || working || stopping) return;
-    const text = draft.trim(); let id = current.current;
-    setWorking(true);
-    try {
-      await listenerReady.current;
-      if (!id) { const result = await api.chat_create_session(text.slice(0, 28)); id = string(object(payload(result)).session_id); if (!id) throw new Error('服务未返回会话 ID'); current.current = id; setSelected(id); await loadSessions(); }
-      activeStream.current = id; setGenerating(true); setDraft(''); follow.current = true;
-      setMessages(old => [...old, { id: crypto.randomUUID(), role: 'user', content: text }, { id: crypto.randomUUID(), role: 'assistant', content: '' }]);
-      await api.chat_send(id, text);
-      if (isTauri) warned.current = setTimeout(() => notify('尚未收到宿主实时事件。可以停止生成后重新载入历史记录。'), 18000);
-    } catch (e) { setGenerating(false); activeStream.current = ''; setDraft(text); notify(String(e), 'error'); }
-    finally { setWorking(false); }
-  };
-  const cancel = async () => {
-    if (!activeStream.current || stopping) return;
-    setStopping(true);
-    try { await api.chat_cancel(activeStream.current); setGenerating(false); setStopping(false); activeStream.current = ''; clearTimeout(warned.current); setMessages(old => old.map((m, i) => i === old.length - 1 ? { ...m, stopped: true } : m)); }
-    catch (e) { setStopping(false); notify(`未确认远端已停止：${String(e)}`, 'error'); }
-  };
-  return <div className="workspace"><aside className="sidebar chat-sidebar"><div className="sidebar-heading"><span className="eyebrow">A MOMENT TO TALK</span><h2>聊一会儿</h2></div><LiquidButton disabled={generating || working} onClick={() => { setTitle('新的海边对话'); setNewOpen(true); }}><Plus size={16} />新建会话</LiquidButton><div className="sidebar-group-label">最近的对话</div>{sessions.map(s => <div className={`session-item ${selected === s.id ? 'selected' : ''}`} key={s.id}><button disabled={generating || working} onClick={() => void loadHistory(s.id)}><strong>{s.title}</strong><small>{s.updated}</small></button><button className="icon-button" aria-label={`删除会话 ${s.title}`} disabled={generating || working} onClick={() => setDeleteId(s.id)}><Trash2 size={13} /></button></div>)}<div className="sidebar-bottom"><div className="row"><Sparkles size={14} />{persona}</div><p>把想说的话，留在这里。<br />每段对话，都有它的温度。</p></div></aside><section className="chat-area"><div className="chat-header"><div><h2>{sessions.find(s => s.id === selected)?.title ?? '开始一段新的对话'}</h2><small><span className="status-dot" />{generating ? '鲸鱼娘正在想怎么回答…' : isTauri && !runtime?.astrbot.ready ? '请先启动 AstrBot 服务' : '我在这里，慢慢说。'}</small></div><div className="row"><button className="badge blue" style={{ border: 0 }} onClick={() => navigate('tools', 'personas')}><Sparkles size={11} />{persona}</button><button className="icon-button" aria-label="重新载入聊天记录" disabled={generating || working || !selected} onClick={() => void loadHistory(selected)}><MoreHorizontal size={19} /></button></div></div><div className="chat-messages" ref={scroller} onScroll={() => { const el = scroller.current!; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100; }}>{messages.length === 0 ? <Empty title={working ? '正在翻开这一页…' : '今天想聊点什么？'} description="一个突如其来的念头，或者一件想分享的小事，都可以。"><div className="chat-suggestions">{['我今天有点累了', '帮我写一段 Python 代码', '一起计划一个轻松的周末'].map(text => <LiquidOutlinedButton small key={text} onClick={() => setDraft(text)}>{text}</LiquidOutlinedButton>)}</div></Empty> : messages.map((m, i) => <article key={m.id} className={`message ${m.role}`}><div className="message-avatar">{m.role === 'user' ? <UserRound size={16} /> : <img src="/whale_girl.png" alt="鲸鱼娘" />}</div><div className="message-content">{m.role === 'assistant' && <div className="message-label">{persona}{generating && i === messages.length - 1 ? ' · 正在回复' : ''}</div>}{m.role === 'user' ? m.content : m.content ? <Markdown text={m.content} /> : generating ? <div className="typing-dots" aria-label="正在生成"><i /><i /><i /></div> : <p className="muted">这次没有收到文字回复，请检查模型或插件设置。</p>}{m.stopped && <small className="muted">已停止生成</small>}</div></article>)}<div ref={messagesEnd} /></div><LiquidPanel className="chat-composer"><textarea aria-label="聊天消息" placeholder={`说点什么吧，${persona}在听…`} value={draft} maxLength={32000} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.ctrlKey && e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} /><div className="composer-toolbar"><span><MessageCircle size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />本机对话 · Ctrl + Enter 发送</span>{generating ? <LiquidButton small loading={stopping} onClick={() => void cancel()}><Square size={12} fill="currentColor" />停止生成</LiquidButton> : <LiquidButton small disabled={!draft.trim() || working} onClick={() => void send()}>发送 <ArrowUp size={15} /></LiquidButton>}</div></LiquidPanel><div className="chat-disclaimer">给思绪一点空间。回复由 AI 生成，请按需核实。</div></section><LiquidModal open={newOpen} title="开启一段新对话" onClose={() => setNewOpen(false)}><Field label="会话名称" value={title} onChange={setTitle} maxLength={120} /><div className="modal-actions"><LiquidButton loading={working} disabled={!title.trim()} onClick={() => void create()}>创建会话</LiquidButton></div></LiquidModal><LiquidModal open={!!deleteId} title="删除这段对话？" onClose={() => setDeleteId('')}><p className="muted">删除后，这段会话的历史记录将无法恢复。</p><div className="modal-actions"><LiquidOutlinedButton onClick={() => setDeleteId('')}>留下它</LiquidOutlinedButton><LiquidButton danger loading={working} onClick={() => { setWorking(true); api.chat_delete_session(deleteId).then(async () => { if (deleteId === selected) { current.current = ''; setSelected(''); setMessages([]); } await loadSessions(); setDeleteId(''); notify('会话已删除', 'success'); }).catch(e => notify(String(e), 'error')).finally(() => setWorking(false)); }}>确认删除</LiquidButton></div></LiquidModal></div>;
+/** AstrBot v4.29.3 build_webchat_unified_msg_origin; every segment comes from the host. */
+function sessionOrigin(session:JsonObject):string {
+  const existing=string(session.umo);if(existing)return existing;
+  const platform=string(session.platform_id),creator=string(session.creator),id=string(session.session_id);
+  if(!platform||!creator||!id)return '';
+  return `${platform}:${session.is_group===true||session.is_group===1?'GroupMessage':'FriendMessage'}:${platform}!${creator}!${id}`;
 }
+const titleOf=(item:JsonObject)=>string(item.display_name,string(item.title,string(item.umo,string(item.user_id,'未命名会话'))));
+
+function SessionConfiguration({session,onClose,onApplied}:{session:Session;onClose:()=>void;onApplied:(profile:string,persona?:string,origin?:string)=>void}) {
+  const {run,busy,notify}=useApp();
+  const routes=useResource('/api/v1/config-routes');
+  const profiles=useResource('/api/v1/config-profiles','info_list'),origins=useResource('/api/session/list-all-with-status?page_size=50','sessions');
+  const providers=useResource('/api/config/provider/list?provider_type=chat_completion','providers'),personas=useResource('/api/persona/list','items','personas');
+  const fixedOrigin=session.umo||'',locked=!!fixedOrigin;
+  const [profile,setProfile]=useState(session.profile||''),[origin,setOrigin]=useState(fixedOrigin),[model,setModel]=useState(''),[persona,setPersona]=useState('');
+  const [name,setName]=useState(`${session.title} · 专属配置`);
+  useEffect(()=>{if(origin&&routes.data!==null&&!routes.error)setProfile(string(object(object(routes.data).routing)[origin],'default'));},[origin,routes.data,routes.error]);
+  useEffect(()=>{if(origin)return;const matched=origins.items.find(x=>x.session_id===session.id||string(x.umo)===session.umo);if(matched?.umo)setOrigin(string(matched.umo));},[origins.items,origin,session.id]);
+  const save=()=>run('应用会话专属配置',async()=>{
+    if(!origin.trim())throw new Error('请选择实际会话标识，或填写 QQ /sid 返回的完整标识');
+    if(!profile)throw new Error('请选择要绑定的 Profile');
+    let configId=profile;
+    if(model||persona){
+      if(!name.trim())throw new Error('请填写专属配置名称');
+      const detail=object(await bot(`/api/v1/config-profiles/${encodeURIComponent(profile)}`));
+      if(!detail.config||typeof detail.config!=='object'||Array.isArray(detail.config))throw new Error('引擎未返回可复制配置');
+      const config=structuredClone(object(detail.config)),runner=object(config.agent_runner),runnerConfig=object(runner.config);
+      if(runner.runner_type&&runner.runner_type!=='local')throw new Error('此配置使用远程执行器，请先在引擎设置中选择本机执行器');
+      if(model)runnerConfig.model={...object(runnerConfig.model),provider_id:model};
+      if(persona)runnerConfig.persona={...object(runnerConfig.persona),persona_id:persona};
+      config.agent_runner={...runner,runner_type:'local',config:runnerConfig};
+      const created=object(await bot('/api/v1/config-profiles','POST',{name:name.trim(),config}));
+      configId=string(created.conf_id,string(created.id));if(!configId)throw new Error('引擎未返回新配置 ID');
+    }
+    await bot(`/api/v1/config-routes/${encodeURIComponent(origin.trim())}`,'PUT',{config_id:configId});
+    onApplied(configId,persona||undefined,origin.trim());notify('专属模型 / 人设配置已应用','success');onClose();
+  });
+  return <LiquidModal open title="会话专属配置" onClose={onClose} wide><div className="stack"><p className="muted">绑定完整 Profile；也可从现有 Profile 复制，只为此会话更换模型或人设。</p><ResourceError error={profiles.error||routes.error||(!locked?origins.error:'')||providers.error||personas.error} loading={profiles.loading} count={profiles.items.length}/>{locked?<div className="notice"><div><strong>绑定目标：{session.title}</strong><p className="mono">{fixedOrigin}</p></div></div>:<><div className="notice"><p>此旧版会话尚未提供平台元数据，请明确选择实际绑定目标。配置只应用到所选目标。</p></div><label className="field"><span className="field-label">实际绑定目标</span><select value={origin} onChange={e=>setOrigin(e.target.value)}><option value="">选择好友、群或本机聊天会话</option>{origins.items.map(s=><option key={string(s.umo)} value={string(s.umo)}>{titleOf(s)} · {string(s.umo)}</option>)}</select></label><Field label="会话标识 UMO" value={origin} onChange={setOrigin} hint="使用引擎上报的标识；QQ 中可用 /sid 查看。"/></>}<label className="field"><span className="field-label">基础 Profile</span><select value={profile} onChange={e=>setProfile(e.target.value)}><option value="">选择要绑定的 Profile</option>{!profiles.items.length&&<option value="default">默认配置</option>}{profiles.items.map(p=><option key={idOf(p)} value={idOf(p)}>{string(p.name,idOf(p))}</option>)}</select></label><div className="form-grid"><label className="field"><span className="field-label">独立模型</span><select value={model} onChange={e=>setModel(e.target.value)}><option value="">使用 Profile 的模型</option>{providers.items.map(p=><option key={idOf(p)} value={idOf(p)}>{string(p.model,idOf(p))} · {idOf(p)}</option>)}</select></label><label className="field"><span className="field-label">独立人设</span><select value={persona} onChange={e=>setPersona(e.target.value)}><option value="">使用 Profile 的人设</option>{personas.items.map(p=><option key={string(p.persona_id)} value={string(p.persona_id)}>{string(p.persona_id)}</option>)}</select></label></div>{(model||persona)&&<Field label="新建配置名称" value={name} onChange={setName} maxLength={100}/>}</div><div className="modal-actions"><LiquidOutlinedButton disabled={!!busy||!origin.trim()} onClick={()=>void run('恢复默认会话配置',async()=>{await bot(`/api/v1/config-routes/${encodeURIComponent(origin.trim())}`,'DELETE');onApplied('default',undefined,origin.trim());onClose();},'已恢复默认配置')}>恢复默认</LiquidOutlinedButton><LiquidButton disabled={!!busy||profiles.loading||!profile} onClick={()=>void save()}>应用专属配置</LiquidButton></div></LiquidModal>;
+}
+function ManagedSessions({configure}:{configure:(session:Session)=>void}) {
+  const resource=useResource('/api/session/list-all-with-status?page_size=50','sessions'),routes=useResource('/api/v1/config-routes'),{run,busy}=useApp();const [search,setSearch]=useState('');
+  const filtered=resource.items.filter(x=>JSON.stringify(x).toLowerCase().includes(search.toLowerCase()));
+  return <div className="page"><PageHeader title="会话管理" description="好友、群与平台会话的独立配置" actions={<Reload onClick={()=>void resource.reload()}/>}/><div className="page-body stack"><SearchField value={search} onChange={setSearch} placeholder="搜索会话标识、平台或名称"/><ResourceError error={resource.error} loading={resource.loading} count={resource.items.length}/><LiquidPanel>{filtered.map(s=>{const umo=string(s.umo),profile=routes.data!==null&&!routes.error?string(object(object(routes.data).routing)[umo],'default'):'';return <div className="item-row" key={umo}><span className="item-icon"><Users size={17}/></span><div className="grow"><h3>{titleOf(s)}</h3><small className="mono muted">{umo}</small><div><span className="badge">{profile==='default'?'默认配置':profile||'配置未读取'}</span></div></div><button className="text-button" disabled={!!busy} onClick={()=>configure({id:string(s.session_id,umo),umo,title:titleOf(s),updated:'',profile})}>专属配置</button><LiquidSwitch title="回应" checked={s.session_enabled!==false} disabled={!!busy} onChange={enabled=>void run('调整会话回应',async()=>{await bot('/api/session/batch-update-service','POST',{umos:[umo],session_enabled:enabled});await resource.reload();},'会话回应已更新')}/></div>;})}</LiquidPanel><small className="muted">显示引擎返回的最近 50 条会话；关闭回应会保留历史与配置。</small></div></div>;
+}
+function ConversationHistory() {
+  const resource=useResource('/api/conversation/list?page_size=50','conversations'),{run,busy}=useApp();
+  const [search,setSearch]=useState(''),[detail,setDetail]=useState<{title:string;messages:Message[]}|null>(null);
+  const list=resource.items.filter(x=>JSON.stringify(x).toLowerCase().includes(search.toLowerCase()));
+  return <div className="page"><PageHeader title="聊天记录" description="检索本机引擎保存的真实会话" actions={<Reload onClick={()=>void resource.reload()}/>}/><div className="page-body stack"><SearchField value={search} onChange={setSearch} placeholder="搜索标题、用户或会话标识"/><ResourceError error={resource.error} loading={resource.loading} count={resource.items.length}/><LiquidPanel>{list.map((item,i)=><div className="item-row" key={string(item.cid,string(item.conversation_id,String(i)))}><span className="item-icon"><History size={17}/></span><div className="grow"><h3>{titleOf(item)}</h3><small className="muted">{string(item.user_id)} · {string(item.updated_at,string(item.created_at))}</small></div><LiquidOutlinedButton small disabled={!!busy} onClick={()=>void run('读取聊天记录',async()=>{const value=await bot('/api/conversation/detail','POST',{user_id:string(item.user_id),cid:string(item.cid,string(item.conversation_id))});setDetail({title:titleOf(item),messages:historyMessages(value)});})}>查看记录</LiquidOutlinedButton></div>)}</LiquidPanel></div><LiquidModal open={!!detail} title={detail?.title??'聊天记录'} onClose={()=>setDetail(null)} wide>{detail&&<><div className="row between"><small className="muted">{detail.messages.length} 条文字消息</small><button className="text-button" onClick={()=>download(`${detail.title}.json`,JSON.stringify(detail.messages,null,2))}><Download size={13}/>导出 JSON</button></div><div className="conversation-search stack">{detail.messages.length?detail.messages.map(m=><article key={m.id}><small className="primary-text">{m.role==='user'?'用户':'鲸语'}</small><Markdown text={m.content}/></article>):<Empty title="暂无文字记录" description="此会话可能仅包含附件或尚未保存文字消息。"/>}</div></>}</LiquidModal></div>;
+}
+export function Chat({collapsed=false}:{collapsed?:boolean}) {
+  const {notify,navigate,runtime,config,section}=useApp();const model=readModel(config.value),routes=useResource('/api/v1/config-routes');
+  const [sessions,setSessions]=useState<Session[]>([]),[selected,setSelected]=useState(''),[messages,setMessages]=useState<Message[]>([]),[error,setError]=useState('');
+  const [draft,setDraft]=useState(''),[generating,setGenerating]=useState(false),[working,setWorking]=useState(false),[stopping,setStopping]=useState(false);
+  const [deleteId,setDeleteId]=useState(''),[newOpen,setNewOpen]=useState(false),[title,setTitle]=useState('新会话'),[search,setSearch]=useState(''),[messageSearch,setMessageSearch]=useState(''),[searchOpen,setSearchOpen]=useState(false),[configure,setConfigure]=useState<Session|null>(null),[sessionRevision,setSessionRevision]=useState(0);
+  const current=useRef(''),activeStream=useRef(''),messagesEnd=useRef<HTMLDivElement>(null),scroller=useRef<HTMLDivElement>(null),follow=useRef(true);
+  const listenerReady=useRef<Promise<void>>(Promise.resolve()),generation=useRef(0);
+  const loadSessions=useCallback(async()=>{const value=await api.chat_sessions();const list=rows(value,'sessions').map(s=>({id:string(s.session_id,string(s.id)),title:string(s.display_name,string(s.title,'新会话')),updated:String(s.updated_at??s.updated??''),preview:string(s.last_message,string(s.preview)),profile:string(s.config_id,string(s.profile_id)),persona:string(s.persona_id),umo:sessionOrigin(s)})).filter(s=>s.id);setSessions(list);setError('');return list;},[]);
+  const loadHistory=useCallback(async(id:string)=>{const stamp=++generation.current;setWorking(true);current.current=id;setSelected(id);try{const value=await api.chat_history(id);if(stamp===generation.current){const info=object(object(payload(value)).session),umo=sessionOrigin(info);setMessages(historyMessages(value));if(umo)setSessions(old=>old.map(s=>s.id===id?{...s,umo}:s));follow.current=true;setError('');}}catch(e){setError(String(e));notify(String(e),'error');}finally{if(stamp===generation.current)setWorking(false);}},[notify]);
+  useEffect(()=>{
+    let disposed=false,off:(()=>void)|undefined;
+    listenerReady.current=subscribe('chat:event',(event:ChatEvent)=>{
+      if(event.session!==current.current||disposed)return;
+      if(event.error){notify(event.error,'error');setGenerating(false);setStopping(false);activeStream.current='';}
+      if(event.done){setGenerating(false);setStopping(false);activeStream.current='';setMessages(old=>old.map((m,i)=>i===old.length-1?{...m,stopped:event.cancelled}:m));void loadSessions().catch(()=>{});return;}
+      let raw=event.data;if(typeof raw==='string'){if(raw==='[DONE]')return;try{raw=JSON.parse(raw) as Json;}catch{return;}}
+      const data=object(raw);if(data.type==='error'){notify(string(data.data,'对话未完成'),'error');setGenerating(false);activeStream.current='';return;}
+      if(data.type!=='plain'||['reasoning','think'].includes(string(data.chain_type)))return;
+      const text=string(data.data);if(!text)return;
+      setMessages(old=>{const list=[...old],last=list.at(-1);if(last?.role==='assistant')list[list.length-1]={...last,content:data.streaming?last.content+text:text};return list;});
+    }).then(fn=>{if(disposed)fn();else off=fn;});
+    listenerReady.current.catch(e=>notify(String(e),'error'));loadSessions().then(list=>{if(!disposed&&list[0])void loadHistory(list[0].id);}).catch(e=>{setError(String(e));notify(String(e),'error');});
+    return()=>{disposed=true;off?.();const id=activeStream.current;if(id)void api.chat_cancel(id).catch(()=>{});};
+  },[loadHistory,loadSessions,notify]);
+  useEffect(()=>{if(follow.current)messagesEnd.current?.scrollIntoView({behavior:'instant',block:'end'});},[messages,generating]);
+  const create=async()=>{if(!title.trim())return;setWorking(true);try{const result=await api.chat_create_session(title.trim());const id=string(object(payload(result)).session_id);if(!id)throw new Error('服务未返回会话 ID');await loadSessions();setNewOpen(false);navigate('chat');await loadHistory(id);}catch(e){notify(String(e),'error');}finally{setWorking(false);}};
+  const send=async()=>{
+    if(!draft.trim()||generating||working||stopping)return;const text=draft.trim();let id=current.current;setWorking(true);
+    try{await listenerReady.current;if(!id){const result=await api.chat_create_session(text.slice(0,28));id=string(object(payload(result)).session_id);if(!id)throw new Error('服务未返回会话 ID');current.current=id;setSelected(id);await loadSessions();}
+      activeStream.current=id;setGenerating(true);setDraft('');follow.current=true;setMessages(old=>[...old,{id:crypto.randomUUID(),role:'user',content:text},{id:crypto.randomUUID(),role:'assistant',content:''}]);await api.chat_send(id,text);
+    }catch(e){setGenerating(false);activeStream.current='';setDraft(text);notify(String(e),'error');}finally{setWorking(false);}
+  };
+  const cancel=async()=>{if(!activeStream.current||stopping)return;setStopping(true);try{await api.chat_cancel(activeStream.current);setGenerating(false);setStopping(false);activeStream.current='';setMessages(old=>old.map((m,i)=>i===old.length-1?{...m,stopped:true}:m));}catch(e){setStopping(false);notify(`未确认远端已停止：${String(e)}`,'error');}};
+  const currentSession=sessions.find(s=>s.id===selected);
+  const profileFor=(session:Session|undefined)=>session?.umo&&routes.data!==null&&!routes.error?string(object(object(routes.data).routing)[session.umo],'default'):session?.profile||'';
+  const activeProfile=profileFor(currentSession);
+  const profileDetail=useResource(`/api/v1/config-profiles/${encodeURIComponent(activeProfile||'default')}`);
+  const runnerConfig=object(object(object(profileDetail.data).config).agent_runner);
+  const selectedConfig=object(runnerConfig.config),actualPersona=activeProfile&&!profileDetail.error?string(object(selectedConfig.persona).persona_id):'',actualModel=activeProfile&&!profileDetail.error?string(object(selectedConfig.model).provider_id):'';
+  const exportMessages=()=>download(`${currentSession?.title??'鲸语对话'}.md`,messages.map(m=>`### ${m.role==='user'?'用户':actualPersona||'鲸语'}\n\n${m.content}`).join('\n\n'),'text/markdown');
+  const filtered=sessions.filter(s=>`${s.title} ${s.preview??''}`.toLowerCase().includes(search.toLowerCase()));
+  return <div className="workspace chat-workspace">{!collapsed&&<aside className="sidebar chat-sidebar" aria-label="对话侧栏"><div className="sidebar-heading"><h2>对话</h2><span className="badge">{sessions.length}</span></div><SearchField value={search} onChange={setSearch} placeholder="搜索会话"/><LiquidButton small disabled={generating||working} onClick={()=>{setTitle('新会话');setNewOpen(true);}}><Plus size={14}/>新建会话</LiquidButton><div className="sidebar-group-label">工作区</div><button className={`side-link ${section==='sessions'?'active':''}`} disabled={generating} onClick={()=>navigate('chat','sessions')}><Users size={15}/>会话管理</button><button className={`side-link ${section==='history'?'active':''}`} disabled={generating} onClick={()=>navigate('chat','history')}><History size={15}/>聊天记录</button><div className="sidebar-group-label">最近会话</div><div className="session-list">{filtered.map(s=><div className={`session-item ${selected===s.id&&section!=='sessions'&&section!=='history'?'selected':''}`} key={s.id}><button disabled={generating||working} onClick={()=>{navigate('chat');void loadHistory(s.id);}}><strong>{s.title}</strong><small>{s.preview||s.updated||'暂无消息'}</small><span className="row"><span className="badge">{profileFor(s)==='default'?'默认配置':profileFor(s)||'配置未读取'}</span>{s.persona&&<span className="badge">{s.persona}</span>}</span></button><div className="session-actions"><button className="icon-button" aria-label={`会话设置 ${s.title}`} disabled={generating||working} onClick={()=>setConfigure(s)}><Settings2 size={12}/></button><button className="icon-button" aria-label={`删除会话 ${s.title}`} disabled={generating||working} onClick={()=>setDeleteId(s.id)}><Trash2 size={12}/></button></div></div>)}</div><div className="sidebar-bottom"><button className="service-health" onClick={()=>navigate('home','services')}><span className={`health-dot ${runtime?.astrbot.ready?'online':''}`}/><span className="grow"><strong>AstrBot {runtime?.astrbot.ready?'已就绪':'未启动'}</strong><small>{runtime?.astrbot.ready?'本地回环引擎已连接':'点击前往服务工作台'}</small></span><ChevronRightIcon/></button></div></aside>}
+    {section==='sessions'?<ManagedSessions key={sessionRevision} configure={setConfigure}/>:section==='history'?<ConversationHistory/>:<section className="chat-area"><div className="chat-header"><div className="row"><button className="icon-button" aria-label="折叠或展开会话栏" onClick={()=>window.dispatchEvent(new CustomEvent('whaletalk:toggle-sidebar'))}><PanelLeft size={16}/></button><div><h2>{currentSession?.title??'新会话'}</h2><small className="muted">{generating?'正在生成回复':runtime?.astrbot.ready?'本机对话 · 已连接':'AstrBot 服务未启动'}</small></div></div><div className="row"><button className="icon-button" aria-label="搜索当前聊天记录" onClick={()=>setSearchOpen(!searchOpen)}><Search size={16}/></button><button className="icon-button" aria-label="导出当前聊天记录" disabled={!messages.length} onClick={exportMessages}><Download size={16}/></button><button className="icon-button" aria-label="会话专属配置" disabled={!currentSession||generating} onClick={()=>currentSession&&setConfigure(currentSession)}><Settings2 size={16}/></button><button className="icon-button" aria-label="重新载入聊天记录" disabled={generating||working||!selected} onClick={()=>void loadHistory(selected)}><RefreshCw size={15}/></button></div></div>{searchOpen&&<div className="conversation-search"><SearchField value={messageSearch} onChange={setMessageSearch} placeholder="搜索当前聊天内容"/></div>}{error&&<div className="notice error-text"><span className="grow">{error}</span><button className="text-button" onClick={()=>navigate('home')}>运行服务</button><button className="text-button" onClick={()=>navigate('settings','account')}>本机账号</button></div>}<div className="chat-messages" ref={scroller} onScroll={()=>{const el=scroller.current!;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<100;}}>{messages.length===0?<div className="empty-state"><div className="chat-welcome-avatar"><img src="/whale_girl.png" alt="鲸鱼娘"/></div><h3>{working?'正在读取会话…':`${actualPersona||'深海鲸鱼娘'} · 随时待命`}</h3><p>发送消息，与当前云端模型和专属人设自由对话。</p><div className="chat-suggestions">{['介绍一下你自己','帮我写一段 Python 代码','整理今天的计划'].map(t=><LiquidOutlinedButton small key={t} onClick={()=>setDraft(t)}>{t}</LiquidOutlinedButton>)}</div></div>:messages.filter(m=>m.content.toLowerCase().includes(messageSearch.toLowerCase())).map((m,i)=><article key={m.id} className={`message ${m.role}`}><div className="message-avatar">{m.role==='user'?<UserRound size={16}/>:<img src="/whale_girl.png" alt="鲸语"/>}</div><div className="message-content">{m.role==='assistant'&&<div className="message-label">{actualPersona||'鲸语'}{generating&&i===messages.length-1?' · 正在回复':''}</div>}{m.role==='user'?m.content:m.content?<Markdown text={m.content}/>:generating?<div className="typing-dots" aria-label="正在生成"><i/><i/><i/></div>:<p className="muted">未收到文字回复，请检查模型或插件设置。</p>}{m.stopped&&<small className="muted">已停止生成</small>}{m.content&&<div className="message-actions"><CopyButton text={m.content}/></div>}</div></article>)}<div ref={messagesEnd}/></div><LiquidPanel className="chat-composer"><textarea aria-label="聊天消息" placeholder="输入消息，Ctrl + Enter 发送" value={draft} maxLength={32000} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.ctrlKey&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();void send();}}}/><div className="composer-toolbar"><div className="row"><button className="badge" onClick={()=>currentSession?setConfigure(currentSession):navigate('settings','model')}><MessageCircle size={11}/>{actualModel||(activeProfile==='default'?model.model:activeProfile||'模型配置未读取')}</button><button className="badge" onClick={()=>currentSession?setConfigure(currentSession):navigate('characters','personas')}><Sparkles size={11}/>{actualPersona||'人设未读取'}</button></div>{generating?<LiquidButton small loading={stopping} onClick={()=>void cancel()}><Square size={12}/>停止生成</LiquidButton>:<LiquidButton small disabled={!draft.trim()||working} onClick={()=>void send()}>发送 <ArrowUp size={15}/></LiquidButton>}</div></LiquidPanel><div className="chat-disclaimer">Ctrl + Enter 发送 · 回复由当前云端模型生成</div></section>}
+    <LiquidModal open={newOpen} title="新建会话" onClose={()=>setNewOpen(false)}><Field label="会话名称" value={title} onChange={setTitle} maxLength={120}/><div className="modal-actions"><LiquidButton loading={working} disabled={!title.trim()} onClick={()=>void create()}>创建会话</LiquidButton></div></LiquidModal><LiquidModal open={!!deleteId} title="删除会话" onClose={()=>setDeleteId('')}><p className="muted">删除后，此会话的历史记录无法恢复。</p><div className="modal-actions"><LiquidOutlinedButton onClick={()=>setDeleteId('')}>取消</LiquidOutlinedButton><LiquidButton danger loading={working} onClick={()=>{setWorking(true);api.chat_delete_session(deleteId).then(async()=>{if(deleteId===selected){current.current='';setSelected('');setMessages([]);}await loadSessions();setDeleteId('');notify('会话已删除','success');}).catch(e=>notify(String(e),'error')).finally(()=>setWorking(false));}}>删除会话</LiquidButton></div></LiquidModal>{configure&&<SessionConfiguration session={configure} onClose={()=>setConfigure(null)} onApplied={(profile,personaId,origin)=>{setSessionRevision(n=>n+1);void routes.reload();void profileDetail.reload();setSessions(old=>old.map(s=>origin&&s.umo===origin?{...s,profile,persona:profile==='default'?undefined:personaId??s.persona}:s));}}/>}</div>;
+}
+function ChevronRightIcon(){return <span aria-hidden="true">›</span>;}

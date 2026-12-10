@@ -19,6 +19,20 @@ export async function subscribe<K extends keyof EventMap>(name: K, handler: (pay
 
 // Named exports make every registered host command discoverable at its call site.
 export const api = {
+  studio_bot_request: (method: CommandMap['studio_bot_request'][0]['method'], path: string, payload?: CommandMap['studio_bot_request'][0]['payload']) => command('studio_bot_request', {method, path, payload}),
+  studio_bot_upload: (path: string, filePath: string, extraFields: Record<string,string> = {}, fieldName = 'file') => command('studio_bot_upload', {path, filePath, fieldName, extraFields}),
+  studio_bot_login: (username: string, password: string, code?: string) => command('studio_bot_login', {username, password, code}),
+  studio_bot_initial_credentials: () => command('studio_bot_initial_credentials'), studio_bot_reset_credentials: () => command('studio_bot_reset_credentials'),
+  studio_snowluma_request: (method: CommandMap['studio_snowluma_request'][0]['method'], path: string, payload?: CommandMap['studio_snowluma_request'][0]['payload']) => command('studio_snowluma_request', {method, path, payload}),
+  studio_tavern_library: () => command('studio_tavern_library'),
+  studio_save_tavern_card: (card: CommandMap['studio_save_tavern_card'][0]['card']) => command('studio_save_tavern_card', {card}),
+  studio_delete_tavern_card: (id: string) => command('studio_delete_tavern_card', {id}),
+  studio_fish_letters_list: () => command('studio_fish_letters_list'), studio_fish_discover: (platform: 'bilibili' | 'douyin') => command('studio_fish_discover', {platform}),
+  backup_export: (kind: 'portable' | 'shared', destination: string) => command('backup_export', {kind, destination}),
+  backup_list_snapshots: () => command('backup_list_snapshots'), backup_create_snapshot: () => command('backup_create_snapshot'),
+  system_get_prefs: () => command('system_get_prefs'), system_set_prefs: (prefs: CommandMap['system_set_prefs'][0]['prefs']) => command('system_set_prefs', {prefs}),
+  system_autostart_get: () => command('system_autostart_get'), system_autostart_set: (enabled: boolean) => command('system_autostart_set', {enabled}),
+  system_open_folder: (path: string) => command('system_open_folder', {path}), system_open_external: (url: string) => command('system_open_external', {url}),
   runtime_snapshot: () => command('runtime_snapshot'), runtime_prepare: () => command('runtime_prepare'),
   runtime_start: () => command('runtime_start'), runtime_stop: () => command('runtime_stop'),
   runtime_restart: (service: CommandMap['runtime_restart'][0]['service']) => command('runtime_restart', { service }),

@@ -1,18 +1,18 @@
 //! Serialized lifecycle and bounded automatic process/channel recovery.
 use crate::engines::astrbot::{AstrBotEngine, AstrBotStatus};
 use crate::engines::snowluma::{SnowLumaEngine, SnowLumaStatus};
-use crate::error::Result;
+use crate::error::{HostError, Result};
 use crate::events::EventBus;
 use crate::paths::AppPaths;
 use crate::process_win::{ProcessManager, ProcessMetrics};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio::task::JoinHandle;
 use whaletalk_core::policy::{
-    HealthState, MaintenanceState, ProcessState, QqState, RestartDecision, RestartPolicy,
-    ServiceId, ServiceStatus,
+    HealthState, MaintenanceState, ProcessState, QqState, RestartDecision, RestartPolicy, ServiceId,
+    ServiceStatus,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,6 +51,23 @@ impl Supervisor {
             lifecycle: Arc::new(Mutex::new(())),
             desired: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    pub async fn config_guard(&self) -> OwnedMutexGuard<()> {
+        self.lifecycle.clone().lock_owned().await
+    }
+
+    pub async fn stopped_guard(&self) -> Result<OwnedMutexGuard<()>> {
+        let guard = self.config_guard().await;
+        if self.desired.load(Ordering::SeqCst) {
+            return Err(HostError::NotReady("请先停止全部服务，再操作备份或本机凭据".into()));
+        }
+        for service in [ServiceId::AstrBot, ServiceId::SnowLuma, ServiceId::Qq] {
+            if self.processes.is_running(service).await {
+                return Err(HostError::NotReady("请先停止全部服务，再操作备份或本机凭据".into()));
+            }
+        }
+        Ok(guard)
     }
 
     pub fn astrbot(&self) -> AstrBotEngine {
@@ -227,7 +244,14 @@ impl Supervisor {
                     if due[index].is_some_and(|at| now >= at) {
                         due[index] = None;
                         let outcome = this.restart(service).await;
-                        this.events.emit("runtime:recovery", serde_json::json!({"service":crate::process_win::service_key(service),"success":outcome.is_ok(),"attempt":policies[index].attempt_count()}));
+                        this.events.emit(
+                            "runtime:recovery",
+                            serde_json::json!({
+                                "service": crate::process_win::service_key(service),
+                                "success": outcome.is_ok(),
+                                "attempt": policies[index].attempt_count()
+                            }),
+                        );
                         if outcome.is_ok() && index == 1 {
                             channel_failures = 0;
                         }
@@ -290,5 +314,20 @@ mod tests {
             .iter()
             .all(|s| !s.desired_running && s.process == ProcessState::Stopped));
         supervisor.stop_all().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stopped_guard_blocks_pending_recovery_and_holds_lifecycle_lock() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = AppPaths::for_testing(directory.path().to_path_buf());
+        paths.initialize().unwrap();
+        let supervisor = Supervisor::with_events(paths, EventBus::default()).unwrap();
+        supervisor.desired.store(true, Ordering::SeqCst);
+        assert!(supervisor.stopped_guard().await.is_err());
+        supervisor.desired.store(false, Ordering::SeqCst);
+        let guard = supervisor.stopped_guard().await.unwrap();
+        assert!(supervisor.lifecycle.try_lock().is_err());
+        drop(guard);
+        assert!(supervisor.lifecycle.try_lock().is_ok());
     }
 }

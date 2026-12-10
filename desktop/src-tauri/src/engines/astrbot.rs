@@ -6,7 +6,8 @@
 
 use crate::error::{HostError, Result};
 use crate::events::EventBus;
-use crate::paths::AppPaths;
+use crate::paths::{validate_absolute, AppPaths};
+use crate::prefs::{read_json, write_json, DesktopPrefs};
 use crate::process_win::{LaunchSpec, ProcessManager};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -16,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 use whaletalk_core::config_sync::{preview_onebot_sync, ConfigSyncPlan};
-use whaletalk_core::files::atomic_write;
+use whaletalk_core::files::{atomic_write, ensure_real_directory, StagingDirectory};
 
 const VERSION: &str = "4.29.3";
 const STARTUP_FILE: &str = "astrbot-startup.json";
@@ -141,11 +142,75 @@ impl AstrBotEngine {
         self.validate()?;
         let config = self.config_path();
         if !config.exists() {
-            atomic_write(&config, br#"{"platform":[{"id":"qq","type":"aiocqhttp","enable":true,"host":"127.0.0.1","ws_reverse_port":6199}],"dashboard":{"host":"127.0.0.1","port":6185}}"#)?;
+            write_json(
+                &config,
+                &json!({
+                    "platform": [{"id": "qq", "type": "aiocqhttp", "enable": true,
+                        "host": "127.0.0.1", "ws_reverse_port": 6199}],
+                    "dashboard": {"host": "127.0.0.1", "port": 6185}
+                }),
+            )?;
         }
+        self.seed_plugins()?;
+        crate::credentials::manage(&self.paths, "initialize").await?;
+        DesktopPrefs::load(&self.paths)?.sync_files(&self.paths)?;
+        self.sync_workbench_owner()?;
         let status = self.status().await?;
         self.events.emit("runtime:astrbot", &status);
         Ok(status)
+    }
+
+    fn sync_workbench_owner(&self) -> Result<()> {
+        let config = read_json(&self.config_path())?;
+        let owner = config["admins_id"].as_array().and_then(|values| values.first());
+        if let Some(owner) = owner {
+            let path = self.paths.persistent("manager").join("bigfish-setup.json");
+            let mut setup = if path.try_exists()? {
+                read_json(&path)?
+            } else {
+                json!({})
+            };
+            if !setup.is_object() {
+                return Err(HostError::message("workbench 主人设置格式无效"));
+            }
+            let owner = owner
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| owner.to_string());
+            setup["owner"] = json!(owner);
+            write_json(&path, &setup)?;
+        }
+        Ok(())
+    }
+
+    fn seed_plugins(&self) -> Result<()> {
+        let source = self.paths.resources.join("runtime/astrbot-data-seed/plugins");
+        if !source.is_dir() {
+            return Ok(());
+        }
+        let target = self.paths.persistent("astrbot").join("data/plugins");
+        ensure_real_directory(&target)?;
+        for plugin in [
+            "astrbot_plugin_memory_companion",
+            "astrbot_plugin_group_chat_plus",
+            "astrbot_plugin_whaletalk_workbench",
+        ] {
+            let destination = target.join(plugin);
+            validate_absolute(&destination)?;
+            if destination.try_exists()? || !source.join(plugin).is_dir() {
+                continue;
+            }
+            let stage = StagingDirectory::new_for(&destination)?;
+            copy_plugin(&source.join(plugin), stage.path())?;
+            if plugin == "astrbot_plugin_whaletalk_workbench" {
+                adapt_workbench(stage.path(), &self.paths)?;
+            }
+            if destination.try_exists()? {
+                return Err(HostError::message("插件目录在安装期间发生变化"));
+            }
+            stage.commit(&destination)?;
+        }
+        Ok(())
     }
 
     pub async fn start(&self) -> Result<AstrBotStatus> {
@@ -277,7 +342,12 @@ impl AstrBotEngine {
     }
 
     pub fn config_preview(&self, config: &Value, snowluma_dir: &Path) -> Result<ConfigSyncPlan> {
-        Ok(preview_onebot_sync(config, snowluma_dir, true)?)
+        let prefs = DesktopPrefs::load(&self.paths)?;
+        Ok(preview_onebot_sync(
+            config,
+            snowluma_dir,
+            prefs.status_command_enabled,
+        )?)
     }
 
     pub fn apply_config(&self, config: &Value) -> Result<()> {
@@ -287,6 +357,73 @@ impl AstrBotEngine {
         )?;
         Ok(())
     }
+}
+
+fn copy_plugin(source: &Path, target: &Path) -> Result<()> {
+    validate_absolute(source)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let source = entry.path();
+        validate_absolute(&source)?;
+        let target = target.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            ensure_real_directory(&target)?;
+            copy_plugin(&source, &target)?;
+        } else {
+            atomic_write(
+                &target,
+                &crate::paths::read_bounded(&source, 16 * 1024 * 1024)?,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn adapt_workbench(directory: &Path, paths: &AppPaths) -> Result<()> {
+    let path = directory.join("main.py");
+    let source = String::from_utf8(crate::paths::read_bounded(&path, 1024 * 1024)?)
+        .map_err(|_| HostError::message("workbench 源码编码无效"))?;
+    let manager = paths.persistent("manager");
+    let data = paths
+        .persistent("astrbot")
+        .join("data/plugin_data/astrbot_plugin_whaletalk_workbench");
+    ensure_real_directory(&manager)?;
+    ensure_real_directory(&data)?;
+    let config_path = paths.persistent("astrbot").join("data/cmd_config.json");
+    let source = source
+        .replace(
+            "MANAGER = Path(\"/persistent/manager\")",
+            &format!("MANAGER = Path({})", json!(manager.display().to_string())),
+        )
+        .replace(
+            "CONFIG = Path(\"/persistent/astrbot/data/cmd_config.json\")",
+            &format!("CONFIG = Path({})", json!(config_path.display().to_string())),
+        )
+        .replace(
+            "Tasks(MANAGER / \"workbench\")",
+            &format!("Tasks(Path({}))", json!(data.display().to_string())),
+        );
+    atomic_write(&path, source.as_bytes())?;
+    // Windows does not support opening directories for POSIX fsync. File fsync and
+    // atomic replacement are retained in the deployed copy of the shared plugin.
+    for name in ["letters.py", "tasks.py"] {
+        let path = directory.join(name);
+        let source = String::from_utf8(crate::paths::read_bounded(&path, 1024 * 1024)?)
+            .map_err(|_| HostError::message("workbench 源码编码无效"))?;
+        let source = source
+            .replace(
+                "os.open(path, os.O_RDONLY | os.O_DIRECTORY)",
+                "None if os.name == \"nt\" else os.open(path, os.O_RDONLY | os.O_DIRECTORY)",
+            )
+            .replace(
+                "os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)",
+                "None if os.name == \"nt\" else os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)",
+            )
+            .replace("os.fsync(fd)", "if fd is not None: os.fsync(fd)")
+            .replace("os.close(fd)", "if fd is not None: os.close(fd)");
+        atomic_write(&path, source.as_bytes())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

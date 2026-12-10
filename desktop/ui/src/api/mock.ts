@@ -1,6 +1,7 @@
 import { buildConfig, defaultModel, defaultOptions, evaluateRule, validateModel } from './config';
-import { loadLibrary } from './files';
-import type { BackupManifest, CommandMap, EventMap, Json, JsonObject, Message, RuntimeSnapshot, Session, TavernItem } from './types';
+import { loadLibrary,download } from './files';
+import { mockBotRequest,mockUpload,mockDefaultPersona,mockLegacy,previewSetPrefs } from './mockBot';
+import type { BackupManifest, CommandMap, EventMap, Json, JsonObject, Message, RuntimeSnapshot, Session, TavernItem, DesktopPrefs, TavernEntry, Snapshot } from './types';
 
 const listeners = new Map<string, Set<(payload: never) => void>>();
 export function mockListen<K extends keyof EventMap>(name: K, handler: (payload: EventMap[K]) => void): () => void {
@@ -44,21 +45,37 @@ export function registerDemoCard(item: TavernItem): string { imported.set(item.i
 export function getDemoPersona() { return activePersona; }
 export function mutateDemo(collection: 'plugins' | 'knowledge' | 'tasks', rows: Json[]) { persist(collection, rows); }
 
-const plugins: Json[] = [
-  { name: 'Memory Companion', id: 'astrbot_plugin_memory_companion', desc: '记住相处的细节，让每次对话自然接续。', version: '1.6.0', enabled: true, author: '鲸语内置' },
-  { name: 'Group Chat Plus', id: 'astrbot_plugin_group_chat_plus', desc: '读懂群聊语境，在合适的时刻加入话题。', version: '2.1.0', enabled: false, author: '鲸语内置' },
-  { name: '鱼鱼工作台', id: 'whaletalk_workbench', desc: '热门发现、鱼鱼来信与每日话题。', version: '1.9.7', enabled: true, author: 'WhaleTalk' },
-];
-const knowledge: Json[] = [{ id: 'kb-welcome', name: '鲸语使用指南', documents: 3, chunks: 18, content: '鲸语将云端模型、AstrBot 思考引擎和 SnowLuma 托管 QQ 连接在一起。\n\n配置模型后，准备运行层并登录独立托管 QQ。\n\n回复规则决定哪些好友或群聊能够唤醒鲸语。', bound: true }];
-const tasks: Json[] = [{ id: 'morning', name: '早安问候', cron: '0 8 * * *', message: '早安，新的一天也一起慢慢来。', enabled: true, next: '明天 08:00' }, { id: 'weekly', name: '周末回顾', cron: '0 20 * * 0', message: '这周有什么值得记住的小事？', enabled: false, next: '周日 20:00' }];
 const manifest = (kind: 'portable' | 'shared'): BackupManifest => ({
   schema: kind === 'portable' ? 2 : 1, format: kind === 'portable' ? 'bigfish-portable-v2' : 'whaletalk-shared-v1', id: 'preview-20261210', createdAt: Date.now(), versions: { astrbot: '4.29.3', snowluma: '2.4.2', compatibilityKey: 'windows-1.9.7' }, scopes: ['astrbot', 'personas', 'memory'], qqSessionsIncluded: false, cachesExcluded: true,
   entries: [{ name: 'astrbot/data/cmd_config.json', kind: 'file', bytes: 4280, sha256: 'a'.repeat(64), executable: false, target: '' }, { name: 'astrbot/data/personas/whale.json', kind: 'file', bytes: 6032, sha256: 'b'.repeat(64), executable: false, target: '' }],
 });
+let desktopPrefs:DesktopPrefs=restore('prefs',{theme:'system',glass:true,minimize_to_tray:true,status_command_enabled:true,version_lock_enabled:true,companion_memory_enabled:true,companion_group_chat_enabled:false,segmented_reply_enabled:true,group_speaker_identity_enabled:true});
+let autostart=restore('autostart',false);
+let savedCards:TavernEntry[]=restore('cards',[]);const hiddenCards=new Set<string>(restore('hiddenCards',[]));
+let snapshots:Snapshot[]=restore('snapshots',[]);
 export async function mockInvoke<K extends keyof CommandMap>(name: K, args: CommandMap[K][0]): Promise<CommandMap[K][1]> {
   const a = args as Record<string, unknown> | undefined;
   let result: unknown;
   switch (name) {
+    case 'studio_bot_request': {const r=args as CommandMap['studio_bot_request'][0];result=mockBotRequest(r.method,r.path,r.payload??undefined,config);break;}
+    case 'studio_bot_upload': {const r=args as CommandMap['studio_bot_upload'][0];result=mockUpload(r.path,r.filePath,r.extraFields??{});break;}
+    case 'studio_bot_login': if(!a?.username||!a?.password)throw new Error('请填写用户名和密码');result={authenticated:true,change_pwd_hint:false,password_upgrade_required:false};break;
+    case 'studio_bot_initial_credentials': case 'studio_bot_reset_credentials': if(name==='studio_bot_reset_credentials'&&running)throw new Error('请先停止服务');result={username:'astrbot',password:'Preview-Initial-Password',change_pwd_hint:true};break;
+    case 'studio_snowluma_request': {const r=args as CommandMap['studio_snowluma_request'][0];result=r.path==='/api/qq-list'?{success:true,list:running?[{uin:'208866001',online:true}]:[]}:mockBotRequest(r.method,r.path,r.payload??undefined,config);break;}
+    case 'studio_tavern_library': {const builtin=(await loadLibrary()).filter(x=>!hiddenCards.has(x.id));result={schema:1,items:[...builtin.filter(x=>!savedCards.some(y=>y.id===x.id)),...savedCards]};break;}
+    case 'studio_save_tavern_card': {const raw=(args as CommandMap['studio_save_tavern_card'][0]).card;const entry:TavernEntry='card' in raw?structuredClone(raw as TavernEntry):{card:structuredClone(raw)};entry.id??=`local-${crypto.randomUUID()}`;const data=entry.card.data as Record<string,unknown>|undefined;entry.name=String(data?.name??entry.card.name??entry.name??'角色');savedCards=[...savedCards.filter(x=>x.id!==entry.id),entry];persist('cards',savedCards);result=entry;break;}
+    case 'studio_delete_tavern_card': savedCards=savedCards.filter(x=>x.id!==a?.id);hiddenCards.add(String(a?.id));persist('cards',savedCards);persist('hiddenCards',[...hiddenCards]);break;
+    case 'studio_fish_letters_list': result={owner:String(Array.isArray(config.admins_id)?config.admins_id[0]??'':''),items:[],status:null};break;
+    case 'studio_fish_discover': result={owner:String(Array.isArray(config.admins_id)?config.admins_id[0]??'':''),platform:a?.platform,items:[],history:[]};break;
+    case 'system_get_prefs': result=desktopPrefs;break;
+    case 'system_set_prefs': desktopPrefs=structuredClone((args as CommandMap['system_set_prefs'][0]).prefs);persist('prefs',desktopPrefs);previewSetPrefs(desktopPrefs.companion_memory_enabled,desktopPrefs.companion_group_chat_enabled);emit('system:prefs',desktopPrefs);result=desktopPrefs;break;
+    case 'system_autostart_get': result=autostart;break;
+    case 'system_autostart_set': autostart=Boolean(a?.enabled);persist('autostart',autostart);result=autostart;break;
+    case 'system_open_folder': result=String(a?.path);break;
+    case 'system_open_external': {const url=new URL(String(a?.url));if(!['https:','http:'].includes(url.protocol))throw new Error('无效网址');window.open(url.href,'_blank','noopener,noreferrer');break;}
+    case 'backup_export': {const r=args as CommandMap['backup_export'][0];if(running)throw new Error('请先停止服务');const m=manifest(r.kind);download(r.destination,JSON.stringify(m,null,2));result={path:r.destination,bytes:JSON.stringify(m).length,manifest:m};break;}
+    case 'backup_list_snapshots': result={items:snapshots,rejected:[],retention:5};break;
+    case 'backup_create_snapshot': {if(running)throw new Error('请先停止服务');const m=manifest('shared'),path=`C:\\WhaleTalk\\data\\backups\\snapshots\\${Date.now()}.zip`;snapshots=[{path,id:crypto.randomUUID(),createdAt:Date.now(),bytes:14592,automatic:true,manifest:m},...snapshots].slice(0,5);persist('snapshots',snapshots);result={path,bytes:14592,manifest:m};break;}
     case 'runtime_snapshot': case 'runtime_health_once': result = demoSnapshot(); break;
     case 'runtime_prepare': await pause(850); prepared = true; persist('prepared', true); log('manager', 'INFO 运行层校验通过，准备完成'); publish(); result = demoSnapshot(); break;
     case 'runtime_start': prepared = true; await pause(1100); running = true; persist('prepared', true); log('astrbot', 'INFO 引擎就绪 · OneBot 6199 已连接'); log('qq', 'INFO QQ 208866001 已在线'); publish(); result = { snapshot: demoSnapshot(), message: '运行服务已启动' }; break;
@@ -71,8 +88,8 @@ export async function mockInvoke<K extends keyof CommandMap>(name: K, args: Comm
     case 'config_validate_model': validateModel((args as CommandMap['config_validate_model'][0]).request); await pause(650); break;
     case 'config_preview_reply_rule': result = evaluateRule((args as CommandMap['config_preview_reply_rule'][0]).request); break;
     case 'config_preview_onebot': result = { files: [{ name: 'onebot.json', created: false, changes: [{ path: '/ws/uri', before: null, after: 'ws://127.0.0.1:6199/ws' }] }] }; break;
-    case 'chat_sessions': result = { status: 'ok', data: { sessions: sessions.map(s => ({ session_id: s.id, display_name: s.title, updated_at: s.updated })) } }; break;
-    case 'chat_history': result = { status: 'ok', data: { history: histories[String(a?.session)] ?? [] } }; break;
+    case 'chat_sessions': result = { status: 'ok', data: { sessions: sessions.map(s => ({ session_id: s.id, display_name: s.title, updated_at: s.updated,platform_id:'webchat',creator:'admin',is_group:false })) } }; break;
+    case 'chat_history': result = { status: 'ok', data: { session_id:String(a?.session),platform_id:'webchat',creator:'admin',is_group:false,history: (histories[String(a?.session)]??[]).map(m=>({id:m.id,stopped:m.stopped,content:{type:m.role==='user'?'user':'bot',message:[{type:'plain',text:m.content}]}})) } }; break;
     case 'chat_create_session': { const id = crypto.randomUUID(); sessions.unshift({ id, title: String(a?.title), updated: '刚刚' }); histories[id] = []; saveChats(); result = { status: 'ok', data: { session_id: id } }; break; }
     case 'chat_delete_session': sessions = sessions.filter(s => s.id !== a?.session); delete histories[String(a?.session)]; saveChats(); break;
     case 'chat_send': {
@@ -95,11 +112,11 @@ export async function mockInvoke<K extends keyof CommandMap>(name: K, args: Comm
     case 'studio_builtin_personas': result = (await loadLibrary()).map(({ id, name, source }) => ({ id, name, source })); break;
     case 'studio_import_character': { const item = await card(String(a?.path)), d = item.card.data; result = { persona_id: item.id, system_prompt: [d.description, d.personality, d.scenario, d.system_prompt].filter(Boolean).join('\n\n'), begin_dialogs: ['assistant', d.first_mes] }; break; }
     case 'studio_preview_character': { const item = await card(String(a?.path)); result = { personaId: item.id, opening: item.card.data.first_mes, promptLength: item.card.data.description.length + item.card.data.personality.length }; break; }
-    case 'studio_apply_persona': activePersona = String(a?.id); persist('persona', activePersona); break;
-    case 'studio_export_persona': result = String(a?.destination); break;
-    case 'studio_list_plugins': result = { status: 'ok', data: { plugins: restore('plugins', plugins) } }; break;
-    case 'studio_list_knowledge': result = { status: 'ok', data: { items: restore('knowledge', knowledge) } }; break;
-    case 'studio_list_tasks': result = { status: 'ok', data: { jobs: restore('tasks', tasks) } }; break;
+    case 'studio_apply_persona': {const items=[...(await loadLibrary()),...savedCards];const entry=items.find(x=>x.id===a?.id);const d=entry?(entry.card.data??entry.card) as Record<string,unknown>:undefined;const id=String(d?.name??a?.id);if(d){mockBotRequest('POST','/api/persona/update',{persona_id:id,system_prompt:[d.description,d.personality,d.scenario,d.system_prompt].filter(Boolean).join('\n\n'),begin_dialogs:['assistant',String(d.first_mes??'')]},config);}mockDefaultPersona(id,config);activePersona=id;persist('persona',activePersona);break;}
+    case 'studio_export_persona': result=String(a?.destination);break;
+    case 'studio_list_plugins': result = { status: 'ok', data: { plugins: mockLegacy('plugins') } }; break;
+    case 'studio_list_knowledge': result = { status: 'ok', data: { items: mockLegacy('kb') } }; break;
+    case 'studio_list_tasks': result = { status: 'ok', data: { jobs: mockLegacy('jobs') } }; break;
     case 'studio_usage': result = { status: 'ok', data: { requests: 128, tokens: 48620, input: 32410, output: 16210, daily: [22, 38, 31, 49, 27, 61, 45], models: [{ name: 'deepseek-chat', requests: 104, tokens: 40120 }, { name: 'qwen-plus', requests: 24, tokens: 8500 }] } }; break;
     case 'backup_verify': result = !!a?.path; break;
     case 'backup_preview': case 'backup_import': await pause(350); result = manifest((args as CommandMap['backup_preview'][0]).request.kind); break;

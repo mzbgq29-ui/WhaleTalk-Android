@@ -1,62 +1,360 @@
-import { useEffect, useRef, useState } from 'react';
-import { BookOpen, Check, ChevronRight, Download, Feather, Heart, Moon, Sparkles, Stars, Upload, Waves } from 'lucide-react';
-import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { useCallback, useEffect, useState } from 'react';
+import { BookOpen, Check, Download, Heart, Pencil, RefreshCw, Save, Sparkles, Trash2 } from 'lucide-react';
 import { api, isTauri } from '../api/bridge';
-import { choosePath, download, loadLibrary, readCharacter } from '../api/files';
-import type { TavernItem } from '../api/types';
+import { array, object, string } from '../api/config';
+import { download, readCharacter, savePath } from '../api/files';
+import type { Json, JsonObject, TavernEntry } from '../api/types';
+import { FileDrop, ResourceError, useResource } from '../components/Resource';
 import { useApp } from '../state/AppContext';
 import { LiquidPanel } from '../components/glass/LiquidPanel';
 import { LiquidButton } from '../components/glass/LiquidButton';
 import { LiquidOutlinedButton } from '../components/glass/LiquidOutlinedButton';
 import { LiquidChoice } from '../components/glass/LiquidChoice';
 import { LiquidModal } from '../components/glass/LiquidModal';
-import { Empty, PageHeader, SearchField } from '../components/ui';
+import { Empty, Field, PageHeader, SearchField } from '../components/ui';
 
-const glyphs = [Waves, Feather, Moon, Heart, Sparkles, BookOpen, Stars];
-export function Tavern({ personas = false }: { personas?: boolean }) {
-  const { persona, setPersona, run, notify, busy, navigate } = useApp();
-  const [items, setItems] = useState<TavernItem[]>([]), [search, setSearch] = useState(''), [filter, setFilter] = useState('全部角色');
-  const [selected, setSelected] = useState<TavernItem | null>(null), [detail, setDetail] = useState('性格与设定'), [dragging, setDragging] = useState(false), [failed, setFailed] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null), nativePaths = useRef(new Map<string, string>()), nativeImport = useRef<(path: string) => void>(() => {});
-  const reload = () => { setFailed(false); loadLibrary().then(setItems).catch(e => { setFailed(true); notify(String(e), 'error'); }); };
-  useEffect(reload, [notify]);
-  async function importNative(path: string) {
-    await run('读取角色卡', async () => {
-      const preview = await api.studio_preview_character(path), parsed = await api.studio_import_character(path);
-      const item: TavernItem = { id: parsed.persona_id, name: path.split(/[\\/]/u).at(-1)?.replace(/\.(png|json)$/iu, '') ?? '导入角色', description: '已由本机引擎解析的角色卡', tags: ['导入'], source: path, license: '用户导入', card: { data: { name: parsed.persona_id, description: parsed.system_prompt, personality: '', scenario: '', first_mes: preview.opening ?? '', alternate_greetings: parsed.begin_dialogs.slice(2) } } };
-      nativePaths.current.set(item.id, path); setItems(old => [item, ...old.filter(x => x.id !== item.id)]); setSelected(item); setDetail('性格与设定');
-    });
-  }
-  nativeImport.current = path => { void importNative(path); };
-  useEffect(() => {
-    if (!isTauri) return;
-    let disposed = false, off: (() => void) | undefined;
-    getCurrentWebviewWindow().onDragDropEvent(event => {
-      if (event.payload.type === 'over') setDragging(true);
-      else if (event.payload.type === 'leave') setDragging(false);
-      else if (event.payload.type === 'drop') { setDragging(false); const path = event.payload.paths[0]; if (path && /\.(png|json)$/iu.test(path)) nativeImport.current(path); else notify('请选择 PNG 或 JSON 角色卡', 'error'); }
-    }).then(fn => { if (disposed) fn(); else off = fn; }).catch(e => notify(String(e), 'error'));
-    return () => { disposed = true; off?.(); };
-  }, [notify]);
-  async function importFile(file: File) {
-    await run('读取角色卡', async () => {
-      const item = await readCharacter(file); const { registerDemoCard } = await import('../api/mock'); const path = registerDemoCard(item);
-      await api.studio_preview_character(path); await api.studio_import_character(path);
-      setItems(old => [item, ...old]); setSelected(item); setDetail('性格与设定');
-    });
-  }
-  const choose = () => { if (isTauri) choosePath(['png', 'json']).then(path => { if (path) void importNative(path); }).catch(e => notify(String(e), 'error')); else fileInput.current?.click(); };
-  const apply = async (item: TavernItem) => { await run('选择人设', async () => { await api.studio_apply_persona(item.id); setPersona(item.name.split(' · ')[0]); }, '已选择这位陪伴伙伴'); };
-  const exportCard = (item: TavernItem) => { download(`${item.card.data.name || item.name}.json`, JSON.stringify(item.card, null, 2)); notify('角色卡 JSON 已导出', 'success'); };
-  const filtered = items.filter(x => `${x.name}${x.description}${x.tags.join('')}`.toLowerCase().includes(search.toLowerCase()) && (filter === '全部角色' || filter === '我的导入' ? filter === '全部角色' || x.tags.includes('导入') : filter === '原创' ? x.source === 'mzbgq' || x.id.includes('mzbgq') : x.tags.includes('companion') || x.tags.includes('陪伴')));
-  const d = selected?.card.data;
-  return <div className="page" onDragOver={e => { e.preventDefault(); if (!isTauri) setDragging(true); }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }} onDrop={e => { e.preventDefault(); setDragging(false); if (!isTauri && e.dataTransfer.files[0]) void importFile(e.dataTransfer.files[0]); }}><PageHeader eyebrow={personas ? 'SOMEONE WHO KNOWS YOU' : 'THE CHARACTER ATELIER'} title={personas ? '每一种相遇，都独一无二' : '在这里，遇见你的同频'} description={personas ? '选择当前陪伴的人设，或去仓库发现一个新故事。' : '从深海图书馆到海边小屋，11 个故事，等你走进。'} actions={<LiquidOutlinedButton onClick={choose} disabled={!!busy}><Upload size={15} />导入角色卡</LiquidOutlinedButton>} />
-    <input ref={fileInput} type="file" accept=".png,.json" hidden onChange={e => { if (e.target.files?.[0]) void importFile(e.target.files[0]); e.target.value = ''; }} />
-    <LiquidPanel accent className="tavern-banner"><img src="/whale_girl.png" alt="鲸鱼娘" /><div className="grow"><span className="eyebrow" style={{ fontSize: 8, letterSpacing: 2 }}>YOUR CURRENT COMPANION</span><h2>{persona}</h2><p>记得你的问题，也记得你上次没问完的那半句话。</p></div><LiquidButton small onClick={() => navigate('chat')}>和她聊聊 <ChevronRight size={14} /></LiquidButton></LiquidPanel>
-    <div className="row between wrap" style={{ marginBottom: 21 }}><div className="tabs">{['全部角色', '陪伴', '原创', '我的导入'].map(f => <LiquidChoice key={f} selected={filter === f} onClick={() => setFilter(f)}>{f}</LiquidChoice>)}</div><SearchField value={search} onChange={setSearch} placeholder="搜索角色、故事或标签" /></div>
-    {dragging && <div className="drop-zone drag-over" style={{ marginBottom: 18 }}><Upload size={24} /><p>松开，把新的故事带进来 · PNG / JSON</p></div>}
-    <div className="character-grid">{filtered.map((item, i) => { const Icon = glyphs[i % glyphs.length], active = persona === item.name.split(' · ')[0]; return <LiquidPanel key={item.id} className="character-card" tabIndex={0} role="button" aria-label={`预览 ${item.name}`} onClick={() => { setSelected(item); setDetail('性格与设定'); }} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(item); setDetail('性格与设定'); } }}><div className="character-art" style={{ filter: `hue-rotate(${i % 3 * -8}deg)` }}>{i === 0 ? <img src="/whale_girl.png" alt="" /> : <Icon size={34} strokeWidth={.9} />}<span className={`badge ${active ? 'blue' : ''}`}>{active && <Check size={10} />}{active ? '当前人设' : item.license === '用户导入' ? '我的导入' : item.id.includes('mzbgq') ? '鲸语原创' : '内置精选'}</span></div><div className="character-body"><h3>{item.name}</h3><p>{item.description}</p><div className="row"><span className="badge">{item.card.data.tags?.[0] ?? (item.tags.includes('fantasy') ? '奇幻' : '日常')}</span><span className="badge">{item.card.data.tags?.[1] ?? '陪伴'}</span><span className="text-button">认识一下 <ChevronRight size={11} /></span></div></div></LiquidPanel>; })}</div>
-    {!filtered.length && <Empty title={failed ? '角色仓库暂时没能载入' : '还没找到这位伙伴'} description={failed ? '可以重新加载内置角色卡。' : '换个关键词，或把你的 PNG / JSON 角色卡拖到这里。'}>{failed && <LiquidButton onClick={reload}>重新加载</LiquidButton>}</Empty>}
-    <div className="drop-zone" style={{ marginTop: 23 }}><Upload size={18} /><p>把 PNG / JSON 角色卡拖到这里，或者 <button className="text-button" onClick={choose}>从本机选择</button></p><p>支持酒馆 V1 / V2 / V3 · 仅解析静态设定</p></div><p className="page-footer">每张卡片保留原作者与许可信息，让故事被温柔地传递。</p>
-    <LiquidModal open={!!selected} title={selected?.name ?? '角色预览'} onClose={() => setSelected(null)} wide>{selected && d && <><div className="row between wrap"><span className="badge blue"><Sparkles size={11} />{selected.license}</span><small className="muted">来源：{selected.source}</small></div><div className="tabs" style={{ marginTop: 21 }}>{['性格与设定', '开场白', '备用开场', '世界书', '示例对话'].map(t => <LiquidChoice key={t} selected={detail === t} onClick={() => setDetail(t)}>{t}</LiquidChoice>)}</div><div className="character-detail">{detail === '性格与设定' ? [d.description, d.personality && `性格\n${d.personality}`, d.scenario && `场景\n${d.scenario}`, d.system_prompt && `角色指令\n${d.system_prompt}`].filter(Boolean).join('\n\n') : detail === '开场白' ? d.first_mes || '这位角色还没有预设开场，试着先打个招呼吧。' : detail === '备用开场' ? d.alternate_greetings?.join('\n\n——\n\n') || '没有预设备用开场。' : detail === '世界书' ? d.character_book?.entries?.map(e => `${e.enabled === false ? '（未启用）' : ''}${e.keys?.join('、') ?? '条目'}\n${e.content ?? ''}`).join('\n\n') || '这张卡片没有附带世界书。' : d.mes_example || '没有附带示例对话。'}</div>{nativePaths.current.has(selected.id) && <p className="field-hint" style={{ marginTop: 12 }}>原生预览展示宿主返回的角色指令与开场摘要。</p>}<div className="modal-actions"><LiquidOutlinedButton onClick={() => exportCard(selected)}><Download size={15} />导出 JSON</LiquidOutlinedButton><LiquidButton disabled={!!busy} onClick={() => void apply(selected)}><Check size={15} />选择这位伙伴</LiquidButton></div></>}</LiquidModal></div>;
+const cardData = (entry: TavernEntry): JsonObject => object((entry.card.data ?? entry.card) as Json);
+function setCardData(entry: TavernEntry, data: JsonObject): TavernEntry {
+  return { ...entry, card: entry.card.data ? { ...entry.card, data } : { ...entry.card, ...data } };
+}
+
+const avatarTones = ['tone-blue', 'tone-green', 'tone-amber', 'tone-indigo', 'tone-rose', 'tone-slate'] as const;
+function avatarTone(id: string): string {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return avatarTones[h % avatarTones.length];
+}
+function monogram(name: string): string {
+  const clean = name.trim();
+  if (!clean) return '角';
+  return Array.from(clean)[0]!.toUpperCase();
+}
+
+export function Tavern() {
+  const { setPersona, run, notify, busy } = useApp();
+  const defaultProfile = useResource('/api/v1/config-profiles/default');
+  const activePersona = defaultProfile.data !== null && !defaultProfile.error
+    ? string(object(object(object(object(object(defaultProfile.data).config).agent_runner).config).persona).persona_id)
+    : '';
+  const [items, setItems] = useState<TavernEntry[]>([]);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState('all');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<TavernEntry | null>(null);
+  const [tab, setTab] = useState('设定');
+  const [editing, setEditing] = useState(false);
+  const [remove, setRemove] = useState<TavernEntry | null>(null);
+  const [advanced, setAdvanced] = useState('');
+  const [advancedError, setAdvancedError] = useState('');
+
+  const reload = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const result = await api.studio_tavern_library();
+      setItems(result.items);
+      return result.items;
+    } catch (e) {
+      setError(String(e));
+      return [];
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void reload(); }, [reload]);
+
+  const save = async (entry: TavernEntry) => {
+    const saved = await api.studio_save_tavern_card(entry);
+    setItems(old => [...old.filter(x => x.id !== saved.id), saved]);
+    setSelected(saved);
+    return saved;
+  };
+
+  const importFile = async (path: string, file?: File) => {
+    if (!/\.(png|json)$/iu.test(path)) throw new Error('请选择 PNG 或 JSON 角色卡');
+    await run('导入角色卡', async () => {
+      if (file) {
+        const parsed = await readCharacter(file);
+        let raw: Record<string, unknown> = parsed.card;
+        if (/\.json$/iu.test(file.name)) {
+          const original: unknown = JSON.parse(await file.text());
+          if (original && typeof original === 'object' && !Array.isArray(original)) raw = original as Record<string, unknown>;
+        }
+        const { registerDemoCard } = await import('../api/mock');
+        const mockPath = registerDemoCard(parsed);
+        await api.studio_preview_character(mockPath);
+        await api.studio_import_character(mockPath);
+        const saved = await api.studio_save_tavern_card({ id: parsed.id, card: raw, source: file.name, tags: ['导入'] });
+        await reload();
+        setSelected(saved);
+      } else {
+        const before = new Set(items.map(x => x.id));
+        const preview = await api.studio_preview_character(path);
+        const imported = await api.studio_import_character(path);
+        const next = await reload();
+        setSelected(
+          next.find(x => !before.has(x.id) && (x.name === imported.persona_id || string(cardData(x).name) === preview.personaId))
+          ?? next.find(x => x.name === imported.persona_id)
+          ?? null
+        );
+      }
+      setTab('设定');
+      setEditing(false);
+    }, '角色卡已导入本机仓库');
+  };
+
+  const editedEntry = (entry: TavernEntry): TavernEntry => {
+    if (tab !== '原始 JSON') return entry;
+    try {
+      const raw: unknown = JSON.parse(advanced);
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('角色卡必须是 JSON 对象');
+      setAdvancedError('');
+      return { ...entry, card: raw as Record<string, unknown> };
+    } catch (e) {
+      setAdvancedError(String(e));
+      throw e;
+    }
+  };
+
+  const exportCard = async (entry: TavernEntry) => {
+    await run('导出酒馆角色卡', async () => {
+      const name = String(cardData(entry).name ?? entry.name ?? '角色卡');
+      if (isTauri) {
+        const destination = await savePath(`${name}.json`, ['json']);
+        if (destination) await api.studio_export_persona(String(entry.id), destination);
+      } else {
+        await api.studio_export_persona(String(entry.id), `${name}.json`);
+        const data = structuredClone(cardData(entry));
+        const index = entry.selected_greeting ?? 0;
+        if (index > 0) data.first_mes = array(data.alternate_greetings)[index - 1] ?? data.first_mes;
+        download(`${name}.json`, JSON.stringify({ spec: 'chara_card_v2', spec_version: '2.0', data }, null, 2));
+      }
+    }, '酒馆 V2 JSON 已导出');
+  };
+
+  const filtered = items
+    .filter(e => {
+      const d = cardData(e);
+      return `${e.name ?? d.name} ${e.description ?? d.description} ${(e.tags ?? []).join(' ')}`.toLowerCase().includes(search.toLowerCase())
+        && (filter === 'all' || (filter === 'favorites' && e.favorite) || (filter === 'local' && (/^(local-|import-)/u.test(String(e.id)) || /\.(json|png)$/iu.test(String(e.source ?? '')))));
+    })
+    .sort((a, b) => Number(b.favorite ?? false) - Number(a.favorite ?? false));
+
+  const d = selected ? cardData(selected) : {};
+  const greetings = [string(d.first_mes), ...array(d.alternate_greetings).map(x => string(x))];
+  const update = (key: string, value: Json) => { if (selected) setSelected(setCardData(selected, { ...cardData(selected), [key]: value })); };
+
+  return (
+    <div className="page">
+      <PageHeader
+        title="酒馆角色仓库"
+        description={`${items.length} 张角色卡 · PNG / JSON · 酒馆 V1 / V2 / V3`}
+        actions={
+          <button className="icon-button" aria-label="刷新角色仓库" onClick={() => { void reload(); void defaultProfile.reload(); }}>
+            <RefreshCw size={15} />
+          </button>
+        }
+      />
+      <div className="page-body stack">
+        <div className="row between wrap">
+          <div className="tabs">
+            {[['all', '全部'], ['favorites', '收藏'], ['local', '本机导入']].map(([value, label]) => (
+              <LiquidChoice key={value} selected={filter === value} onClick={() => setFilter(value)}>{label}</LiquidChoice>
+            ))}
+          </div>
+          <SearchField value={search} onChange={setSearch} placeholder="搜索角色、设定或标签" />
+        </div>
+
+        <FileDrop extensions={['png', 'json']} onFile={importFile} label="导入 PNG / JSON 角色卡，或拖入此处" />
+        <ResourceError error={error} loading={loading} count={items.length} />
+        {!activePersona && (
+          <p className="field-hint">
+            {defaultProfile.loading ? '正在读取默认人设…' : defaultProfile.error ? '默认人设未读取，启动 AstrBot 后刷新可确认应用状态。' : '默认配置尚未绑定人设。'}
+          </p>
+        )}
+
+        <div className="character-grid role-grid">
+          {filtered.map(entry => {
+            const data = cardData(entry);
+            const name = entry.name || string(data.name, '未命名角色');
+            const desc = entry.description || string(data.description) || string(data.personality);
+            const tags = (entry.tags ?? array(data.tags).map(t => string(t))).filter(Boolean).slice(0, 3);
+            const active = !!activePersona && (activePersona === name || activePersona === string(data.name));
+            const isWhale = /鲸|whale|鱼鱼/iu.test(name);
+
+            return (
+              <LiquidPanel className="role-card" key={entry.id}>
+                <div className="role-head">
+                  <button
+                    className={`role-avatar ${isWhale ? '' : avatarTone(String(entry.id))}`}
+                    aria-label={`预览 ${name}`}
+                    onClick={() => { setSelected(structuredClone(entry)); setTab('设定'); setEditing(false); }}
+                  >
+                    {isWhale ? <img src="/whale_girl.png" alt={name} /> : monogram(name)}
+                  </button>
+                  <div className="tavern-title-col">
+                    <h3 title={name}>{name}</h3>
+                    <span className="tavern-source">{active ? '当前默认人设' : String(entry.source ?? '内置精选')}</span>
+                  </div>
+                  <button
+                    className={`icon-button ${entry.favorite ? 'primary-text' : ''}`}
+                    aria-label={`${entry.favorite ? '取消收藏' : '收藏'} ${name}`}
+                    disabled={!!busy}
+                    onClick={() => void run('保存收藏', async () => {
+                      const result = await api.studio_save_tavern_card({ ...entry, favorite: !entry.favorite });
+                      setItems(old => old.map(x => x.id === result.id ? result : x));
+                    })}
+                  >
+                    <Heart size={15} fill={entry.favorite ? 'currentColor' : 'none'} />
+                  </button>
+                </div>
+
+                <p className="role-description">{desc || '暂无角色简介，点击查看完整设定。'}</p>
+
+                <div className="row wrap" style={{ gap: 6 }}>
+                  {tags.map((tag, j) => <span key={`${tag}-${j}`} className="badge">{tag}</span>)}
+                  {active && <span className="badge blue"><Check size={10} />已应用</span>}
+                </div>
+
+                <div className="tavern-footer">
+                  <button className="text-button" onClick={() => { setSelected(structuredClone(entry)); setTab('设定'); setEditing(false); }}>
+                    查看与编辑
+                  </button>
+                  <LiquidOutlinedButton
+                    small
+                    disabled={!!busy}
+                    onClick={() => void run('应用人设', async () => {
+                      await api.studio_apply_persona(String(entry.id));
+                      setPersona(name);
+                      await defaultProfile.reload();
+                    }, '已应用到 AstrBot 默认人设')}
+                  >
+                    <Sparkles size={12} />{active ? '已启用' : '应用'}
+                  </LiquidOutlinedButton>
+                </div>
+              </LiquidPanel>
+            );
+          })}
+        </div>
+        {!loading && !error && !filtered.length && <Empty title="没有匹配的角色" description="换个关键词，或导入自己的角色卡。" />}
+      </div>
+
+      <LiquidModal open={!!selected} title={selected?.name || string(d.name, '角色卡')} onClose={() => { setSelected(null); setEditing(false); }} wide>
+        {selected && (
+          <>
+            <div className="row between">
+              <small className="muted">{String(selected.source ?? '本机角色卡')} · 修改会保存到本机仓库</small>
+              <button className="text-button" onClick={() => setEditing(!editing)}><Pencil size={13} />{editing ? '预览' : '编辑'}</button>
+            </div>
+            <div className="tabs" style={{ marginTop: 12 }}>
+              {['设定', '开场', '世界书', '原始 JSON'].map(t => (
+                <LiquidChoice key={t} selected={tab === t} onClick={() => { setTab(t); if (t === '原始 JSON') setAdvanced(JSON.stringify(selected.card, null, 2)); }}>{t}</LiquidChoice>
+              ))}
+            </div>
+            <div className="character-editor stack">
+              {tab === '设定' ? (
+                editing ? (
+                  <>
+                    {[['name', '角色名称'], ['description', '人物设定'], ['personality', '性格'], ['scenario', '场景'], ['system_prompt', '系统指令'], ['mes_example', '示例对话']].map(([key, label]) => (
+                      <Field key={key} label={label} value={string(d[key])} onChange={value => update(key, value)} multiline={key !== 'name'} rows={key === 'description' ? 5 : 3} />
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    {[['description', '人物设定'], ['personality', '性格'], ['scenario', '场景'], ['system_prompt', '系统指令'], ['mes_example', '示例对话']].map(([key, label]) =>
+                      string(d[key]) ? <section key={key}><h3>{label}</h3><p className="character-detail">{string(d[key])}</p></section> : null
+                    )}
+                  </>
+                )
+              ) : tab === '开场' ? (
+                <>
+                  <label className="field">
+                    <span className="field-label">应用与导出时使用的开场</span>
+                    <select value={selected.selected_greeting ?? 0} onChange={e => setSelected({ ...selected, selected_greeting: Number(e.target.value) })}>
+                      {greetings.map((_, i) => <option key={i} value={i}>{i === 0 ? '原始开场' : `备用开场 ${i}`}</option>)}
+                    </select>
+                  </label>
+                  {greetings.map((greeting, i) => (
+                    <div key={i}>
+                      {editing ? (
+                        <Field
+                          label={i === 0 ? '原始开场' : `备用开场 ${i}`}
+                          value={greeting}
+                          onChange={value => {
+                            if (i === 0) update('first_mes', value);
+                            else { const alt = array(d.alternate_greetings); alt[i - 1] = value; update('alternate_greetings', alt); }
+                          }}
+                          multiline
+                          rows={3}
+                        />
+                      ) : (
+                        <><h3>{i === 0 ? '原始开场' : `备用开场 ${i}`}</h3><p className="character-detail">{greeting || '未设置'}</p></>
+                      )}
+                    </div>
+                  ))}
+                  {editing && <button className="text-button" onClick={() => update('alternate_greetings', [...array(d.alternate_greetings), ''])}>添加备用开场</button>}
+                  <p className="field-hint">选择备用开场只影响应用与导出的副本，原始开场会保留。</p>
+                </>
+              ) : tab === '世界书' ? (
+                <>
+                  {array(object(d.character_book).entries).length ? (
+                    array(object(d.character_book).entries).map((entry, i) => {
+                      const e = object(entry);
+                      return (
+                        <section key={i}>
+                          <div className="row">
+                            <BookOpen size={14} />
+                            <h3>{array(e.keys).map(x => string(x)).join('、') || `条目 ${i + 1}`}</h3>
+                            <span className="badge">{e.enabled === false ? '未启用' : '启用'}</span>
+                          </div>
+                          <p className="character-detail">{string(e.content)}</p>
+                        </section>
+                      );
+                    })
+                  ) : (
+                    <Empty title="没有附带世界书" description="可在原始 JSON 中编辑 character_book，所有未知字段会保留。" />
+                  )}
+                </>
+              ) : (
+                <>
+                  <Field label="完整角色卡 JSON" value={advanced} onChange={setAdvanced} multiline rows={18} />
+                  {advancedError && <p className="error-text">{advancedError}</p>}
+                  <button
+                    className="text-button"
+                    onClick={() => {
+                      try {
+                        const raw: unknown = JSON.parse(advanced);
+                        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('角色卡必须是 JSON 对象');
+                        setSelected({ ...selected, card: raw as Record<string, unknown> });
+                        setAdvancedError('');
+                        notify('JSON 已载入编辑器，保存后生效');
+                      } catch (e) { setAdvancedError(String(e)); }
+                    }}
+                  >
+                    载入 JSON 修改
+                  </button>
+                </>
+              )}
+            </div>
+            <div className="modal-actions">
+              <button className="icon-button error-text" aria-label="删除或隐藏角色卡" onClick={() => setRemove(selected)}><Trash2 size={15} /></button>
+              <LiquidOutlinedButton disabled={!!busy} onClick={() => void exportCard(selected)}><Download size={14} />导出 V2 JSON</LiquidOutlinedButton>
+              <LiquidOutlinedButton disabled={!!busy} onClick={() => void run('保存角色卡', async () => { const saved = await save(editedEntry(selected)); setEditing(false); setSelected(saved); }, '角色卡已保存')}><Save size={14} />保存修改</LiquidOutlinedButton>
+              <LiquidButton disabled={!!busy} onClick={() => void run('保存并应用角色卡', async () => { const saved = await save(editedEntry(selected)); await api.studio_apply_persona(String(saved.id)); setPersona(saved.name || string(cardData(saved).name)); await defaultProfile.reload(); setSelected(null); }, '已保存并应用人设')}><Check size={14} />保存并应用</LiquidButton>
+            </div>
+          </>
+        )}
+      </LiquidModal>
+
+      <LiquidModal open={!!remove} title="移除角色卡" onClose={() => setRemove(null)}>
+        <p className="muted">将移除「{remove?.name}」。内置卡会从仓库隐藏，本机导入卡会删除；已创建的 AstrBot 人设仍可单独管理。</p>
+        <div className="modal-actions">
+          <LiquidOutlinedButton onClick={() => setRemove(null)}>取消</LiquidOutlinedButton>
+          <LiquidButton danger disabled={!!busy} onClick={() => void run('移除角色卡', async () => { await api.studio_delete_tavern_card(String(remove?.id)); setSelected(null); setRemove(null); await reload(); }, '角色卡已移除')}>移除角色卡</LiquidButton>
+        </div>
+      </LiquidModal>
+    </div>
+  );
 }

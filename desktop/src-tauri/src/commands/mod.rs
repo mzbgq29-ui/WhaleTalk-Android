@@ -8,17 +8,21 @@ pub mod backup;
 pub mod chat;
 pub mod config;
 pub mod diagnostics;
+pub mod fish;
 pub mod runtime;
 pub mod studio;
 pub mod system;
+pub mod tavern;
 
 pub use backup::*;
 pub use chat::*;
 pub use config::*;
 pub use diagnostics::*;
+pub use fish::*;
 pub use runtime::*;
 pub use studio::*;
 pub use system::*;
+pub use tavern::*;
 
 pub(crate) fn safe_error(error: impl std::fmt::Display) -> String {
     whaletalk_core::redactor::redact(&error.to_string())
@@ -41,11 +45,7 @@ pub(crate) fn open_managed_path<R: tauri::Runtime>(
     _app: tauri::AppHandle<R>,
     path: std::path::PathBuf,
 ) -> Result<(), String> {
-    crate::paths::validate_absolute(&path).map_err(safe_error)?;
-    if !path.is_dir() {
-        return Err("数据目录不存在".into());
-    }
-    Ok(())
+    system::open_directory(&path)
 }
 
 #[cfg(test)]

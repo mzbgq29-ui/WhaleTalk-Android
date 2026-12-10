@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 pub mod commands;
+pub mod credentials;
 pub mod diagnostics;
 pub mod engines;
 pub mod error;
 pub mod events;
 pub mod paths;
+pub mod prefs;
 pub mod process_win;
 pub mod state;
 pub mod studio_api;
@@ -15,25 +17,21 @@ pub mod window_fx;
 
 use error::Result;
 use state::AppState;
-use std::path::PathBuf;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 pub fn build() -> Result<tauri::Builder<tauri::Wry>> {
-    let resource_dir = std::env::current_exe()
-        .ok()
-        .and_then(|path| {
-            path.parent().map(PathBuf::from).map(|parent| {
-                if parent.join("manifest.json").is_file() {
-                    parent
-                } else if parent.join("resources/manifest.json").is_file() {
-                    parent.join("resources")
-                } else {
-                    parent
-                }
-            })
-        })
-        .unwrap_or_else(|| PathBuf::from("."));
-    let paths = paths::AppPaths::detect(&resource_dir.join("WhaleTalk.exe"), resource_dir.clone())?;
+    let executable = std::env::current_exe()?;
+    let directory = executable
+        .parent()
+        .ok_or_else(|| error::HostError::InvalidPath(executable.clone()))?;
+    let resource_dir = if !directory.join("manifest.json").is_file()
+        && directory.join("resources/manifest.json").is_file()
+    {
+        directory.join("resources")
+    } else {
+        directory.to_path_buf()
+    };
+    let paths = paths::AppPaths::detect(&executable, resource_dir)?;
     let state = tauri::async_runtime::block_on(AppState::new(paths))?;
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -62,6 +60,17 @@ pub fn build() -> Result<tauri::Builder<tauri::Wry>> {
             commands::chat_delete_session,
             commands::chat_send,
             commands::chat_cancel,
+            commands::studio_bot_request,
+            commands::studio_bot_upload,
+            commands::studio_bot_login,
+            commands::studio_bot_initial_credentials,
+            commands::studio_bot_reset_credentials,
+            commands::studio_snowluma_request,
+            commands::studio_tavern_library,
+            commands::studio_save_tavern_card,
+            commands::studio_delete_tavern_card,
+            commands::studio_fish_letters_list,
+            commands::studio_fish_discover,
             commands::studio_builtin_personas,
             commands::studio_import_character,
             commands::studio_preview_character,
@@ -71,9 +80,18 @@ pub fn build() -> Result<tauri::Builder<tauri::Wry>> {
             commands::studio_list_knowledge,
             commands::studio_list_tasks,
             commands::studio_usage,
+            commands::backup_export,
+            commands::backup_list_snapshots,
+            commands::backup_create_snapshot,
             commands::backup_preview,
             commands::backup_import,
             commands::backup_verify,
+            commands::system_get_prefs,
+            commands::system_set_prefs,
+            commands::system_autostart_get,
+            commands::system_autostart_set,
+            commands::system_open_folder,
+            commands::system_open_external,
             commands::system_log_tail,
             commands::system_storage,
             commands::system_open_path,
@@ -104,14 +122,31 @@ pub fn build() -> Result<tauri::Builder<tauri::Wry>> {
                 }
             });
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window_fx::apply_mica(&window, false);
+                let prefs = prefs::DesktopPrefs::load(&app.state::<AppState>().paths)?;
+                window_fx::apply_prefs(&window, &prefs)?;
             }
             Ok(())
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+                let state = window.state::<AppState>();
+                let prefs = prefs::DesktopPrefs::load(&state.paths).unwrap_or_default();
+                if prefs.minimize_to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+            if let WindowEvent::ThemeChanged(theme) = event {
+                let state = window.state::<AppState>();
+                let Ok(prefs) = prefs::DesktopPrefs::load(&state.paths) else {
+                    return;
+                };
+                if prefs.theme != "system" || !prefs.glass {
+                    return;
+                }
+                if let Some(webview) = window.app_handle().get_webview_window("main") {
+                    let _ = window_fx::apply_mica(&webview, *theme == tauri::Theme::Dark);
+                }
             }
         });
     Ok(builder)

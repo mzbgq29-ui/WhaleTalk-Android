@@ -16,7 +16,9 @@ pub fn install(app: &AppHandle, _events: EventBus) -> tauri::Result<()> {
     let menu = MenuBuilder::new(app)
         .items(&[&open, &status, &start, &stop, &data, &quit])
         .build()?;
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
     TrayIconBuilder::with_id("main-tray")
+        .icon(icon)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .tooltip("鲸语 · WhaleTalk")
@@ -62,12 +64,4 @@ pub fn install(app: &AppHandle, _events: EventBus) -> tauri::Result<()> {
         })
         .build(app)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn tray_actions_are_explicitly_named() {
-        assert_eq!("quit", "quit");
-    }
 }

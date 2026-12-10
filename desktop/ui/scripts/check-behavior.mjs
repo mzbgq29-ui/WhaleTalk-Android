@@ -1,0 +1,25 @@
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
+import ts from 'typescript';
+const base=new URL('../src/',import.meta.url);
+function module(path,dependencies={}){const code=ts.transpileModule(fs.readFileSync(new URL(path,base),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;const exports={};vm.runInNewContext(code,{exports,require:name=>{assert(name in dependencies,`Missing dependency ${name}`);return dependencies[name];},crypto:webcrypto,URL,URLSearchParams,structuredClone});return exports;}
+const config=module('api/config.ts'),updates=module('api/configUpdates.ts',{'./config':config});
+const input={...config.defaultModel,owner:'100001',key:'synthetic-test-key',friends:'100002',groups:'123456789'};
+const original=config.buildConfig({},input);original.kb_names=['book'];original.agent_runner.config.persona={persona_id:'real-live-persona'};original.agent_runner.config.misc.extra='retained';original.extra={keep:true};
+const changed=updates.applyModelFields(original,{...input,model:'new-model'});
+assert.equal(changed.provider.find(x=>x.id==='bigfish-chat').model,'new-model');
+assert.equal(changed.agent_runner.config.persona.persona_id,'real-live-persona');assert.equal(changed.agent_runner.config.misc.extra,'retained');assert.deepEqual(changed.kb_names,['book']);assert.deepEqual(changed.extra,{keep:true});
+const rules=updates.applyRuleFields(original,{...input,options:{...input.options,groupMemberIdentity:false}});
+assert.equal(rules.provider_settings.identifier,false);assert.deepEqual(rules.agent_runner,original.agent_runner);assert.deepEqual(rules.provider,original.provider);assert.deepEqual(rules.provider_sources,original.provider_sources);
+const calls=[];let fail=false;
+const api={studio_bot_request:async(method,path,payload)=>{calls.push({method,path,payload});if(path.includes('model_list')){if(fail)throw new Error('synthetic upstream failure');return {models:['z','a']};}if(path.includes('check_one'))return {status:'available'};return null;}};
+const models=module('api/models.ts',{'./bridge':{api},'./config':config});
+assert.deepEqual(Array.from(await models.discoverModels(input.endpoint,input.key,'')),['a','z']);assert.equal(calls[0].path,'/api/config/provider/new');assert.equal(calls.at(-1).path,'/api/config/provider/delete');assert.equal(calls[0].payload.id,calls.at(-1).payload.id);
+fail=true;await assert.rejects(()=>models.discoverModels(input.endpoint,input.key,''),/synthetic upstream failure/);assert.equal(calls.at(-1).path,'/api/config/provider/delete','Temporary provider must also be removed after an upstream failure');
+const mock=module('api/mockBot.ts',{'./config':config});
+mock.mockBotRequest('POST','/api/v1/mcp/servers',{name:'test',config:{active:false}},original);mock.mockBotRequest('PATCH','/api/v1/mcp/servers/enabled',{server_name:'test',enabled:true},original);assert.equal(mock.mockBotRequest('GET','/api/v1/mcp/servers',undefined,original).servers[0].active,true);
+mock.mockBotRequest('POST','/api/session/batch-update-service',{umos:['qq:FriendMessage:100001'],session_enabled:false},original);assert.equal(mock.mockBotRequest('GET','/api/session/list-all-with-status',undefined,original).sessions[0].session_enabled,false);
+mock.mockBotRequest('PUT','/api/v1/config-routes/exact-umo',{config_id:'independent-profile'},original);assert.equal(mock.mockBotRequest('GET','/api/v1/config-routes',undefined,original).routing['exact-umo'],'independent-profile');
+console.log('PASS: live profile preservation, rule isolation, native model testing cleanup, MCP/session state and exact configuration routes.');

@@ -2,7 +2,6 @@ use super::{safe_error, validate_identifier};
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fs;
 use tauri::State;
 use whaletalk_core::config_sync::{preview_onebot_sync, ConfigDiffPreview};
 use whaletalk_core::files::atomic_write;
@@ -48,8 +47,8 @@ fn config_path(state: &AppState) -> std::path::PathBuf {
 #[tauri::command]
 pub fn config_read(state: State<'_, AppState>) -> Result<ConfigDocument, String> {
     let path = config_path(&state);
-    let value = if path.is_file() {
-        serde_json::from_slice(&fs::read(path).map_err(safe_error)?).map_err(safe_error)?
+    let value = if path.try_exists().map_err(safe_error)? {
+        crate::prefs::read_json(&path).map_err(safe_error)?
     } else {
         Value::Object(serde_json::Map::new())
     };
@@ -74,7 +73,8 @@ pub fn config_preview_onebot(
     state: State<'_, AppState>,
 ) -> Result<ConfigDiffPreview, String> {
     let target = state.paths.persistent("snowluma").join("config");
-    preview_onebot_sync(&document.value, &target, true)
+    let prefs = crate::prefs::DesktopPrefs::load(&state.paths).map_err(safe_error)?;
+    preview_onebot_sync(&document.value, &target, prefs.status_command_enabled)
         .map(|plan| plan.preview)
         .map_err(safe_error)
 }

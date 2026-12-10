@@ -40,7 +40,7 @@ export interface CharacterPreview { personaId: string; opening: string | null; p
 export interface BackupRequest { archive: string; destination: string; kind: 'portable' | 'shared' }
 export interface BackupEntry { name: string; kind: 'file' | 'directory' | 'symlink'; bytes: number; sha256: string; executable: boolean; target: string }
 export interface BackupManifest {
-  schema: number; format: string; id: string; createdAt: number; versions: Record<string, string>;
+  schema: 1 | 2; format: 'whaletalk-shared-v1' | 'bigfish-portable-v2'; id: string; createdAt: number; versions: Record<string, string>;
   scopes: string[]; qqSessionsIncluded: boolean; cachesExcluded?: boolean; automatic?: boolean; entries: BackupEntry[];
 }
 export interface LogTail { service: string; lines: number; text: string }
@@ -48,10 +48,42 @@ export interface StorageStats { root: string; portable: boolean; runtimeBytes: n
 export interface UpdateResult { current: string; available: boolean; release: { tag_name: string; name: string; html_url: string; body: string } | null }
 export interface ChatEvent { session: string; data?: Json; error?: string; done?: boolean; cancelled?: boolean }
 export interface LogEvent { service: string; stream?: string; text: string }
-export interface EventMap { 'runtime:state': RuntimeSnapshot; 'chat:event': ChatEvent; 'log:line': LogEvent; 'runtime:log': LogEvent; 'runtime:recovery': { service: string; success: boolean; attempt: number } }
+export interface EventMap { 'system:prefs': DesktopPrefs; 'runtime:state': RuntimeSnapshot; 'chat:event': ChatEvent; 'log:line': LogEvent; 'runtime:log': LogEvent; 'runtime:recovery': { service: string; success: boolean; attempt: number } }
 
 /** serde_json::Value endpoints deliberately stay Json; adapters validate their envelopes. */
+export interface DesktopPrefs {
+  theme: 'system' | 'light' | 'dark'; glass: boolean; minimize_to_tray: boolean;
+  status_command_enabled: boolean; version_lock_enabled: boolean; companion_memory_enabled: boolean;
+  companion_group_chat_enabled: boolean; segmented_reply_enabled: boolean; group_speaker_identity_enabled: boolean;
+}
+export interface TavernEntry { id?: string; name?: string; card: Record<string, unknown>; favorite?: boolean; selected_greeting?: number; source?: string; description?: string; tags?: string[]; [metadata: string]: unknown }
+export interface FishLetter { schema: 1 | 2; id: string; owner: string; platform: 'bilibili' | 'douyin'; contentType?: 'video' | 'hot_topic'; contentId?: string; videoId?: string; topicId?: string; url: string; title: string; author: string; body: string; createdAtMs: number; thumbnail: boolean; thumbnailPath?: string; visual: string; delivery: string }
+export interface WorkbenchStatus { id: string; state: string; letterOwner?: string; updatedAtMs: number }
+export interface BackupExport { path: string; bytes: number; manifest: BackupManifest }
+export interface Snapshot { path: string; id: string; createdAt: number; bytes: number; automatic: boolean; manifest: BackupManifest }
+export interface Credentials { username: string; password: string; change_pwd_hint: true }
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 export interface CommandMap {
+  studio_bot_request: [{method: HttpMethod; path: string; payload?: Json | null}, Json];
+  studio_bot_upload: [{path: string; filePath: string; fieldName?: string | null; extraFields?: Record<string,string> | null}, Json];
+  studio_bot_login: [{username: string; password: string; code?: string | null}, {authenticated: true; change_pwd_hint: boolean; password_upgrade_required: boolean}];
+  studio_bot_initial_credentials: [undefined, Credentials];
+  studio_bot_reset_credentials: [undefined, Credentials];
+  studio_snowluma_request: [{method: HttpMethod; path: string; payload?: Json | null}, Json];
+  studio_tavern_library: [undefined, {schema: 1; items: TavernEntry[]}];
+  studio_save_tavern_card: [{card: TavernEntry | Record<string, unknown>}, TavernEntry];
+  studio_delete_tavern_card: [{id: string}, void];
+  studio_fish_letters_list: [undefined, {owner: string; items: FishLetter[]; status: WorkbenchStatus | null}];
+  studio_fish_discover: [{platform: 'bilibili' | 'douyin'}, {owner: string; platform: string; items: Json[]; history: string[]}];
+  backup_export: [{kind: 'portable' | 'shared'; destination: string}, BackupExport];
+  backup_list_snapshots: [undefined, {items: Snapshot[]; rejected: {path: string; error: string}[]; retention: 5}];
+  backup_create_snapshot: [undefined, BackupExport];
+  system_get_prefs: [undefined, DesktopPrefs];
+  system_set_prefs: [{prefs: DesktopPrefs}, DesktopPrefs];
+  system_autostart_get: [undefined, boolean];
+  system_autostart_set: [{enabled: boolean}, boolean];
+  system_open_folder: [{path: string}, string];
+  system_open_external: [{url: string}, void];
   runtime_snapshot: [undefined, RuntimeSnapshot];
   runtime_prepare: [undefined, RuntimeSnapshot];
   runtime_start: [undefined, RuntimeActionResult];
@@ -97,5 +129,5 @@ export interface CharacterData {
   tags?: string[];
 }
 export interface TavernItem { id: string; name: string; description: string; tags: string[]; source: string; license: string; sourceUrl?: string; card: { spec?: string; spec_version?: string; data: CharacterData } }
-export interface Session { id: string; title: string; updated: string }
+export interface Session { id: string; title: string; updated: string; preview?: string; profile?: string; persona?: string; umo?: string }
 export interface Message { id: string; role: 'user' | 'assistant'; content: string; stopped?: boolean }

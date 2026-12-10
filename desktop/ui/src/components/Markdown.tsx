@@ -1,11 +1,14 @@
 import { Fragment, type ReactNode } from 'react';
+import { api } from '../api/bridge';
+import { useApp } from '../state/AppContext';
 import { CopyButton } from './ui';
+function ExternalLink({url,children}:{url:string;children:ReactNode}){const {run}=useApp();return <a href={url} onClick={e=>{e.preventDefault();void run('打开链接',()=>api.system_open_external(url));}}>{children}</a>;}
 function inline(text: string): ReactNode[] {
   return text.split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^\s)]+\))/gu).map((part, i) => {
     if (part.startsWith('**') && part.endsWith('**')) return <strong key={i}>{part.slice(2, -2)}</strong>;
     if (part.startsWith('`') && part.endsWith('`')) return <code key={i}>{part.slice(1, -1)}</code>;
     const link = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/u.exec(part);
-    if (link) return <a key={i} href={link[2]} target="_blank" rel="noreferrer">{link[1]}</a>;
+    if (link) return <ExternalLink key={i} url={link[2]}>{link[1]}</ExternalLink>;
     return part;
   });
 }

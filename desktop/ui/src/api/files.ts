@@ -39,12 +39,13 @@ export async function readCharacter(file: File): Promise<TavernItem> {
   const root = raw as Record<string, unknown>, data = (root.data ?? root) as Record<string, unknown>;
   if (typeof data.name !== 'string' || !data.name.trim() || data.name.length > 120) throw new Error('角色卡缺少有效名称');
   const normalized: CharacterData = {
+    ...data,
     name: data.name, description: typeof data.description === 'string' ? data.description : '', personality: typeof data.personality === 'string' ? data.personality : '', scenario: typeof data.scenario === 'string' ? data.scenario : '', first_mes: typeof data.first_mes === 'string' ? data.first_mes : '',
     system_prompt: typeof data.system_prompt === 'string' ? data.system_prompt : '', mes_example: typeof data.mes_example === 'string' ? data.mes_example : '',
     alternate_greetings: Array.isArray(data.alternate_greetings) ? data.alternate_greetings.filter((s): s is string => typeof s === 'string') : [],
-    character_book: data.character_book && typeof data.character_book === 'object' ? { entries: Array.isArray((data.character_book as Record<string, unknown>).entries) ? ((data.character_book as { entries: Record<string, unknown>[] }).entries).map(e => ({ keys: Array.isArray(e.keys) ? e.keys.filter((k): k is string => typeof k === 'string') : [], content: typeof e.content === 'string' ? e.content : '', enabled: e.enabled !== false })) : [] } : undefined,
+    character_book: data.character_book && typeof data.character_book === 'object' ? data.character_book as CharacterData['character_book'] : undefined,
   };
-  return { id: `import-${crypto.randomUUID()}`, name: normalized.name, description: normalized.description.slice(0, 160), source: file.name, license: '用户导入', tags: ['导入'], card: { spec: 'chara_card_v2', spec_version: '2.0', data: normalized } };
+  return { id: `import-${crypto.randomUUID()}`, name: normalized.name, description: normalized.description.slice(0, 160), source: file.name, license: '用户导入', tags: ['导入'], card: { ...root, spec: typeof root.spec==='string'?root.spec:'chara_card_v2', spec_version: typeof root.spec_version==='string'?root.spec_version:'2.0', data: normalized } };
 }
 let library: Promise<TavernItem[]> | undefined;
 export function loadLibrary(): Promise<TavernItem[]> {

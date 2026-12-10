@@ -15,6 +15,7 @@ pub struct AppState {
     pub api: StudioApi,
     pub chats: Mutex<HashMap<String, CancellationToken>>,
     pub exiting: AtomicBool,
+    pub mutations: Mutex<()>,
 }
 
 impl AppState {
@@ -22,7 +23,7 @@ impl AppState {
         paths.initialize()?;
         let events = EventBus::default();
         let supervisor = Supervisor::with_events(paths.clone(), events.clone())?;
-        let api = StudioApi::new()?;
+        let api = StudioApi::new()?.with_paths(paths.clone());
         api.set_origin(StudioService::AstrBot, "http://127.0.0.1:6185")
             .await?;
         api.set_origin(StudioService::SnowLuma, "http://127.0.0.1:5099")
@@ -34,6 +35,7 @@ impl AppState {
             api,
             chats: Mutex::new(HashMap::new()),
             exiting: AtomicBool::new(false),
+            mutations: Mutex::new(()),
         })
     }
 }
