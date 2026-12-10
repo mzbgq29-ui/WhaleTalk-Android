@@ -103,11 +103,13 @@ jobs:
           $code = $LASTEXITCODE
           $out | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) {
-            $files = cargo fmt --all -- --check --files-with-diff 2>&1
+            $files = @(cargo fmt --all -- --check --files-with-diff 2>&1)
             $summary = ($files -join ', ')
             Write-Host "::error title=rustfmt-files::$summary"
-            $out | Where-Object { $_ -match '^(Diff in |[+-])' } | Select-Object -First 40 | ForEach-Object {
-              $msg = ($_ -replace '%','%25' -replace "`r",'' -replace "`n",'%0A')
+            $chunks = ($out -join "`n") -split "(?=Diff in )" | Where-Object { $_.Trim() -ne '' } | Select-Object -First 8
+            foreach ($chunk in $chunks) {
+              $msg = ($chunk.Trim() -replace '%','%25' -replace "`r",'' -replace "`n",'%0A')
+              if ($msg.Length -gt 3500) { $msg = $msg.Substring(0, 3500) }
               Write-Host "::error title=rustfmt::$msg"
             }
             exit $code

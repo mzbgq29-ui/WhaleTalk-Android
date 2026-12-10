@@ -236,7 +236,10 @@ impl StudioApi {
     ) -> Result<Value> {
         api_method(method.as_str())?;
         let url = self.url(service, path).await?;
-        if matches!(path.split('?').next(), Some("/api/auth/login" | "/api/login")) {
+        if matches!(
+            path.split('?').next(),
+            Some("/api/auth/login" | "/api/login")
+        ) {
             return Err(HostError::message("请使用本机管理账号登录命令"));
         }
         if body

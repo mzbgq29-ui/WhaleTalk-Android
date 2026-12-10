@@ -308,7 +308,10 @@ mod tests {
         export(&paths, &destination, BackupKind::Shared, false).unwrap();
         let target = paths.manager().join("verified");
         backup::read(&destination, &target, &versions()).unwrap();
-        assert_eq!(fs::read(target.join("home/.config/QQ/session")).unwrap(), b"actual-session");
+        assert_eq!(
+            fs::read(target.join("home/.config/QQ/session")).unwrap(),
+            b"actual-session"
+        );
         assert!(!target.join("qq-home").exists());
     }
 }

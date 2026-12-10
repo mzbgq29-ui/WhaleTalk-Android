@@ -11,8 +11,8 @@ use std::sync::Arc;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio::task::JoinHandle;
 use whaletalk_core::policy::{
-    HealthState, MaintenanceState, ProcessState, QqState, RestartDecision, RestartPolicy, ServiceId,
-    ServiceStatus,
+    HealthState, MaintenanceState, ProcessState, QqState, RestartDecision, RestartPolicy,
+    ServiceId, ServiceStatus,
 };
 
 #[derive(Debug, Clone, Serialize)]

@@ -244,13 +244,16 @@ pub fn system_autostart_set(enabled: bool, app: AppHandle) -> Result<bool, Strin
         #[cfg(windows)]
         {
             // Arguments use CreateProcessW; never decode reg.exe's localized output.
-            let result = registration.output().map_err(safe_error).and_then(|output| {
-                if output.status.success() {
-                    Ok(())
-                } else {
-                    Err("写入 Windows 开机自启注册表失败".to_owned())
-                }
-            });
+            let result = registration
+                .output()
+                .map_err(safe_error)
+                .and_then(|output| {
+                    if output.status.success() {
+                        Ok(())
+                    } else {
+                        Err("写入 Windows 开机自启注册表失败".to_owned())
+                    }
+                });
             if let Err(error) = result {
                 let _ = autostart.disable();
                 return Err(error);
@@ -344,7 +347,9 @@ fn launch_system_target(target: &std::ffi::OsStr) -> Result<(), String> {
     #[cfg(not(windows))]
     let mut command = std::process::Command::new("xdg-open");
     let mut child = command.arg(target).spawn().map_err(safe_error)?;
-    std::thread::spawn(move || { let _ = child.wait(); });
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     Ok(())
 }
 
@@ -362,7 +367,9 @@ pub(crate) fn external_url(raw: &str) -> Result<reqwest::Url, String> {
     if !url.username().is_empty() || url.password().is_some() {
         return Err("外部链接不能包含账号密码".into());
     }
-    let host = url.host_str().ok_or_else(|| "外部链接缺少主机".to_owned())?;
+    let host = url
+        .host_str()
+        .ok_or_else(|| "外部链接缺少主机".to_owned())?;
     if url.scheme() == "http" && host == "127.0.0.1" {
         return Ok(url);
     }
@@ -399,9 +406,16 @@ fn public_host(host: &str) -> bool {
         };
     }
     host.contains('.')
-        && !["localhost", "local", "internal", "test", "invalid", "example"]
-            .iter()
-            .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
+        && ![
+            "localhost",
+            "local",
+            "internal",
+            "test",
+            "invalid",
+            "example",
+        ]
+        .iter()
+        .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
 }
 
 #[cfg(test)]
