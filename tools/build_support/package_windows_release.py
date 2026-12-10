@@ -29,8 +29,8 @@ def release_version(root=ROOT, release_tag=""):
             or any(v != version for v in (cargo["workspace"]["package"]["version"],
                                          ui["version"], lock["version"]))):
         raise ValueError("Windows Cargo, Tauri, UI and runtime lock versions must agree")
-    if release_tag and release_tag != f"v{version}":
-        raise ValueError(f"release_tag must be v{version} for this checkout")
+    if release_tag and release_tag not in (f"v{version}", f"windows-v{version}"):
+        raise ValueError(f"release_tag must be v{version} or windows-v{version} for this checkout")
     return version
 
 

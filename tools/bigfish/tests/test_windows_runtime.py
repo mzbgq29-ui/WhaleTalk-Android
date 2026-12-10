@@ -636,7 +636,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(config["bundle"]["windows"]["nsis"]["installMode"], "currentUser")
 
     def test_release_triggers_modes_and_exact_artifact_names(self):
-        self.assertIn("tags: ['v*']", self.release)
+        self.assertIn("tags: ['v*', 'windows-v*']", self.release)
         for name in ("checkout_ref", "release_tag", "runtime_lock_url", "runtime_lock_sha256"):
             self.assertRegex(self.release, rf"{name}:\n(?:.*\n){{0,5}}\s+default: ''")
         self.assertRegex(self.release, r"runtime_mode:.*\n(?:.*\n){0,4}\s+default: bootstrap")
@@ -727,6 +727,7 @@ class PackageTests(unittest.TestCase):
 
     def test_release_tag_and_version_agreement(self):
         self.assertEqual(packager.release_version(release_tag=f"v{self.version}"), self.version)
+        self.assertEqual(packager.release_version(release_tag=f"windows-v{self.version}"), self.version)
         with self.assertRaisesRegex(ValueError, "release_tag"):
             packager.release_version(release_tag="v0.0.0")
         with mock.patch.object(builder, "load_lock", return_value={"version": "0.0.0"}):
