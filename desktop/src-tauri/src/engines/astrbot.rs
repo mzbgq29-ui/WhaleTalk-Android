@@ -123,7 +123,9 @@ impl AstrBotEngine {
             "manager/launch_astrbot_win.py",
         ] {
             if !self.paths.resources.join(relative).is_file() {
-                return Err(HostError::message(format!("运行层共享资源缺失：{relative}")));
+                return Err(HostError::message(format!(
+                    "运行层共享资源缺失：{relative}"
+                )));
             }
         }
         Ok(())
@@ -184,7 +186,10 @@ impl AstrBotEngine {
     }
 
     fn seed_plugins(&self) -> Result<()> {
-        let source = self.paths.resources.join("runtime/astrbot-data-seed/plugins");
+        let source = self
+            .paths
+            .resources
+            .join("runtime/astrbot-data-seed/plugins");
         if !source.is_dir() {
             return Ok(());
         }
@@ -397,7 +402,10 @@ fn adapt_workbench(directory: &Path, paths: &AppPaths) -> Result<()> {
         )
         .replace(
             "CONFIG = Path(\"/persistent/astrbot/data/cmd_config.json\")",
-            &format!("CONFIG = Path({})", json!(config_path.display().to_string())),
+            &format!(
+                "CONFIG = Path({})",
+                json!(config_path.display().to_string())
+            ),
         )
         .replace(
             "Tasks(MANAGER / \"workbench\")",
