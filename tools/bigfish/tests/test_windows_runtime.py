@@ -643,9 +643,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("options: [bootstrap, bundled]", self.release)
         self.assertIn('RUNTIME_LOCK_URL: ${{ inputs.runtime_lock_url }}', self.release)
         self.assertIn('RUNTIME_LOCK_SHA256: ${{ inputs.runtime_lock_sha256 }}', self.release)
-        self.assertIn('tauri build --ci --bundles nsis', self.release)
+        self.assertIn('tauri build --bundles nsis', self.release)
         self.assertIn('--config ../target/windows-release.conf.json -- --locked', self.release)
-        self.assertIn('--binary desktop/target/release/WhaleTalk.exe', self.release)
+        self.assertIn('--binary desktop/target/release/whaletalk-desktop.exe', self.release)
         self.assertIn('WhaleTalk-Windows-${{ steps.prepare.outputs.version }}-x64-setup.exe', self.release)
         self.assertIn('WhaleTalk-Windows-${{ steps.prepare.outputs.version }}-x64-portable.zip', self.release)
         self.assertIn('WhaleTalk-Windows-${{ steps.prepare.outputs.version }}-SHA256.txt', self.release)
@@ -740,9 +740,8 @@ class PackageTests(unittest.TestCase):
             packager.prepare(self.runtime, config, "bundled")
         build.assert_called_once_with(self.runtime, mode="bundled", lock_path=builder.DEFAULT_LOCK)
         value = json.loads(config.read_text(encoding="utf-8"))
-        self.assertEqual(value["mainBinaryName"], "WhaleTalk")
-        self.assertEqual(value["bundle"]["resources"], {self.runtime.resolve().as_posix(): "./"})
-        self.assertEqual(value["bundle"]["windows"]["webviewInstallMode"]["type"], "offlineInstaller")
+        self.assertEqual(value["bundle"]["resources"], {f"{self.runtime.resolve().as_posix()}/*": ""})
+        self.assertEqual(value["bundle"]["windows"]["webviewInstallMode"]["type"], "downloadBootstrapper")
 
     def test_bundled_pending_pins_never_fall_back_to_bootstrap(self):
         config = self.root / "not-published.json"

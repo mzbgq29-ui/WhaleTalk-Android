@@ -66,11 +66,10 @@ def prepare(runtime, config, mode, *, release_tag="", lock_url="", lock_sha256="
     # This is the immutable resource root AppPaths expects in both distributions.
     config.parent.mkdir(parents=True, exist_ok=True)
     merged = json.loads((ROOT / "desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
-    merged["mainBinaryName"] = "WhaleTalk"
-    merged.setdefault("bundle", {})["resources"] = {runtime.resolve().as_posix(): "./"}
+    merged.setdefault("bundle", {})["resources"] = {f"{runtime.resolve().as_posix()}/*": ""}
     merged["bundle"]["windows"] = {
         **merged["bundle"].get("windows", {}),
-        "webviewInstallMode": {"type": "offlineInstaller", "silent": True},
+        "webviewInstallMode": {"type": "downloadBootstrapper", "silent": True},
     }
     config.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if output := os.environ.get("GITHUB_OUTPUT"):
