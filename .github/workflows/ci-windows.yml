@@ -70,7 +70,7 @@ jobs:
       - name: Check Rust warnings
         working-directory: desktop
         run: |
-          $out = cargo clippy --locked --workspace --all-targets --message-format=short -- -D warnings 2>&1
+          $out = cargo clippy --locked --workspace --all-targets -- -D warnings 2>&1
           $code = $LASTEXITCODE
           $out | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) {

@@ -162,7 +162,9 @@ impl AstrBotEngine {
 
     fn sync_workbench_owner(&self) -> Result<()> {
         let config = read_json(&self.config_path())?;
-        let owner = config["admins_id"].as_array().and_then(|values| values.first());
+        let owner = config["admins_id"]
+            .as_array()
+            .and_then(|values| values.first());
         if let Some(owner) = owner {
             let path = self.paths.persistent("manager").join("bigfish-setup.json");
             let mut setup = if path.try_exists()? {

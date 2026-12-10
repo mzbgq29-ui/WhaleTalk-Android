@@ -244,16 +244,13 @@ pub fn system_autostart_set(enabled: bool, app: AppHandle) -> Result<bool, Strin
         #[cfg(windows)]
         {
             // Arguments use CreateProcessW; never decode reg.exe's localized output.
-            let result = registration
-                .output()
-                .map_err(safe_error)
-                .and_then(|output| {
-                    if output.status.success() {
-                        Ok(())
-                    } else {
-                        Err("写入 Windows 开机自启注册表失败".to_owned())
-                    }
-                });
+            let result = registration.output().map_err(safe_error).and_then(|output| {
+                if output.status.success() {
+                    Ok(())
+                } else {
+                    Err("写入 Windows 开机自启注册表失败".to_owned())
+                }
+            });
             if let Err(error) = result {
                 let _ = autostart.disable();
                 return Err(error);

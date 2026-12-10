@@ -183,7 +183,10 @@ impl DesktopPrefs {
 }
 
 pub fn read_json(path: &Path) -> Result<Value> {
-    Ok(serde_json::from_slice(&read_bounded(path, 16 * 1024 * 1024)?)?)
+    Ok(serde_json::from_slice(&read_bounded(
+        path,
+        16 * 1024 * 1024,
+    )?)?)
 }
 
 pub fn write_json(path: &Path, value: &Value) -> Result<()> {

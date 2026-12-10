@@ -12,7 +12,14 @@ pub async fn manage(paths: &AppPaths, action: &str) -> Result<Value> {
     validate_absolute(&paths.root)?;
     let mut command = tokio::process::Command::new(python);
     command
-        .args(["-I", "-B", "-X", "utf8", "-c", include_str!("credentials.py")])
+        .args([
+            "-I",
+            "-B",
+            "-X",
+            "utf8",
+            "-c",
+            include_str!("credentials.py"),
+        ])
         .arg(&paths.root)
         .arg(action)
         .kill_on_drop(true);

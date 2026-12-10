@@ -23,7 +23,8 @@ pub fn apply_mica(_window: &tauri::WebviewWindow, _dark: bool) -> Result<()> {
 pub fn clear(window: &tauri::WebviewWindow) -> Result<()> {
     let mica = window_vibrancy::clear_mica(window);
     let acrylic = window_vibrancy::clear_acrylic(window);
-    mica.or(acrylic).map_err(|e| HostError::message(e.to_string()))
+    mica.or(acrylic)
+        .map_err(|e| HostError::message(e.to_string()))
 }
 #[cfg(not(windows))]
 pub fn clear(_window: &tauri::WebviewWindow) -> Result<()> {

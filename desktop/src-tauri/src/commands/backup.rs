@@ -219,9 +219,8 @@ fn snapshots(paths: &AppPaths) -> HostResult<Value> {
             if path.extension().and_then(|ext| ext.to_str()) != Some("zip") {
                 continue;
             }
-            let manifest = validate_absolute(&path).and_then(|()| {
-                backup::peek_manifest(&path, &versions()).map_err(HostError::from)
-            });
+            let manifest = validate_absolute(&path)
+                .and_then(|()| backup::peek_manifest(&path, &versions()).map_err(HostError::from));
             match manifest {
                 Ok(manifest) => items.push(json!({
                     "path": path.display().to_string(), "id": manifest.id,

@@ -171,10 +171,7 @@ impl StudioApi {
         self.login_internal(username, password, code).await
     }
     async fn login_internal(&self, username: &str, password: &str, code: &str) -> Result<Value> {
-        if username.is_empty()
-            || username.len() > 256
-            || password.len() > 8192
-            || code.len() > 256
+        if username.is_empty() || username.len() > 256 || password.len() > 8192 || code.len() > 256
         {
             return Err(HostError::message("账号、密码或验证码长度无效"));
         }
@@ -189,9 +186,8 @@ impl StudioApi {
             .await
             .map_err(|_| HostError::NotReady("登录失败，请检查账号、密码与验证码".into()))?;
         let data = &value["data"];
-        let password_upgrade_required = data["password_upgrade_required"]
-            .as_bool()
-            .unwrap_or(false);
+        let password_upgrade_required =
+            data["password_upgrade_required"].as_bool().unwrap_or(false);
         let token = data["token"]
             .as_str()
             .ok_or_else(|| HostError::NotReady("AstrBot 未返回登录凭据".into()))?;

@@ -155,7 +155,11 @@ pub async fn studio_apply_persona(id: String, state: State<'_, AppState>) -> Res
     if !config["agent_runner"].is_object() {
         config["agent_runner"] = json!({"runner_type": "local", "config": {}});
     }
-    if config["agent_runner"]["runner_type"].as_str().unwrap_or("local") != "local" {
+    if config["agent_runner"]["runner_type"]
+        .as_str()
+        .unwrap_or("local")
+        != "local"
+    {
         return Err("请先在引擎设置中选择本机模型执行方式".into());
     }
     if !config["agent_runner"]["config"].is_object() {
