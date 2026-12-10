@@ -123,9 +123,7 @@ impl AstrBotEngine {
             "manager/launch_astrbot_win.py",
         ] {
             if !self.paths.resources.join(relative).is_file() {
-                return Err(HostError::message(format!(
-                    "运行层共享资源缺失：{relative}"
-                )));
+                return Err(HostError::message(format!("运行层共享资源缺失：{relative}")));
             }
         }
         Ok(())

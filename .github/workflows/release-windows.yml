@@ -181,4 +181,5 @@ jobs:
           $prefix = "desktop/target/windows-dist/WhaleTalk-Windows-$env:VERSION"
           gh release upload "$env:RELEASE_TAG" --repo "$env:GH_REPO" "$prefix-x64-setup.exe" "$prefix-x64-portable.zip" "$prefix-SHA256.txt" --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # Existing Android release title/notes/assets are preserved.
+          if ($env:RELEASE_TAG -like 'windows-v*') { gh release edit "$env:RELEASE_TAG" --repo "$env:GH_REPO" --draft=false --title "鲸语 $env:VERSION · Windows x64" --notes-file "$notes"; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          # Existing Android release title/notes/assets are preserved for shared v* tags.

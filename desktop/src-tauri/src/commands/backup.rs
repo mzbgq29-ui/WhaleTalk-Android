@@ -298,20 +298,17 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let paths = AppPaths::for_testing(root.path().to_path_buf());
         paths.initialize().unwrap();
+        fs::write(paths.persistent("astrbot").join("data/account.json"), b"{}").unwrap();
         fs::write(
-            paths.persistent("astrbot").join("data/account.json"),
-            b"{}",
+            paths.persistent("qq-home").join("session"),
+            b"actual-session",
         )
         .unwrap();
-        fs::write(paths.persistent("qq-home").join("session"), b"actual-session").unwrap();
         let destination = paths.backups().join("test.zip");
         export(&paths, &destination, BackupKind::Shared, false).unwrap();
         let target = paths.manager().join("verified");
         backup::read(&destination, &target, &versions()).unwrap();
-        assert_eq!(
-            fs::read(target.join("home/.config/QQ/session")).unwrap(),
-            b"actual-session"
-        );
+        assert_eq!(fs::read(target.join("home/.config/QQ/session")).unwrap(), b"actual-session");
         assert!(!target.join("qq-home").exists());
     }
 }

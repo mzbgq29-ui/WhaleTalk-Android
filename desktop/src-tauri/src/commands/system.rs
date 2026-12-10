@@ -344,9 +344,7 @@ fn launch_system_target(target: &std::ffi::OsStr) -> Result<(), String> {
     #[cfg(not(windows))]
     let mut command = std::process::Command::new("xdg-open");
     let mut child = command.arg(target).spawn().map_err(safe_error)?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
+    std::thread::spawn(move || { let _ = child.wait(); });
     Ok(())
 }
 

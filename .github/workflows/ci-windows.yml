@@ -98,6 +98,7 @@ jobs:
       - name: Check Rust formatting
         working-directory: desktop
         run: |
+          $env:CARGO_TERM_COLOR = 'never'
           $out = cargo fmt --all -- --check 2>&1
           $code = $LASTEXITCODE
           $out | ForEach-Object { Write-Host $_ }
@@ -105,7 +106,7 @@ jobs:
             $files = cargo fmt --all -- --check --files-with-diff 2>&1
             $summary = ($files -join ', ')
             Write-Host "::error title=rustfmt-files::$summary"
-            $out | Select-Object -First 30 | ForEach-Object {
+            $out | Where-Object { $_ -match '^(Diff in |[+-])' } | Select-Object -First 40 | ForEach-Object {
               $msg = ($_ -replace '%','%25' -replace "`r",'' -replace "`n",'%0A')
               Write-Host "::error title=rustfmt::$msg"
             }

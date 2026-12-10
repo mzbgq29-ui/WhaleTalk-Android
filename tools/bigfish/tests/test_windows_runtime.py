@@ -660,7 +660,12 @@ class WorkflowTests(unittest.TestCase):
         for command in ("gh release view", "gh release create", "gh release upload", "--clobber"):
             self.assertIn(command, self.release)
         self.assertGreaterEqual(self.release.count("gh release view"), 2)
-        self.assertNotIn("gh release edit", self.release)
+        edit_lines = [line.strip() for line in self.release.splitlines() if "gh release edit" in line]
+        self.assertEqual(len(edit_lines), 1)
+        self.assertTrue(edit_lines[0].startswith("if ($env:RELEASE_TAG -like 'windows-v*') { gh release edit "))
+        self.assertIn('--draft=false --title "鲸语 $env:VERSION · Windows x64" --notes-file "$notes"', edit_lines[0])
+        self.assertTrue(edit_lines[0].endswith('if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }'))
+        self.assertGreater(self.release.index(edit_lines[0]), self.release.index("gh release upload"))
         self.assertNotIn("gh release delete", self.release)
 
 

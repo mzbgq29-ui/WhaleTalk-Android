@@ -60,15 +60,11 @@ impl Supervisor {
     pub async fn stopped_guard(&self) -> Result<OwnedMutexGuard<()>> {
         let guard = self.config_guard().await;
         if self.desired.load(Ordering::SeqCst) {
-            return Err(HostError::NotReady(
-                "请先停止全部服务，再操作备份或本机凭据".into(),
-            ));
+            return Err(HostError::NotReady("请先停止全部服务，再操作备份或本机凭据".into()));
         }
         for service in [ServiceId::AstrBot, ServiceId::SnowLuma, ServiceId::Qq] {
             if self.processes.is_running(service).await {
-                return Err(HostError::NotReady(
-                    "请先停止全部服务，再操作备份或本机凭据".into(),
-                ));
+                return Err(HostError::NotReady("请先停止全部服务，再操作备份或本机凭据".into()));
             }
         }
         Ok(guard)

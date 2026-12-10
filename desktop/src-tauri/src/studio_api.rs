@@ -695,9 +695,7 @@ mod tests {
     }
     #[test]
     fn sse_memory_is_bounded() {
-        assert!(SseDecoder::default()
-            .push(&vec![b'x'; MAX_SSE_LINE + 1])
-            .is_err());
+        assert!(SseDecoder::default().push(&vec![b'x'; MAX_SSE_LINE + 1]).is_err());
     }
 
     #[tokio::test]
@@ -705,12 +703,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let api = StudioApi::new().unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
-        api.set_origin(StudioService::AstrBot, &origin)
-            .await
-            .unwrap();
-        api.set_token(StudioService::AstrBot, "old-token")
-            .await
-            .unwrap();
+        api.set_origin(StudioService::AstrBot, &origin).await.unwrap();
+        api.set_token(StudioService::AstrBot, "old-token").await.unwrap();
         let server_api = api.clone();
         let server = tokio::spawn(async move {
             for attempt in 0..2 {
