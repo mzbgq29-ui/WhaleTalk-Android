@@ -23,6 +23,8 @@ internal object BigFishConfig {
                 .put("type", "openai_chat_completion").put("provider_type", "chat_completion").put("enable", true)
                 .put("timeout", 90).put("proxy", "").put("custom_headers", JSONObject())
                 .also { upsert(document, "provider_sources", SOURCE, it) }
+            source.put("provider", "openai").put("type", "openai_chat_completion")
+                .put("provider_type", "chat_completion").put("enable", true)
             if (source.optJSONArray("key")?.optString(0) != input.key) source.put("key", JSONArray().put(input.key))
             source.put("api_base", input.endpoint)
             val customHeaders = JSONObject()
@@ -33,7 +35,11 @@ internal object BigFishConfig {
         val provider = find(document, "provider", MODEL) ?: JSONObject().put("id", MODEL).put("provider_source_id", SOURCE)
             .put("type", "openai_chat_completion").put("provider_type", "chat_completion").put("enable", true)
             .put("model", input.model).also { upsert(document, "provider", MODEL, it) }
-        if (!preferencesOnly) provider.put("model", input.model)
+        if (!preferencesOnly) {
+            listOf("api_base", "key", "custom_headers").forEach(provider::remove)
+            provider.put("provider_source_id", SOURCE).put("type", "openai_chat_completion")
+                .put("provider_type", "chat_completion").put("enable", true).put("model", input.model)
+        }
         val extra = provider.optJSONObject("custom_extra_body") ?: JSONObject().also { provider.put("custom_extra_body", it) }
         val options = input.options
         val modern = BigFishModelPresets.completionTokenLimit(provider.optString("model", input.model))

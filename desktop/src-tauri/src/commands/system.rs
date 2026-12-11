@@ -86,9 +86,40 @@ pub fn system_get_prefs(state: State<'_, AppState>) -> Result<DesktopPrefs, Stri
     DesktopPrefs::load(&state.paths).map_err(safe_error)
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct PreferenceSync {
+    live_companions: bool,
+    companion_files: bool,
+    onebot_files: bool,
+}
+
+fn preference_sync(
+    previous: &DesktopPrefs,
+    prefs: &DesktopPrefs,
+    running: bool,
+    deferred: bool,
+) -> PreferenceSync {
+    // Live profile writes persist all config, which would erase deferred disk edits.
+    // Apply the same policy to rollback so a window error cannot trigger those writes.
+    if deferred {
+        return PreferenceSync::default();
+    }
+    let companions = prefs.companion_memory_enabled != previous.companion_memory_enabled
+        || prefs.companion_group_chat_enabled != previous.companion_group_chat_enabled
+        || prefs.segmented_reply_enabled != previous.segmented_reply_enabled
+        || prefs.group_speaker_identity_enabled != previous.group_speaker_identity_enabled;
+    PreferenceSync {
+        live_companions: companions && running,
+        companion_files: companions,
+        onebot_files: prefs.status_command_enabled != previous.status_command_enabled
+            || prefs.version_lock_enabled != previous.version_lock_enabled,
+    }
+}
+
 #[tauri::command]
 pub async fn system_set_prefs(
     prefs: DesktopPrefs,
+    defer_application: Option<bool>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<DesktopPrefs, String> {
@@ -96,33 +127,30 @@ pub async fn system_set_prefs(
     let _lifecycle = state.supervisor.config_guard().await;
     prefs.validate().map_err(safe_error)?;
     let previous = DesktopPrefs::load(&state.paths).map_err(safe_error)?;
-    let companion_changed = prefs.companion_memory_enabled != previous.companion_memory_enabled
-        || prefs.companion_group_chat_enabled != previous.companion_group_chat_enabled
-        || prefs.segmented_reply_enabled != previous.segmented_reply_enabled
-        || prefs.group_speaker_identity_enabled != previous.group_speaker_identity_enabled;
-    let running = state
-        .supervisor
-        .astrbot()
-        .status()
-        .await
-        .map_err(safe_error)?
-        .running;
-    if companion_changed && running {
+    let deferred = defer_application.unwrap_or(false);
+    let running = !deferred
+        && state
+            .supervisor
+            .astrbot()
+            .status()
+            .await
+            .map_err(safe_error)?
+            .running;
+    let sync = preference_sync(&previous, &prefs, running, deferred);
+    if sync.live_companions {
         sync_live_companions(&prefs, &state).await?;
     }
     if let Err(error) = prefs.save(&state.paths) {
-        if companion_changed && running {
+        if sync.live_companions {
             sync_live_companions(&previous, &state).await?;
         }
         return Err(safe_error(error));
     }
     let result = (|| {
-        if companion_changed {
+        if sync.companion_files {
             prefs.sync_files(&state.paths)?;
         }
-        if prefs.status_command_enabled != previous.status_command_enabled
-            || prefs.version_lock_enabled != previous.version_lock_enabled
-        {
+        if sync.onebot_files {
             state.supervisor.snowluma().sync_config()?;
         }
         if let Some(window) = app.get_webview_window("main") {
@@ -133,16 +161,18 @@ pub async fn system_set_prefs(
     if let Err(error) = result {
         let rollback = (|| {
             previous.save(&state.paths)?;
-            if companion_changed {
+            if sync.companion_files {
                 previous.sync_files(&state.paths)?;
             }
-            state.supervisor.snowluma().sync_config()?;
+            if sync.onebot_files {
+                state.supervisor.snowluma().sync_config()?;
+            }
             if let Some(window) = app.get_webview_window("main") {
                 crate::window_fx::apply_prefs(&window, &previous)?;
             }
             Ok::<(), crate::error::HostError>(())
         })();
-        if companion_changed && running {
+        if sync.live_companions {
             sync_live_companions(&previous, &state).await?;
         }
         rollback.map_err(safe_error)?;
@@ -421,6 +451,48 @@ fn public_host(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deferred_preferences_skip_all_config_sync_for_running_and_stopped_engines() {
+        let previous = DesktopPrefs::default();
+        for companions in [false, true] {
+            for onebot in [false, true] {
+                let prefs = DesktopPrefs {
+                    group_speaker_identity_enabled: !companions,
+                    status_command_enabled: !onebot,
+                    ..previous.clone()
+                };
+                for running in [false, true] {
+                    for deferred in [false, true] {
+                        assert_eq!(
+                            preference_sync(&previous, &prefs, running, deferred),
+                            PreferenceSync {
+                                live_companions: !deferred && running && companions,
+                                companion_files: !deferred && companions,
+                                onebot_files: !deferred && onebot,
+                            },
+                            "comp={companions}, onebot={onebot}, run={running}, defer={deferred}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn appearance_preferences_do_not_sync_astrbot_or_onebot_configuration() {
+        let previous = DesktopPrefs::default();
+        let prefs = DesktopPrefs {
+            theme: "dark".into(),
+            glass: false,
+            minimize_to_tray: false,
+            ..previous.clone()
+        };
+        assert_eq!(
+            preference_sync(&previous, &prefs, true, false),
+            PreferenceSync::default()
+        );
+    }
 
     #[test]
     fn log_tail_limits_are_bounded() {

@@ -30,7 +30,7 @@ export const api = {
   studio_fish_letters_list: () => command('studio_fish_letters_list'), studio_fish_discover: (platform: 'bilibili' | 'douyin') => command('studio_fish_discover', {platform}),
   backup_export: (kind: 'portable' | 'shared', destination: string) => command('backup_export', {kind, destination}),
   backup_list_snapshots: () => command('backup_list_snapshots'), backup_create_snapshot: () => command('backup_create_snapshot'),
-  system_get_prefs: () => command('system_get_prefs'), system_set_prefs: (prefs: CommandMap['system_set_prefs'][0]['prefs']) => command('system_set_prefs', {prefs}),
+  system_get_prefs: () => command('system_get_prefs'), system_set_prefs: (prefs: CommandMap['system_set_prefs'][0]['prefs'], deferApplication = false) => command('system_set_prefs', {prefs, deferApplication}),
   system_autostart_get: () => command('system_autostart_get'), system_autostart_set: (enabled: boolean) => command('system_autostart_set', {enabled}),
   system_open_folder: (path: string) => command('system_open_folder', {path}), system_open_external: (url: string) => command('system_open_external', {url}),
   runtime_snapshot: () => command('runtime_snapshot'), runtime_prepare: () => command('runtime_prepare'),

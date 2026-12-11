@@ -24,7 +24,7 @@ export function LiquidTitleBar({ onCommand, onToggleSidebar }: { onCommand?: () 
       <div className="brand" data-tauri-drag-region>
         <img src="/whale_girl.png" alt="鲸鱼娘" draggable={false} />
         <strong data-tauri-drag-region>鲸语</strong>
-        <span className="version-mark" data-tauri-drag-region>v1.9.7</span>
+        <span className="version-mark" data-tauri-drag-region>v1.9.8</span>
         <span className="brand-separator" />
         <button className="icon-button sidebar-toggle" aria-label="折叠或展开侧栏" title="折叠侧栏 · Ctrl+B" onClick={onToggleSidebar}>
           <PanelLeft size={15} />

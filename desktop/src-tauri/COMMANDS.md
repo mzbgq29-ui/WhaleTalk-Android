@@ -24,7 +24,7 @@ Tauri `invoke` 的顶层参数使用 **camelCase**；JSON 文档内部字段保�
 | `backup_list_snapshots` | `{}` | `{items: Snapshot[], rejected: {path:string,error:string}[], retention: 5}` |
 | `backup_create_snapshot` | `{}` | `BackupExport`；共享格式，自动保留最近 5 份有效快照 |
 | `system_get_prefs` | `{}` | `DesktopPrefs` |
-| `system_set_prefs` | `{prefs: DesktopPrefs}` | 保存并应用后的 `DesktopPrefs`；发出 `system:prefs` 事件 |
+| `system_set_prefs` | `{prefs: DesktopPrefs, deferApplication?: boolean}` | 保存后的 `DesktopPrefs`；发出 `system:prefs` 事件。`deferApplication` 默认 false；true 时运行配置留待下次启动同步，窗口外观仍立即更新 |
 | `system_autostart_get` | `{}` | boolean：实际系统开机自启注册状态 |
 | `system_autostart_set` | `{enabled: boolean}` | boolean：修改后重新查询的系统自启状态 |
 | `system_open_folder` | `{path: string}` | 实际交给 Explorer 的绝对目录路径 |

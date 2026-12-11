@@ -7,10 +7,11 @@ async function withTestProvider<T>(endpoint:string,model:string,key:string,heade
  const id=`whaletalk-test-${crypto.randomUUID()}`;
  const config:JsonObject=provider?{...provider,id,enable:true}:{id,enable:true,type:'openai_chat_completion',provider:'openai',provider_type:'chat_completion',api_base:normalizedEndpoint(endpoint),model:model||'model-discovery',key:[key],custom_headers:Object.fromEntries(parseHeaders(headers)),timeout:35};
  if(!provider&&!key)throw new Error('请先填写此服务商的 API Key');
- let result:T|undefined,failure:unknown;
- try{await api.studio_bot_request('POST','/api/config/provider/new',config);result=await task(id);}catch(error){failure=error;}
- try{await api.studio_bot_request('POST','/api/config/provider/delete',{id});}catch{throw new Error(`临时测试模型 ${id} 未能清理，请在模型库删除后重试`);}
- if(failure)throw failure;return result as T;
+ let result:T|undefined,failure:unknown,failed=false;
+ try{await api.studio_bot_request('POST','/api/config/provider/new',config);result=await task(id);}catch(error){failure=error;failed=true;}
+ // Creation can persist a provider before returning an error, so always try cleanup.
+ try{await api.studio_bot_request('POST','/api/config/provider/delete',{id});}catch{const cleanup=`临时测试模型 ${id} 未能清理，请在模型库删除后重试`;throw new Error(failed?`${failure instanceof Error?failure.message:String(failure)}；${cleanup}`:cleanup);}
+ if(failed)throw failure;return result as T;
 }
 export async function discoverModels(endpoint:string,key:string,headers:string,provider?:JsonObject):Promise<string[]>{
  return withTestProvider(endpoint,'',key,headers,async id=>{const value=await api.studio_bot_request('GET',`/api/config/provider/model_list?${new URLSearchParams({provider_id:id})}`);const models=array(object(value).models??value);return models.map(v=>typeof v==='string'?v:string(object(v).id)).filter(Boolean).sort();},provider);

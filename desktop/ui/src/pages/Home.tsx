@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Activity, ArrowRight, Check, ChevronRight, Cloud, Cpu, Gauge, HeartPulse, KeyRound, Layers, Play, RefreshCw, RotateCcw, ScrollText, ShieldCheck, Square, Wifi } from 'lucide-react';
 import { api } from '../api/bridge';
-import { object, readModel } from '../api/config';
+import { hasConfiguredChatModel, object, readModel } from '../api/config';
 import type { Json, ServiceId } from '../api/types';
 import { bot } from '../components/Resource';
 import { LiquidPanel } from '../components/glass/LiquidPanel';
@@ -17,8 +17,9 @@ const serviceNames: Record<ServiceId, string> = {
 };
 
 export function Home() {
-  const { runtime: r, config, busy, run, refresh, navigate, section, pending, setPending, reconnects, persona } = useApp();
+  const { runtime: r, config, busy, run, refresh, refreshConfig, navigate, section, pending, setPending, reconnects, persona } = useApp();
   const model = readModel(config.value);
+  const modelReady = hasConfiguredChatModel(config.value);
   const running = !!r?.astrbot.running;
   const online = r?.snowluma.qq === 'ONLINE';
   const [stats, setStats] = useState<Json>(null);
@@ -37,6 +38,20 @@ export function Home() {
   const start = () => run('启动运行服务', async () => { await api.runtime_start(); setPending(false); await refresh(); }, '运行服务已启动');
   const stop = () => run('停止运行服务', async () => { await api.runtime_stop(); await refresh(); }, '运行服务已停止');
   const restart = () => run('重启运行服务', async () => { await api.runtime_stop(); await api.runtime_start(); setPending(false); await refresh(); }, '运行服务已重启');
+  const restartService = (service: ServiceId) => run('重启组件', async () => {
+    await api.runtime_restart(service);
+    if (service === 'ASTRBOT') {
+      await refreshConfig();
+      if (pending) {
+        const latest = await api.config_read();
+        const onebot = await api.config_preview_onebot(latest);
+        const current = await api.runtime_snapshot();
+        if (current.snowluma.running && onebot.files.length > 0) await api.runtime_restart('SNOWLUMA');
+        setPending(false);
+      }
+    }
+    await refresh();
+  }, pending && service === 'ASTRBOT' ? '待生效配置已应用' : '组件已重启');
   const prepare = () => run('准备运行层', async () => { await api.runtime_prepare(); await refresh(); }, '运行层已准备完成');
   const health = () => run('检查连接', async () => {
     await api.runtime_health_once();
@@ -48,7 +63,7 @@ export function Home() {
 
   const steps = [
     { title: '准备运行层', desc: '校验内置 Python、AstrBot 与 SnowLuma 组件', done: !!r?.astrbot.prepared, action: prepare },
-    { title: '配置云端模型', desc: '填写接口地址、模型名称与主人 QQ', done: !!model.owner, action: () => navigate('settings', 'model') },
+    { title: '配置云端模型', desc: '填写接口地址、模型名称与主人 QQ', done: modelReady, action: () => navigate('settings', 'model') },
     { title: '登录托管 QQ', desc: '在独立 QQ 窗口扫码或完成安全验证', done: online, action: () => navigate('settings', 'qq') },
   ];
 
@@ -147,7 +162,6 @@ export function Home() {
   }
 
   const memory = object(object(stats).memory).process;
-  const modelReady = !!model.owner;
   const astrbotReady = !!r?.astrbot.ready;
 
   return (
@@ -330,7 +344,7 @@ export function Home() {
                       {details[s.id] && <details><summary>原始状态</summary><pre className="mono">{JSON.stringify(details[s.id], null, 2)}</pre></details>}
                     </td>
                     <td>
-                      <button className="text-button" disabled={!!busy} onClick={() => void run('重启组件', async () => { await api.runtime_restart(s.id); await refresh(); }, '组件已重启')}>重启</button>
+                      <button className="text-button" disabled={!!busy} onClick={() => void restartService(s.id)}>重启</button>
                     </td>
                   </tr>
                 ))}

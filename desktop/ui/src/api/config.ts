@@ -28,6 +28,19 @@ export function readModel(document: JsonObject): ModelConfigRequest {
       replyWithQuote: platform.reply_with_quote === true, replyWithMention: platform.reply_with_mention === true, vision: array(model.modalities).includes('image'), groupMemberIdentity: provider.identifier !== false },
   };
 }
+/** Configuration readiness, including the selected provider and its source. */
+export function hasConfiguredChatModel(document: JsonObject): boolean {
+  if (!string(array(document.admins_id)[0]).trim() || object(document.provider_settings).enable === false) return false;
+  const selected = object(object(object(document.agent_runner).config).model).provider_id;
+  return array(document.provider).map(object).some(model => {
+    if (model.enable !== true || !string(model.model).trim() || (selected && model.id !== selected)) return false;
+    const source = array(document.provider_sources).map(object).find(x => x.id === model.provider_source_id);
+    const merged = { ...source, ...model };
+    if (merged.provider_type !== 'chat_completion' && (merged.provider_type || merged.type !== 'openai_chat_completion')) return false;
+    if (!model.provider_source_id) return true;
+    return !!source && source.enable !== false;
+  });
+}
 export function parseIds(text: string): string[] {
   if (text.length > 4096) throw new Error('QQ 号或群号列表过长');
   const ids = [...new Set(text.trim().split(/[\s,，;；]+/u).filter(Boolean))];
@@ -75,25 +88,32 @@ export function evaluateRule(r: ReplyRuleRequest): ReplyRuleResult {
 export function buildConfig(original: JsonObject, input: ModelConfigRequest, preferencesOnly = false): JsonObject {
   const doc = structuredClone(original);
   const upsert = (key: string, id: string, patch: JsonObject) => {
-    const entries = array(doc[key]).map(object), existing = entries.find(x => x.id === id) ?? {};
-    doc[key] = [...entries.filter(x => x.id !== id), { ...existing, ...patch, id }];
+    const entries = array(doc[key]).map(object);
+    doc[key] = [...entries.filter(x => x.id !== id), { ...patch, id }];
   };
   doc.config_version ??= 5;
   if (!preferencesOnly) {
     const oldSource = array(doc.provider_sources).map(object).find(x => x.id === 'bigfish-source') ?? {};
-    upsert('provider_sources', 'bigfish-source', { provider: 'openai', type: 'openai_chat_completion', provider_type: 'chat_completion', enable: true, timeout: 90, proxy: '', ...oldSource, key: [input.key], api_base: input.endpoint.trim().replace(/\/$/u, '').replace(/\/chat\/completions$/u, ''), custom_headers: Object.fromEntries(input.customHeaders) });
+    upsert('provider_sources', 'bigfish-source', { timeout: 90, proxy: '', ...oldSource, provider: 'openai', type: 'openai_chat_completion', provider_type: 'chat_completion', enable: true, key: [input.key], api_base: input.endpoint.trim().replace(/\/$/u, '').replace(/\/chat\/completions$/u, ''), custom_headers: Object.fromEntries(input.customHeaders) });
     doc.admins_id = [input.owner.trim()];
   }
   const o = input.options, limits = o.mode === 'LIGHT' ? [8, 768, 4, 6] : o.mode === 'LONG' ? [24, 3072, 12, 20] : [16, 1536, 8, 12];
   const oldModel = array(doc.provider).map(object).find(x => x.id === 'bigfish-chat') ?? {};
+  // Provider fields override source fields in AstrBot; clear old model-library overrides.
+  const modelBase = { ...oldModel };
+  if (!preferencesOnly) for (const key of ['api_base', 'key', 'custom_headers']) delete modelBase[key];
   const body = { ...object(oldModel.custom_extra_body) };
   const modern = /^(o[1-9]|gpt-(?:[5-9]|[1-9][0-9]))(?:[.-]|$)/iu.test(input.model.split('/').at(-1) ?? '');
   delete body[modern ? 'max_tokens' : 'max_completion_tokens']; body[modern ? 'max_completion_tokens' : 'max_tokens'] = limits[1];
   if (new URL(input.endpoint).hostname.startsWith('dashscope')) body.enable_thinking = false;
   else if (body.enable_thinking === false) delete body.enable_thinking;
-  upsert('provider', 'bigfish-chat', { provider_source_id: 'bigfish-source', type: 'openai_chat_completion', provider_type: 'chat_completion', enable: true, ...oldModel, model: preferencesOnly ? oldModel.model ?? input.model : input.model, custom_extra_body: body, modalities: o.vision ? ['text', 'image'] : ['text'] });
+  const modelPatch = { ...modelBase, provider_source_id: 'bigfish-source', type: 'openai_chat_completion', provider_type: 'chat_completion', enable: preferencesOnly ? oldModel.enable ?? true : true, model: preferencesOnly ? oldModel.model ?? input.model : input.model, custom_extra_body: body, modalities: o.vision ? ['text', 'image'] : ['text'] };
+  upsert('provider', 'bigfish-chat', modelPatch);
   const bridge = array(doc.platform).map(object).find(p => p.type === 'aiocqhttp' && (p.id === 'qq' || p.id === 'napcat'));
-  if (!bridge) { const random = crypto.getRandomValues(new Uint8Array(32)); upsert('platform', 'qq', { type: 'aiocqhttp', enable: true, ws_reverse_host: '127.0.0.1', ws_reverse_port: 6199, ws_reverse_token: Array.from(random, x => x.toString(16).padStart(2, '0')).join('') }); }
+  if (!bridge) {
+    if (array(doc.platform).map(object).some(p => p.id === 'qq')) throw new Error('平台 ID qq 已被其他类型占用，请先在 WebUI 调整平台 ID');
+    const random = crypto.getRandomValues(new Uint8Array(32)); upsert('platform', 'qq', { type: 'aiocqhttp', enable: true, ws_reverse_host: '127.0.0.1', ws_reverse_port: 6199, ws_reverse_token: Array.from(random, x => x.toString(16).padStart(2, '0')).join('') });
+  }
   doc.wake_prefix = o.groupMentionOnly ? ['/'] : [o.wakeWord, '/'];
   const friends = [...new Set([...parseIds(input.friends), input.owner.trim()])].filter(Boolean);
   doc.platform_settings = { ...object(doc.platform_settings), enable_id_white_list: true, id_whitelist: [...friends.map(id => `${bridge?.id ?? 'qq'}:FriendMessage:${id}`), ...parseIds(input.groups)], wl_ignore_admin_on_friend: true, wl_ignore_admin_on_group: false, ignore_bot_self_message: true, friend_message_needs_wake_prefix: o.friendNeedsWake, ignore_at_all: true, reply_with_quote: o.replyWithQuote, reply_with_mention: o.replyWithMention, rate_limit: { time: 60, count: limits[3], strategy: 'discard' } };

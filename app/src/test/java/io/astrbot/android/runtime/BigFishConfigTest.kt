@@ -139,4 +139,30 @@ class BigFishConfigTest {
         val cleared = BigFishConfig.astrbot(configured, input, token, preferencesOnly = false, firstSetup = false)
         assertEquals(0, cleared.getJSONArray("provider_sources").getJSONObject(0).getJSONObject("custom_headers").length())
     }
+    @Test fun reEnablesDisabledPrimarySourceAndProviderWhenSavingModel() {
+        val original = BigFishConfig.astrbot(JSONObject(), input, token)
+        original.getJSONArray("provider_sources").getJSONObject(0).put("enable", false)
+        original.getJSONArray("provider").getJSONObject(0)
+            .put("enable", false)
+            .put("provider_source_id", "stale-source")
+            .put("api_base", "https://stale.example/v1")
+            .put("key", org.json.JSONArray().put("stale-key"))
+            .put("custom_headers", JSONObject().put("X-Stale", "1"))
+
+        val prefsOnly = BigFishConfig.astrbot(original, input, token, preferencesOnly = true, firstSetup = false)
+        assertFalse(prefsOnly.getJSONArray("provider_sources").getJSONObject(0).getBoolean("enable"))
+        val prefsProvider = prefsOnly.getJSONArray("provider").getJSONObject(0)
+        assertFalse(prefsProvider.getBoolean("enable"))
+        assertEquals("https://stale.example/v1", prefsProvider.getString("api_base"))
+
+        val saved = BigFishConfig.astrbot(original, input, token, preferencesOnly = false, firstSetup = false)
+        assertTrue(saved.getJSONArray("provider_sources").getJSONObject(0).getBoolean("enable"))
+        val provider = saved.getJSONArray("provider").getJSONObject(0)
+        assertTrue(provider.getBoolean("enable"))
+        assertEquals(BigFishConfig.SOURCE, provider.getString("provider_source_id"))
+        assertEquals("chat_completion", provider.getString("provider_type"))
+        assertFalse(provider.has("api_base"))
+        assertFalse(provider.has("key"))
+        assertFalse(provider.has("custom_headers"))
+    }
 }

@@ -79,7 +79,7 @@ export interface CommandMap {
   backup_list_snapshots: [undefined, {items: Snapshot[]; rejected: {path: string; error: string}[]; retention: 5}];
   backup_create_snapshot: [undefined, BackupExport];
   system_get_prefs: [undefined, DesktopPrefs];
-  system_set_prefs: [{prefs: DesktopPrefs}, DesktopPrefs];
+  system_set_prefs: [{prefs: DesktopPrefs; deferApplication?: boolean}, DesktopPrefs];
   system_autostart_get: [undefined, boolean];
   system_autostart_set: [{enabled: boolean}, boolean];
   system_open_folder: [{path: string}, string];

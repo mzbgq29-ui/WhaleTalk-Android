@@ -1,5 +1,19 @@
 # 更新记录
 
+## v1.9.8（鲸语 WhaleTalk）
+
+管理器版本 `1.9.8`，版本代码 `100910`，包名为 `dev.whaletalk.android`。同签名的 1.4.0～1.9.7 可直接覆盖升级；Windows x64 桌面端同步升级至 `1.9.8`。
+
+### 修复「测试连接能过，但发消息提示未找到可用对话模型」等双端模型配置问题
+
+- **修复 Windows 桌面端「立即应用」保存模型被 AstrBot 覆写清空**：
+  - 针对 AstrBot v4.29.3 的 `PUT /api/v1/config-profiles/default` 会以内存中旧的 `provider_sources`、`provider`、`platform` 覆盖入参并落盘的行为，桌面端新增统一配置热应用流程（`configApply.ts`），在引擎运行中按 `provider-sources → provider → bots(platform) → default profile` 顺序同步并实时加载进内存；OneBot 桥接变化时自动重启运行中的 SnowLuma 同步；
+  - 保护延迟/离线保存改动不被偏好同步或热写反写覆盖（Rust `system_set_prefs` 新增 `deferApplication`，单组件重启 AstrBot 后同步应用待生效配置并清除待生效标记）；
+  - 首页「云端模型 · 已配置」改为校验默认选中对话模型及其源均已启用，不再仅凭主人 QQ 误报已配置。
+- **修复双端主模型停用后无法通过「云端模型」页重新启用及旧模型级字段覆盖**：
+  - 安卓端 `BigFishConfig` 与桌面端 `buildConfig` 在非仅偏好更新保存主模型时，强制将 `bigfish-source` 与 `bigfish-chat` 恢复为 `enable = true` 及完整 `provider_source_id`/`type`/`provider_type`，并清除 `bigfish-chat` 上残留的模型级 `api_base`/`key`/`custom_headers` 覆盖字段；
+  - 安卓端「模型库 → 添加云端模型」默认用途由 `embedding` 对齐为 `chat_completion`（聊天），避免误建嵌入模型导致无可用对话模型。
+
 ## 未发布 · Windows PC 预览
 
 - 新增 Windows 10/11 x64 桌面端架构：Rust + Tauri v2 液态玻璃 UI，独立 `desktop/` Workspace，嵌入式 Python/AstrBot、SnowLuma Win64 与隔离托管官方 NTQQ。

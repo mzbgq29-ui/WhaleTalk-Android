@@ -71,7 +71,7 @@ import org.json.JSONObject
 
 @Composable private fun StudioProviderEditor(initial: JSONObject, dismiss: () -> Unit, save: (JSONObject) -> Unit) {
     var id by remember { mutableStateOf(initial.optString("id")) }
-    var role by remember { mutableStateOf(initial.optString("provider_type", "embedding")) }
+    var role by remember { mutableStateOf(initial.optString("provider_type", "chat_completion")) }
     var endpoint by remember { mutableStateOf(initial.optString("api_base", initial.optString("embedding_api_base", initial.optString("rerank_api_base", "https://api.siliconflow.cn/v1")))) }
     var model by remember { mutableStateOf(initial.optString("model", initial.optString("embedding_model", initial.optString("rerank_model")))) }
     var secret by remember { mutableStateOf("") }
