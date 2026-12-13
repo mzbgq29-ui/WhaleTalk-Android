@@ -438,7 +438,6 @@ def install_streams(chat, queue_mgr):
     queue_mgr.put_back_queue = put
 
 
-
 async def resolve_scope(context, event, profile):
     umo = event.unified_msg_origin
     acm = context.astrbot_config_mgr
@@ -701,4 +700,3 @@ def install(version):
     install_pipeline(PipelineScheduler, EventBus, WebChatMessageEvent, AiocqhttpMessageEvent, Plain, AtAll,
                      MessageChain, SessionServiceManager, journal, Diagnostics(), event_context)
     return "installed"
-
