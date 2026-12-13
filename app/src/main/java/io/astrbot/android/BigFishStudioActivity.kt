@@ -125,7 +125,7 @@ open class BigFishStudioActivity : ComponentActivity() {
                 onDismissRequest = vm::closeConfigPreview,
                 title = { Text("应用设置") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("改动：" + preview.changes.joinToString("、"))
                         Text(when {
                             preview.firstSetup -> "首次配置会启动 AstrBot。QQ 消息通道需要更新时，正在运行的 QQ 服务也会重启。"
@@ -150,10 +150,10 @@ open class BigFishStudioActivity : ComponentActivity() {
                 onDismissRequest = vm::closeVerificationFailure,
                 title = { Text("直连测试未通过") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(failure.reason)
                         Text(
-                            "直连测试由手机端直接发起，不会经过 AstrBot 插件。如果该服务依赖自定义请求头或 AstrBot 社区插件（如 OpenCode 请求头插件），可以先跳过测试并保存，再到聊天页验证。",
+                            "手机直连测试不会经过 AstrBot 插件。如果服务依赖插件，可以跳过测试并保存，再到聊天页验证。",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -169,6 +169,7 @@ open class BigFishStudioActivity : ComponentActivity() {
         }
         val dockVisible = root && !keyboard
         val dockInset = if (dockVisible) studioDockHeight() + 28.dp else 0.dp
+        var hiddenError by remember(state.error, state.completedOperation) { mutableStateOf(false) }
         val directoryState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         val qq = state.services.getValue(ServiceId.SNOWLUMA)
         val bot = state.services.getValue(ServiceId.ASTRBOT)
@@ -257,22 +258,29 @@ open class BigFishStudioActivity : ComponentActivity() {
                         .clipToBounds()
                         .imePadding(),
                 ) {
-                    (vm.error ?: state.error)?.let { text ->
+                    (vm.error ?: state.error?.takeUnless { hiddenError })?.let { text ->
+                        var details by remember(text) { mutableStateOf(false) }
                         Surface(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 12.dp),
-                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.errorContainer,
-                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
                         ) {
-                            Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    TextButton(onClick = { vm.go(StudioPage.LOGS) }) { Text("日志") }
-                                    TextButton(onClick = { diagnostics.launch("WhaleTalk-diagnostics.zip") }) { Text("导出诊断包") }
-                                    if (vm.error != null) TextButton(onClick = { vm.error = null }) { Text("关闭") }
-                                }
+                            Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(text, Modifier.weight(1f).clickable(role = Role.Button) { details = true },
+                                    maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                                TextButton({ details = true }) { Text("详情") }
+                                TextButton({ if (vm.error != null) vm.error = null else hiddenError = true }) { Text("关闭") }
                             }
                         }
+                        if (details) AlertDialog(onDismissRequest = { details = false }, title = { Text("操作未完成") },
+                            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                                Text(text)
+                                TextButton(onClick = { details = false; diagnostics.launch("WhaleTalk-diagnostics.zip") }) { Text("导出诊断包") }
+                            } },
+                            confirmButton = { TextButton({ details = false; vm.go(StudioPage.LOGS) }) { Text("查看日志") } },
+                            dismissButton = { TextButton({ details = false }) { Text("返回") } },
+                        )
                     }
                     vm.notice?.let {
                         Surface(
@@ -286,7 +294,7 @@ open class BigFishStudioActivity : ComponentActivity() {
                             ) {
                                 Text(
                                     it,
-                                    Modifier.weight(1f).padding(vertical = 6.dp),
+                                    Modifier.weight(1f).heightIn(max = 100.dp).verticalScroll(rememberScrollState()).padding(vertical = 6.dp),
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
@@ -294,7 +302,7 @@ open class BigFishStudioActivity : ComponentActivity() {
                             }
                         }
                     }
-                    if (vm.page == StudioPage.CHAT) StudioChat(vm, dockInset)
+                    if (vm.page == StudioPage.CHAT) StudioChat(vm, dockInset) { command("start", ServiceId.ASTRBOT) }
                     else if (vm.page == StudioPage.FISH_LETTERS) StudioFishLetters(dockInset)
                     else if (vm.page == StudioPage.PERSONA_LIBRARY) StudioPersonaLibrary(vm, dockInset)
                     else if (vm.page == StudioPage.ME || vm.page == StudioPage.TOOLS) {
@@ -371,7 +379,7 @@ open class BigFishStudioActivity : ComponentActivity() {
     val localReady = bot.ready && !needsSetup && !vm.pendingConfig
     val title = when {
         !vm.loaded -> "正在读取状态"
-        needsSetup -> "欢迎来到鲸语"
+        needsSetup -> if (state.componentsReady) "连接云端模型" else "欢迎来到鲸语"
         vm.pendingConfig -> "模型配置待应用"
         localReady -> when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
             in 5..10 -> "早上好"
@@ -380,14 +388,15 @@ open class BigFishStudioActivity : ComponentActivity() {
             else -> "晚上好"
         }
         bot.desiredRunning -> "正在连接引擎"
-        else -> "开始本机对话"
+        else -> if (vm.ownerSaved) "机器人已停止" else "开始本机对话"
     }
     val action = when {
         !vm.loaded -> "请稍候"
-        needsSetup -> "开始设置"
+        needsSetup -> if (state.componentsReady) "继续设置" else "开始设置"
         vm.pendingConfig -> "查看待应用配置"
         localReady -> if (vm.receivedChatReply || vm.messages.isNotEmpty()) "继续对话" else "试发第一句话"
         bot.desiredRunning -> "查看运行详情"
+        vm.ownerSaved && !running -> "启动机器人和 QQ"
         else -> "启动本机对话"
     }
     val colors = MaterialTheme.colorScheme
@@ -404,9 +413,10 @@ open class BigFishStudioActivity : ComponentActivity() {
                     Text(
                         when {
                             !vm.loaded -> "正在检查运行环境"
-                            needsSetup -> "准备环境，配置模型，就能开始聊天"
+                            needsSetup -> if (state.componentsReady) "运行环境已就绪" else "准备好环境和模型，就能聊天"
                             vm.pendingConfig -> "应用改动后再试聊"
                             localReady -> vm.model
+                            vm.ownerSaved -> vm.model
                             else -> "本机聊天无需登录 QQ"
                         },
                         maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -420,6 +430,7 @@ open class BigFishStudioActivity : ComponentActivity() {
                         needsSetup || vm.pendingConfig -> vm.go(StudioPage.SETUP)
                         localReady -> vm.go(StudioPage.CHAT, true)
                         bot.desiredRunning -> vm.go(StudioPage.SERVICES)
+                        vm.ownerSaved && !running -> command("start", null)
                         else -> command("start", ServiceId.ASTRBOT)
                     }
                 },
@@ -428,48 +439,46 @@ open class BigFishStudioActivity : ComponentActivity() {
         }
     }
     StudioPendingConfig(vm, enabled)
-    StudioCard {
-        StudioTile("人设仓库", "选择角色，或导入酒馆角色卡", { vm.go(StudioPage.PERSONA_LIBRARY) }, iconRes = R.drawable.ic_persona)
-        StudioInsetDivider(46.dp)
-        val fishStatus = when {
-            fishBrowsing -> "鱼鱼正在挑内容"
-            fish.hasNewLetter -> "鱼鱼有新来信"
-            fish.letters.isNotEmpty() -> "鱼鱼在休息 · 回看日记与来信"
-            else -> "鱼鱼在休息 · 来信与日记"
-        }
-        StudioTile("鱼鱼来信", fishStatus, { vm.go(StudioPage.FISH_LETTERS) }, iconRes = R.drawable.ic_document)
+    if (!needsSetup && !running && vm.ownerSaved && !vm.pendingConfig) {
+        LiquidOutlinedButton(onClick = { command("start", ServiceId.ASTRBOT) },
+            modifier = Modifier.fillMaxWidth(), enabled = enabled) { Text("只启动本机对话") }
     }
-    StudioSectionHeader("服务与连接")
-    StudioCard {
-        StudioTile("运行详情", if (bot.ready) "思考引擎已就绪" else "组件状态、资源用量和启停",
-            { vm.go(StudioPage.SERVICES) }, iconRes = R.drawable.ic_settings)
-        StudioInsetDivider(46.dp)
-        val qqLabel = when {
-            online -> qqAccountLabel(state, qq)
-            reconnect.exhausted -> "自动重连已暂停"
-            !qq.desiredRunning && !qq.ready -> "可选 · 未启用"
-            else -> qqAccountLabel(state, qq)
+    if (!needsSetup || running) {
+        StudioCard {
+            Column {
+                val qqLabel = when {
+                    online -> "已连接"
+                    reconnect.exhausted -> "自动重连已暂停"
+                    reconnect.delayMillis != null -> "等待第 ${reconnect.attempt} 次重连"
+                    !qq.desiredRunning && !qq.ready -> if (vm.ownerSaved) "未启动" else "可选"
+                    qq.qq == QqState.ONLINE -> channelLabel(state, qq)
+                    else -> qqAccountLabel(state, qq)
+                }
+                StudioTile("QQ 登录", qqLabel, { vm.go(StudioPage.QQ) }, iconRes = R.drawable.ic_bot)
+                StudioInsetDivider(46.dp)
+                StudioTile("运行详情", "", { vm.go(StudioPage.SERVICES) }, iconRes = R.drawable.ic_settings)
+                if (running && (!bot.ready || (qq.desiredRunning && !online))) {
+                    StudioInsetDivider(46.dp)
+                    StudioTile("为什么没回复？", "", { vm.go(StudioPage.DIAGNOSTICS) }, iconRes = R.drawable.ic_info)
+                }
+            }
         }
-        StudioTile("QQ 登录", qqLabel, { vm.go(StudioPage.QQ) }, iconRes = R.drawable.ic_bot)
-        if (qq.desiredRunning || qq.ready || reconnect.exhausted) {
-            StudioInsetDivider(46.dp)
-            val channel = if (reconnect.delayMillis != null) "等待第 ${reconnect.attempt} 次重连" else channelLabel(state, qq)
-            StudioTile("消息通道", channel, { vm.go(StudioPage.DIAGNOSTICS) }, iconRes = R.drawable.ic_link)
-        }
-        StudioInsetDivider(46.dp)
-        StudioTile("云端模型", if (vm.configured) vm.model else "尚未配置", { vm.go(StudioPage.MODEL) }, iconRes = R.drawable.ic_ai)
+        if (running) LiquidOutlinedButton(onClick = { command("stop", null) },
+            modifier = Modifier.fillMaxWidth(), enabled = enabled) { Text("停止服务") }
     }
     StudioCard {
-        StudioTile("为什么没回复？", "检查模型、消息通道和回复规则", { vm.go(StudioPage.DIAGNOSTICS) }, iconRes = R.drawable.ic_info)
-        StudioInsetDivider(46.dp)
-        StudioTile("回复规则", "允许名单和唤醒方式", { vm.go(StudioPage.ACCESS) }, iconRes = R.drawable.ic_persona)
-    }
-    if (!needsSetup) {
-        LiquidOutlinedButton(onClick = { command(if (running) "stop" else "start", null) },
-            modifier = Modifier.fillMaxWidth(), enabled = enabled) {
-            Text(if (running) "停止服务" else "启动全部服务")
+        Column {
+            if (needsSetup) {
+                StudioTile("从备份恢复", "", { vm.go(StudioPage.BACKUP) }, iconRes = R.drawable.ic_backup)
+                StudioInsetDivider(46.dp)
+                StudioTile("使用指南", "", { vm.go(StudioPage.GUIDE) }, iconRes = R.drawable.ic_document)
+            } else {
+                StudioTile("人设仓库", "", { vm.go(StudioPage.PERSONA_LIBRARY) }, iconRes = R.drawable.ic_persona)
+                StudioInsetDivider(46.dp)
+                StudioTile("鱼鱼来信", if (fishBrowsing) "鱼鱼正在挑内容" else "", { vm.go(StudioPage.FISH_LETTERS) },
+                    badge = if (fish.hasNewLetter) "新来信" else null, iconRes = R.drawable.ic_document)
+            }
         }
-        TextButton(onClick = { vm.go(StudioPage.SETUP) }) { Text("继续初次设置") }
     }
     StudioHomeUpdateBanner()
 }
@@ -487,99 +496,177 @@ open class BigFishStudioActivity : ComponentActivity() {
 @Composable private fun StudioSetup(vm: StudioModel, state: ManagerState, command: (String, ServiceId?) -> Unit) {
     val context = LocalContext.current
     val arm = Build.SUPPORTED_ABIS.contains("arm64-v8a")
-    val space = context.filesDir.usableSpace / (1024.0 * 1024 * 1024)
+    val space by produceState<Double?>(null, state.busy) {
+        value = withContext(Dispatchers.IO) { context.filesDir.usableSpace / (1024.0 * 1024 * 1024) }
+    }
     val bot = state.services.getValue(ServiceId.ASTRBOT)
-    val qq = state.services.getValue(ServiceId.SNOWLUMA)
-    val canChat = state.componentsReady && vm.configured && !vm.pendingConfig
-    val qqConnected = qq.qq == QqState.ONLINE && qq.oneBot == OneBotState.CONNECTED && qq.ready && bot.ready
     val enabled = !state.busy && !vm.busy && vm.loaded
+    val stage = when {
+        !state.componentsReady -> 0
+        !vm.configured || vm.pendingConfig -> 1
+        !vm.receivedChatReply -> 2
+        else -> 3
+    }
+    if (!vm.loaded) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        return
+    }
+    val stages = listOf("准备运行环境", "连接云端模型", "试发第一句话")
+    val title = if (stage == stages.size) "已经可以聊天了" else stages[stage]
+    StudioCard(accent = true) {
+        Text(if (stage == stages.size) "设置完成" else "第 ${stage + 1} 步，共 3 步",
+            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            repeat(stages.size) { i ->
+                Spacer(Modifier.weight(1f).height(5.dp).background(if (i <= stage) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), CircleShape))
+            }
+        }
+        when (stage) {
+            0 -> {
+                Text(when {
+                    !BuildConfig.BUNDLED_RUNTIME -> "这是验证包。请安装完整的 ARM64 版鲸语。"
+                    !arm -> "当前设备不支持 ARM64，无法运行这个安装包。"
+                    else -> "环境已包含在安装包里。建议预留 6 GB，首次解压时请保持应用在前台。"
+                })
+                space?.let { available ->
+                    StudioStatus("可用空间", String.format(java.util.Locale.ROOT, "%.1f GB", available), available >= 6)
+                }
+                LiquidButton(onClick = { command("initialize", null) }, Modifier.fillMaxWidth(),
+                    enabled = enabled && arm && BuildConfig.BUNDLED_RUNTIME) {
+                    Text(if (state.busy) "正在准备…" else "准备环境")
+                }
+            }
+            1 -> {
+                Text(if (vm.pendingConfig) "有一份模型配置等待应用。" else "选择服务商，填入密钥和模型名称。本机聊天可以先不绑 QQ。")
+                if (!vm.pendingConfig) LiquidButton({ vm.go(StudioPage.MODEL) }, Modifier.fillMaxWidth(), enabled) {
+                    Text("配置云端模型")
+                }
+            }
+            else -> {
+                Text(if (vm.receivedChatReply) "已收到模型回复。你可以继续聊天，或按需接入 QQ。"
+                    else "在聊天里发一句「你好」，收到回复就完成了。")
+                when {
+                    bot.ready -> LiquidButton({ vm.go(StudioPage.CHAT) }, Modifier.fillMaxWidth()) { Text("打开本机对话") }
+                    bot.desiredRunning -> LiquidOutlinedButton({ vm.go(StudioPage.SERVICES) }, Modifier.fillMaxWidth()) { Text("查看启动进度") }
+                    else -> LiquidButton({ command("start", ServiceId.ASTRBOT) }, Modifier.fillMaxWidth(), enabled) { Text("启动本机对话") }
+                }
+            }
+        }
+    }
     StudioPendingConfig(vm, enabled)
-    StudioCard("1. 准备运行环境", "首次解压时请保持应用在前台。") {
-        StudioStatus("运行环境", if (state.componentsReady) "已准备" else "待准备", state.componentsReady)
-        StudioStatus("手机架构", if (arm) "ARM64" else "当前架构不支持", arm)
-        StudioStatus("剩余空间", String.format(java.util.Locale.ROOT, "%.1f GB", space), space >= 6)
-        Text("建议预留 6 GB。环境已经包含在完整安装包中。", style = MaterialTheme.typography.bodySmall)
-        if (!BuildConfig.BUNDLED_RUNTIME) {
-            Text("当前是验证包。请安装完整 ARM64 APK 后再准备环境。", style = MaterialTheme.typography.bodySmall)
-        }
-        LiquidButton(onClick = { command("initialize", null) }, Modifier.fillMaxWidth(), enabled = enabled && arm && BuildConfig.BUNDLED_RUNTIME) {
-            Text(if (state.componentsReady) "重新检查环境" else "准备环境")
-        }
-    }
-    StudioCard("2. 保存云端模型", "从服务商控制台获取 API 地址、模型名称和 API Key。") {
-        StudioTile("配置云端模型", "首次本机聊天可以留空主人 QQ，查看改动后选择「现在应用」", { vm.go(StudioPage.MODEL) },
-            if (vm.pendingConfig) "待应用" else if (vm.configured) "已保存" else null, iconRes = R.drawable.ic_ai)
-    }
-    StudioCard("3. 试发第一句话", "本机对话无需登录 QQ。收到回复后，再试 QQ 收发。") {
-        when {
-            !canChat -> Text("请先准备环境并应用模型配置。")
-            bot.ready -> StudioTile("打开本机对话", if (vm.receivedChatReply) "已收到文字回复，可以继续聊天" else "发送「你好」，收到回复后可返回这里", { vm.go(StudioPage.CHAT) }, iconRes = R.drawable.ic_ai)
-            bot.desiredRunning -> StudioTile("查看运行详情", "等思考引擎就绪后即可打开对话", { vm.go(StudioPage.SERVICES) }, iconRes = R.drawable.ic_settings)
-            else -> LiquidOutlinedButton(onClick = { command("start", ServiceId.ASTRBOT) }, Modifier.fillMaxWidth(), enabled = enabled) { Text("启动思考引擎") }
-        }
-    }
-    StudioCard("4. 接入 QQ（可选）", "登录画面里使用机器人小号，再用主人 QQ 给小号发私聊。") {
-        StudioStatus("QQ 登录", if (qq.qq == QqState.ONLINE) "已登录" else "待登录", qq.qq == QqState.ONLINE)
-        StudioStatus("消息通道", if (qqConnected) "已连通" else "等待连接", qqConnected)
-        if (canChat && vm.owner.isBlank()) {
-            StudioTile("绑定主人 QQ", "填写日常使用的 QQ 号并保存", { vm.go(StudioPage.MODEL) }, iconRes = R.drawable.ic_persona)
-        } else if (canChat) {
-            StudioTile("打开 QQ 登录", "点击「启动 QQ 服务」，按 QQ 提示登录", { vm.go(StudioPage.QQ) }, iconRes = R.drawable.ic_bot)
-        } else {
-            Text("模型配置应用后即可登录机器人 QQ。")
-        }
-        if (qqConnected) {
-            StudioTile("为什么没回复？", "检查回复规则、模型和连接状态", { vm.go(StudioPage.DIAGNOSTICS) }, iconRes = R.drawable.ic_link)
+    StudioCard {
+        Column {
+            if (stage >= 2) {
+                StudioTile("接入 QQ", if (vm.ownerSaved) "登录机器人小号" else "可选，先绑定主人 QQ",
+                    { if (vm.ownerSaved) vm.go(StudioPage.QQ) else vm.bindOwner() }, iconRes = R.drawable.ic_bot)
+                StudioInsetDivider(46.dp)
+                StudioTile("云端模型", vm.model, { vm.go(StudioPage.MODEL) }, iconRes = R.drawable.ic_ai)
+            } else {
+                StudioTile("从备份恢复", "", { vm.go(StudioPage.BACKUP) }, iconRes = R.drawable.ic_import)
+            }
+            StudioInsetDivider(46.dp)
+            StudioTile("使用指南", "", { vm.go(StudioPage.GUIDE) }, iconRes = R.drawable.ic_document)
+            if (state.componentsReady) {
+                StudioInsetDivider(46.dp)
+                StudioDisclosure("运行环境已准备") {
+                    StudioStatus("设备架构", if (arm) "ARM64" else "不支持", arm)
+                    LiquidOutlinedButton({ command("initialize", null) }, Modifier.fillMaxWidth(), enabled && arm && BuildConfig.BUNDLED_RUNTIME) {
+                        Text("重新检查环境")
+                    }
+                }
+            }
         }
     }
-    LiquidOutlinedButton(onClick = { vm.go(StudioPage.HOME, true) }, Modifier.fillMaxWidth()) { Text("返回运行页") }
-    StudioTile("使用指南", "回复规则、图片识别、人设与插件", { vm.go(StudioPage.GUIDE) }, iconRes = R.drawable.ic_document)
+    TextButton({ vm.go(StudioPage.HOME, true) }, Modifier.fillMaxWidth()) { Text("返回运行页") }
 }
 
 @Composable private fun StudioModelPage(vm: StudioModel, state: ManagerState) {
-    val enabled = !vm.busy && !state.busy
+    val enabled = !vm.busy && !state.busy && vm.loaded
+    val context = LocalContext.current
+    val selected = BigFishModelPresets.all.firstOrNull { it.endpoint == vm.endpoint }
     StudioPendingConfig(vm, enabled)
-    StudioCard("云端模型", "兼容 Chat Completions 的服务均可手动配置。") {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BigFishModelPresets.all.forEach { preset ->
-                LiquidChoice(vm.endpoint == preset.endpoint, {
-                    if (vm.endpoint != preset.endpoint) { vm.key = ""; vm.customHeaders = "" }
-                    vm.endpoint = preset.endpoint; vm.model = preset.model
-                }, { Text(preset.title) }, enabled = enabled)
+    if (vm.showOwnerField) StudioCard("绑定主人 QQ") { OwnerField(vm, enabled) }
+    StudioCard {
+        var choosing by remember { mutableStateOf(false) }
+        StudioTile("模型服务商", selected?.title ?: "自定义兼容接口", { if (enabled) choosing = true }, iconRes = R.drawable.ic_ai)
+        if (choosing) AlertDialog(
+            onDismissRequest = { choosing = false },
+            title = { Text("选择服务商") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("切换地址会清空输入框中的密钥和请求头。", style = MaterialTheme.typography.bodySmall)
+                    BigFishModelPresets.all.forEach { preset ->
+                        StudioTile(preset.title, preset.model, {
+                            if (vm.endpoint != preset.endpoint) {
+                                vm.key = ""
+                                vm.customHeaders = ""
+                                vm.endpoint = preset.endpoint
+                                vm.model = preset.model
+                            }
+                            choosing = false
+                        })
+                    }
+                    StudioTile("自定义地址", "兼容 Chat Completions 的服务", {
+                        if (selected != null) {
+                            vm.key = ""
+                            vm.customHeaders = ""
+                            vm.endpoint = ""
+                            vm.model = ""
+                        }
+                        choosing = false
+                    })
+                }
+            },
+            confirmButton = { TextButton({ choosing = false }) { Text("取消") } },
+        )
+        StudioField(vm.endpoint, {
+            if (vm.endpoint != it) { vm.key = ""; vm.customHeaders = "" }
+            vm.endpoint = it
+        }, "API 地址", enabled = enabled)
+        StudioField(vm.key, { vm.key = it }, "API Key", secret = true, enabled = enabled,
+            hint = if (vm.configured) "地址不变时，留空沿用原密钥" else null)
+        StudioField(vm.model, { vm.model = it }, "模型名称", enabled = enabled)
+        val endpoint = vm.endpoint
+        val key = vm.key
+        val headers = vm.customHeaders
+        StudioModelPicker(endpoint, enabled && endpoint.isNotBlank(), keyReader = {
+            key.ifBlank { withContext(Dispatchers.IO) {
+                BigFishSetupRepository(context).savedKeyFor(BigFishInput.normalizeEndpoint(endpoint))
+            } }
+        }, choose = { vm.model = it }, headersReader = { BigFishInput.parseHeaders(headers) })
+        StudioModelHelp()
+    }
+    StudioCard {
+        Column {
+            if (!vm.showOwnerField) {
+                StudioDisclosure("主人 QQ", summary = if (vm.ownerSaved) "已绑定" else "仅接入 QQ 时需要") { OwnerField(vm, enabled) }
+                StudioInsetDivider()
+            }
+            StudioSwitch("云端识图", "图片会发送给支持识图的模型，可能产生费用。", vm.options.vision, enabled) {
+                vm.options = vm.options.copy(vision = it)
+            }
+            StudioInsetDivider()
+            StudioDisclosure("自定义请求头", summary = if (headers.isNotBlank()) "已填写" else null) {
+                StudioField(vm.customHeaders, { vm.customHeaders = it }, "请求头", multiline = true, enabled = enabled,
+                    hint = "每行一条 Name: Value，或填写 JSON 对象。不要在此填写 API Key。")
             }
         }
-        StudioModelHelp()
-        StudioField(vm.endpoint, { if (vm.endpoint != it) { vm.key = ""; vm.customHeaders = "" }; vm.endpoint = it }, "API 地址", enabled = enabled)
-        StudioField(vm.model, { vm.model = it }, "模型名称", enabled = enabled)
-        StudioField(vm.key, { vm.key = it }, "API Key", secret = true, enabled = enabled,
-            hint = if (vm.configured) "留空可继续使用此地址已保存的密钥" else "仅用于连接你选择的服务商")
-        StudioField(vm.customHeaders, { vm.customHeaders = it }, "自定义请求头（可选）", multiline = true, enabled = enabled,
-            hint = "每行一条 Name: Value，或填 JSON 对象；如 User-Agent: opencode/1.0")
-        val context = androidx.compose.ui.platform.LocalContext.current
-        val discoveryEndpoint = vm.endpoint
-        val discoveryKey = vm.key
-        val discoveryHeaders = vm.customHeaders
-        StudioModelPicker(discoveryEndpoint, enabled, keyReader = {
-            discoveryKey.ifBlank { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                BigFishSetupRepository(context).savedKeyFor(io.astrbot.android.core.BigFishInput.normalizeEndpoint(discoveryEndpoint))
-            } }
-        }, choose = { vm.model = it }, headersReader = { io.astrbot.android.core.BigFishInput.parseHeaders(discoveryHeaders) })
     }
-    StudioCard("QQ 接入（可选）", "首次本机聊天可以留空。已绑定请保留原号码，机器人小号稍后在「QQ 登录」中登录。") {
-        StudioField(vm.owner, { vm.owner = it.take(20) }, "主人 QQ 号", numeric = true, enabled = enabled)
+    Text("连接测试会向服务商发送少量文字，可能产生费用。", style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    LiquidOutlinedButton(vm::testModel, Modifier.fillMaxWidth(), enabled = enabled) { Text("仅测试连接") }
+    if (state.componentsReady) {
+        LiquidButton(vm::saveConfig, Modifier.fillMaxWidth(), enabled = enabled) { Text("查看改动") }
+    } else {
+        StudioTile("先准备运行环境", "完成后即可保存，当前输入会保留", { vm.go(StudioPage.SETUP) }, iconRes = R.drawable.ic_home)
     }
-    StudioCard("让机器人理解图片", "所选云端模型必须支持图片输入。文本连接测试不会验证识图能力。") {
-        StudioSwitch("云端识图", "开启后图片会随消息发送给该模型服务商，可能产生 API 费用。", vm.options.vision, enabled) {
-            vm.options = vm.options.copy(vision = it)
-        }
-        Text("先用普通静态图片测试。QQ 表情包或动态贴图的转发格式可能不同。", style = MaterialTheme.typography.bodySmall)
-    }
-    LiquidOutlinedButton(vm::testModel, Modifier.fillMaxWidth(), enabled = enabled) { Text("测试当前模型（不保存）") }
-    Text("直连测试由手机端直接发起，不会经过 AstrBot 插件，可能产生少量费用。若服务依赖社区请求头插件，可在保存时跳过直连测试。", style = MaterialTheme.typography.bodySmall)
-    LiquidButton(vm::saveConfig, Modifier.fillMaxWidth(), enabled = enabled && state.componentsReady && vm.loaded) { Text("查看改动") }
-    if (!vm.configured && state.componentsReady) Text("首次配置请选择「现在应用」，验证成功后可试用本机对话。", style = MaterialTheme.typography.bodySmall)
-    if (!state.componentsReady) StudioEmpty("先准备运行环境", "在初次设置中完成环境准备后即可保存。")
-    Text("云端调用由服务商计费。密钥不会出现在页面状态、日志导出或分享内容中。", style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable private fun OwnerField(vm: StudioModel, enabled: Boolean) {
+    StudioField(vm.owner, { vm.owner = it.take(20) }, "主人 QQ 号", numeric = true, enabled = enabled,
+        hint = "填你平常使用的号码。机器人小号在「QQ 登录」中登录。")
 }
 
 @Composable private fun StudioAccess(vm: StudioModel, state: ManagerState) {
@@ -591,42 +678,48 @@ open class BigFishStudioActivity : ComponentActivity() {
         apply(); selectedPreset = name
     }
     StudioPendingConfig(vm, enabled)
-    StudioCard("回复预设", "选择预设后，可在保存前检查并修改草稿。") {
-        LiquidOutlinedButton(onClick = {
-            preset("只和主人聊") {
-                vm.friends = ""; vm.groups = ""
-                vm.options = vm.options.copy(friendNeedsWake = false, groupMentionOnly = true)
+    if (!vm.ownerSaved) StudioCard("先绑定主人 QQ") {
+        Text("绑定后就能保存好友和群的回复规则。")
+        LiquidButton(vm::bindOwner, Modifier.fillMaxWidth(), enabled) { Text("绑定主人 QQ") }
+    }
+    StudioCard("允许谁聊天", "主人始终可以聊。多个号码用逗号或换行分隔。") {
+        StudioField(vm.friends, { vm.friends = it }, "好友 QQ 号", multiline = true, enabled = enabled, minimumLines = 2)
+        StudioField(vm.groups, { vm.groups = it }, "允许的群号", multiline = true, enabled = enabled, minimumLines = 2)
+        StudioInsetDivider()
+        StudioDisclosure("使用回复预设", summary = selectedPreset.takeIf { it.isNotBlank() }) {
+            Text("先改草稿，确认后才会生效。", style = MaterialTheme.typography.bodySmall)
+            LiquidOutlinedButton(onClick = {
+                preset("只和主人聊") {
+                    vm.friends = ""; vm.groups = ""
+                    vm.options = vm.options.copy(friendNeedsWake = false, groupMentionOnly = true)
+                }
+            }, Modifier.fillMaxWidth(), enabled = enabled) { Text("只和主人聊 · 清空名单") }
+            LiquidOutlinedButton(onClick = {
+                preset("好友自然聊") {
+                    vm.groups = ""
+                    vm.options = vm.options.copy(friendNeedsWake = false, replyWithQuote = false)
+                }
+            }, Modifier.fillMaxWidth(), enabled = enabled) { Text("好友免唤醒 · 清空群名单") }
+            LiquidOutlinedButton(onClick = {
+                preset("群聊仅 @") {
+                    vm.options = vm.options.copy(groupMentionOnly = true, replyWithQuote = true, replyWithMention = false)
+                }
+            }, Modifier.fillMaxWidth(), enabled = enabled) { Text("群聊仅 @ · 引用原消息") }
+            if (selectedPreset.isNotBlank()) Text("已选 · $selectedPreset", style = MaterialTheme.typography.bodySmall)
+            presetUndo?.let { previous ->
+                TextButton(onClick = {
+                    vm.friends = previous.first; vm.groups = previous.second; vm.options = previous.third
+                    presetUndo = null; selectedPreset = ""
+                }, enabled = enabled) { Text("撤销上次预设") }
             }
-        }, Modifier.fillMaxWidth(), enabled = enabled) { Text("只和主人聊 · 暂时清空好友与群名单") }
-        LiquidOutlinedButton(onClick = {
-            preset("好友自然聊") {
-                vm.groups = ""
-                vm.options = vm.options.copy(friendNeedsWake = false, replyWithQuote = false)
-            }
-        }, Modifier.fillMaxWidth(), enabled = enabled) { Text("好友自然聊 · 私聊无需唤醒，关闭群聊") }
-        LiquidOutlinedButton(onClick = {
-            preset("群聊仅 @") {
-                vm.options = vm.options.copy(groupMentionOnly = true, replyWithQuote = true, replyWithMention = false)
-            }
-        }, Modifier.fillMaxWidth(), enabled = enabled) { Text("群聊仅 @ · 保留名单，引用原消息") }
-        if (selectedPreset.isNotBlank()) Text("当前草稿预设：$selectedPreset", style = MaterialTheme.typography.bodySmall)
-        presetUndo?.let { previous ->
-            TextButton(onClick = {
-                vm.friends = previous.first; vm.groups = previous.second; vm.options = previous.third
-                presetUndo = null; selectedPreset = ""
-            }, enabled = enabled) { Text("撤销上次预设") }
         }
     }
-    StudioCard("允许谁聊天", "用逗号或换行分隔 QQ 号、群号。主人始终被允许。") {
-        StudioField(vm.friends, { vm.friends = it }, "好友 QQ 号", multiline = true, enabled = enabled)
-        StudioField(vm.groups, { vm.groups = it }, "允许的群号", multiline = true, enabled = enabled)
-    }
-    StudioCard("唤醒方式") {
+    StudioCard("怎样唤醒") {
         StudioField(vm.wakeWord, { vm.wakeWord = it }, "唤醒词", enabled = enabled)
         StudioOptionFields(vm, enabled)
     }
-    StudioReplyPreview(vm)
-    LiquidButton(vm::saveConfig, Modifier.fillMaxWidth(), enabled = enabled && state.componentsReady) { Text("查看改动") }
+    StudioCard { StudioReplyPreview(vm) }
+    LiquidButton(vm::saveConfig, Modifier.fillMaxWidth(), enabled = enabled && state.componentsReady && vm.ownerSaved) { Text("查看改动") }
 }
 
 @Composable private fun StudioReplyPreview(vm: StudioModel) {
@@ -634,7 +727,8 @@ open class BigFishStudioActivity : ComponentActivity() {
     var recipient by rememberSaveable { mutableStateOf("") }
     var mentioned by rememberSaveable { mutableStateOf(false) }
     var sample by rememberSaveable { mutableStateOf("") }
-    StudioCard("回复规则试算", "使用当前草稿检查允许名单与唤醒方式。") {
+    StudioDisclosure("回复规则试算") {
+        Text("用当前草稿检查一条消息，不会真的发送。", style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LiquidChoice(group, { group = true; recipient = "" }, { Text("群聊") })
             LiquidChoice(!group, { group = false; recipient = "" }, { Text("私聊") })
@@ -679,21 +773,46 @@ open class BigFishStudioActivity : ComponentActivity() {
             delay(1500); fullScreen = false; automaticLogin = false
         }
     }
-    StudioCard("QQ 登录", "SnowLuma · QQ $qqVersion · ARM64") {
-        Text("请在登录画面里使用机器人小号。扫码时，在另一台设备上登录小号并打开 QQ 扫一扫。", style = MaterialTheme.typography.bodySmall)
-        Text(if (service.qq == QqState.ONLINE) "QQ 已登录。登录画面按需打开，收起后停止传输画面，QQ 保持在线。" else "服务就绪后自动打开大屏登录。若画面里出现二维码，会放大显示在上方，便于扫码。SnowLuma 2.4.2 没有稳定的二维码或一键登录接口，识别失败时请直接使用登录画面。安全验证也在画面中处理。")
-        if (!service.canOpenWebUi) {
-            LiquidButton(onClick = { command("start", ServiceId.SNOWLUMA) }, Modifier.fillMaxWidth(), enabled = state.componentsReady && !state.busy) { Text("启动 QQ 服务") }
-        } else {
-            LiquidButton(onClick = { automaticLogin = false; fullScreen = true }, Modifier.fillMaxWidth()) { Text("打开大屏登录画面") }
+    val bot = state.services.getValue(ServiceId.ASTRBOT)
+    val enabled = !state.busy && !vm.busy && vm.loaded
+    val online = service.qq == QqState.ONLINE
+    val connected = service.oneBot == OneBotState.CONNECTED
+    val showSetup = !state.componentsReady || !vm.configured || vm.pendingConfig
+    StudioCard(when {
+        online && connected && bot.ready -> "QQ 已连接"
+        showSetup -> "先完成初次设置"
+        !vm.ownerSaved -> "先绑定主人 QQ"
+        service.qq == QqState.VERIFICATION_REQUIRED -> "请完成 QQ 验证"
+        online -> "等待消息通道"
+        else -> "登录机器人小号"
+    }, accent = true) {
+        Text(when {
+            showSetup -> "先准备运行环境，应用模型设置。"
+            !vm.ownerSaved -> "填你日常使用的号码，用来给机器人发消息。"
+            online && connected && bot.ready -> "用主人 QQ 私聊小号试试。收起画面后，机器人会继续运行。"
+            online && !bot.desiredRunning -> "启动思考引擎后，机器人才能回复消息。"
+            online -> "QQ 已经登录，等消息通道连通后再试聊。"
+            else -> "在登录画面里使用机器人小号。扫码时，在另一台设备上用小号打开 QQ 扫一扫。"
+        })
+        when {
+            showSetup -> LiquidButton({ vm.go(StudioPage.SETUP) }, Modifier.fillMaxWidth()) { Text("初次设置") }
+            !vm.ownerSaved -> LiquidButton(vm::bindOwner, Modifier.fillMaxWidth(), enabled) { Text("绑定主人 QQ") }
+            !service.canOpenWebUi && !service.desiredRunning -> {
+                val both = !bot.desiredRunning
+                LiquidButton({ command("start", if (both) null else ServiceId.SNOWLUMA) }, Modifier.fillMaxWidth(), enabled) {
+                    Text(if (both) "启动机器人和 QQ" else "启动 QQ 服务")
+                }
+            }
+            !bot.desiredRunning -> LiquidButton({ command("start", ServiceId.ASTRBOT) }, Modifier.fillMaxWidth(), enabled) { Text("启动思考引擎") }
+            !service.canOpenWebUi -> StudioTile("查看启动进度", "", { vm.go(StudioPage.SERVICES) })
         }
-        LiquidOutlinedButton(onClick = {
+        if (service.canOpenWebUi) {
+            LiquidButton({ automaticLogin = false; fullScreen = true }, Modifier.fillMaxWidth()) { Text("打开登录画面") }
+        }
+        if (!online && service.canOpenWebUi) TextButton(onClick = {
             runCatching { context.startActivity(context.packageManager.getLaunchIntentForPackage("com.tencent.mobileqq") ?: error("未安装 QQ")) }
                 .onFailure { vm.error = "这台手机尚未安装 QQ，可在另一台设备扫码" }
-        }, Modifier.fillMaxWidth()) { Text("打开手机 QQ") }
-    }
-    if (service.canOpenWebUi && !fullScreen) {
-        LiquidOutlinedButton(onClick = { command("restart", ServiceId.SNOWLUMA) }, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("重新启动 QQ 服务") }
+        }) { Text("打开手机 QQ") }
     }
     if (fullScreen) androidx.compose.ui.window.Dialog(onDismissRequest = { fullScreen = false; automaticLogin = false },
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
@@ -707,56 +826,50 @@ open class BigFishStudioActivity : ComponentActivity() {
             }
         }
     }
-    StudioCard("连接状态") {
-        StudioStatus("QQ 在线", if (service.qq == QqState.ONLINE) "已确认" else "待确认", service.qq == QqState.ONLINE)
-        StudioStatus("消息通道", if (service.oneBot == OneBotState.CONNECTED) "已连通" else "等待连接", service.oneBot == OneBotState.CONNECTED)
-        Text("两项都就绪后，用主人 QQ 给小号发一条私聊。「为什么没回复？」可检查模型或回复规则。", style = MaterialTheme.typography.bodySmall)
+    if (service.desiredRunning || service.canOpenWebUi) StudioCard {
+        StudioStatus("QQ 登录", qqAccountLabel(state, service), online)
+        StudioStatus("消息通道", channelLabel(state, service), connected)
         StudioInsetDivider()
-        StudioTile("为什么没回复？", "检查模型、消息通道与回复规则", { vm.go(StudioPage.DIAGNOSTICS) }, iconRes = R.drawable.ic_link)
-        StudioTile("运行服务", "启动机器人引擎、重连和停止服务", { vm.go(StudioPage.SERVICES) }, iconRes = R.drawable.ic_settings)
+        StudioTile("为什么没回复？", "", { vm.go(StudioPage.DIAGNOSTICS) }, iconRes = R.drawable.ic_link)
     }
-    StudioCard("状态查询") {
-        StudioSwitch("启用 SnowLuma 状态指令", "默认指令 #sl，直接返回版本和运行时间，不调用模型。修改开关会重新启动正在运行的 QQ 服务。", statusCommand, !state.busy && !vm.busy) { value ->
-            runCatching {
-                snowLuma.setStatusCommandEnabled(value)
-                statusCommand = value
-                if (service.desiredRunning) command("restart", ServiceId.SNOWLUMA)
-            }.onFailure { vm.error = "状态指令设置未能保存，请重试" }
+    StudioCard {
+        Column {
+            StudioTile("回复规则", "", { vm.go(StudioPage.ACCESS) }, iconRes = R.drawable.ic_persona)
+            StudioInsetDivider(46.dp)
+            StudioTile("掉线通知与重连", "", { vm.go(StudioPage.BACKGROUND) }, iconRes = R.drawable.ic_battery)
+            StudioInsetDivider(46.dp)
+            StudioTile("运行详情", "", { vm.go(StudioPage.SERVICES) }, iconRes = R.drawable.ic_settings)
+            StudioInsetDivider(46.dp)
+            StudioDisclosure("更多 QQ 设置") {
+                Text("SnowLuma · QQ $qqVersion · ARM64", style = MaterialTheme.typography.bodySmall)
+                StudioSwitch("完整电脑桌面", "验证窗口放不下时，切换到横屏桌面。切换会重启 QQ 服务。", fullDesktop, enabled) { value ->
+                    runCatching {
+                        snowLuma.setFullDesktopEnabled(value)
+                        fullDesktop = value
+                        if (service.desiredRunning) command("restart", ServiceId.SNOWLUMA)
+                    }.onFailure { vm.error = "画面设置未能保存，请重试" }
+                }
+                StudioInsetDivider()
+                StudioSwitch("启用状态指令", "在 QQ 单独发 #sl 查询运行时间，不调用模型。切换会重启 QQ 服务。", statusCommand, enabled) { value ->
+                    runCatching {
+                        snowLuma.setStatusCommandEnabled(value)
+                        statusCommand = value
+                        if (service.desiredRunning) command("restart", ServiceId.SNOWLUMA)
+                    }.onFailure { vm.error = "状态指令设置未能保存，请重试" }
+                }
+                StudioInsetDivider()
+                var versionLock by remember { mutableStateOf(snowLuma.versionLockEnabled()) }
+                val pinned = remember(context) { QqHotUpdateGuard.pinnedVersion(context) }
+                StudioSwitch("锁定 Linux QQ 版本", "检测到热更新时恢复到 $pinned，保留账号数据。", versionLock, enabled) { value ->
+                    runCatching {
+                        snowLuma.setVersionLockEnabled(value)
+                        versionLock = value
+                    }.onFailure { vm.error = "QQ 版本锁定设置未能保存，请重试" }
+                }
+                if (service.canOpenWebUi && !fullScreen) LiquidOutlinedButton({ command("restart", ServiceId.SNOWLUMA) },
+                    Modifier.fillMaxWidth(), enabled) { Text("重启 QQ 服务") }
+            }
         }
-        Text("在 QQ 中单独发送纯文字 #sl，不要同时 @、引用或带图片。默认两次查询至少间隔 5 秒；已有的自定义触发词和冷却时间会保留。", style = MaterialTheme.typography.bodySmall)
-    }
-    StudioCard("QQ 版本锁定") {
-        var versionLock by remember { mutableStateOf(snowLuma.versionLockEnabled()) }
-        val pinned = remember(context) { QqHotUpdateGuard.pinnedVersion(context) }
-        StudioSwitch("锁定 Linux QQ 版本", "默认开启。发现热更新模块时，会把当前版本改回 $pinned，并把新版本记入错误列表。不会删除账号数据。", versionLock, !state.busy && !vm.busy) { value ->
-            runCatching {
-                snowLuma.setVersionLockEnabled(value)
-                versionLock = value
-            }.onFailure { vm.error = "QQ 版本锁定设置未能保存，请重试" }
-        }
-    }
-    StudioCard("掉线通知与重连") {
-        val alerts = remember(context) { ConnectionAlerts(context) }
-        var disconnectAlerts by remember { mutableStateOf(alerts.enabled()) }
-        StudioSwitch("QQ 或消息通道掉线时通知我", "只在已经成功连接之后断开时提醒，恢复成功也会通知。启动过程中的「未知」状态不会通知。", disconnectAlerts, !vm.busy) { value ->
-            runCatching { alerts.setEnabled(value); disconnectAlerts = value }
-                .onFailure { vm.error = "掉线通知设置未能保存，请重试" }
-        }
-        val reconnect = remember(context) { AutoReconnectSettings(context) }
-        var autoReconnect by remember { mutableStateOf(reconnect.enabled()) }
-        StudioSwitch("掉线后自动重连", "默认开启。若 QQ 仍在线而仅消息通道断开，会优先仅重启桥接或 AstrBot 以保持 QQ 登录不断；仅在进程退出或 QQ 离线时按退避重试。手动暂停不会被拉起。", autoReconnect, !vm.busy) { value ->
-            runCatching { reconnect.setEnabled(value); autoReconnect = value }
-                .onFailure { vm.error = "自动重连设置未能保存，请重试" }
-        }
-    }
-    StudioCard("画面与占用") {
-        StudioSwitch("完整电脑桌面", "默认使用 720×960 手机竖屏。若验证窗口放不下，可切换为 1280×800 完整桌面；修改会重启 QQ 服务。", fullDesktop, !state.busy && !vm.busy) { value ->
-            runCatching {
-                snowLuma.setFullDesktopEnabled(value); fullDesktop = value
-                if (service.desiredRunning) command("restart", ServiceId.SNOWLUMA)
-            }.onFailure { vm.error = "画面设置未能保存，请重试" }
-        }
-        Text("离开登录画面会断开画面连接，保持机器人消息服务在线。", style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -789,7 +902,7 @@ private fun preparingRuntime(state: ManagerState): Boolean {
     return state.busy && listOf("准备 SnowLuma", "校验内置包", "解压", "切换运行层", "清理旧文件").any { it in phase }
 }
 
-private fun qqAccountLabel(state: ManagerState, qq: ServiceStatus): String = when {
+internal fun qqAccountLabel(state: ManagerState, qq: ServiceStatus): String = when {
     preparingRuntime(state) -> "正在准备运行层"
     qq.qq == QqState.ONLINE -> "已登录"
     qq.qq == QqState.OFFLINE -> "已掉线"
@@ -799,7 +912,7 @@ private fun qqAccountLabel(state: ManagerState, qq: ServiceStatus): String = whe
     else -> "尚未连接"
 }
 
-private fun channelLabel(state: ManagerState, qq: ServiceStatus): String = when {
+internal fun channelLabel(state: ManagerState, qq: ServiceStatus): String = when {
     qq.oneBot == OneBotState.CONNECTED -> "已连通"
     preparingRuntime(state) -> "等待运行层准备完成"
     qq.desiredRunning && qq.process == ProcessState.RUNNING && qq.qq == QqState.ONLINE -> "已登录，等待消息通道"
@@ -893,7 +1006,7 @@ private fun channelLabel(state: ManagerState, qq: ServiceStatus): String = when 
     }
 }
 
-private fun layerLabel(status: ServiceStatus): String = when (status.process) {
+internal fun layerLabel(status: ServiceStatus): String = when (status.process) {
     ProcessState.RUNNING -> if (status.ready) "运行中" else "已启动，等待就绪"
     ProcessState.STARTING -> "正在启动"
     ProcessState.STOPPING -> "正在停止"

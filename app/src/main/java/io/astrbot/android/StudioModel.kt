@@ -51,6 +51,8 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
     var options by mutableStateOf(BigFishOptions())
     var wakeWord by mutableStateOf("鲸语")
     var configured by mutableStateOf(false)
+    var ownerSaved by mutableStateOf(false)
+        private set
     var configRequest by mutableStateOf<String?>(null)
     var configPreview by mutableStateOf<StudioConfigPreview?>(null)
         private set
@@ -110,6 +112,7 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         }
         readChatIdentity()
         configured = record != null
+        ownerSaved = !record?.optString("owner").isNullOrBlank()
         pendingConfig = pending
         record?.let {
             owner = it.optString("owner"); endpoint = it.optString("endpoint", endpoint); model = it.optString("model", model)

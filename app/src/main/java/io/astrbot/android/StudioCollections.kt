@@ -39,15 +39,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 @Composable internal fun StudioOptionFields(vm: StudioModel, enabled: Boolean) {
-    StudioSwitch("私聊也需要唤醒", "使用唤醒词或 / 命令触发私聊回复。", vm.options.friendNeedsWake, enabled) { vm.options = vm.options.copy(friendNeedsWake = it) }
-    StudioSwitch("关闭文字唤醒", "使用 @、引用机器人消息或 / 命令。", vm.options.groupMentionOnly, enabled) { vm.options = vm.options.copy(groupMentionOnly = it) }
-    StudioSwitch("引用原消息", "回复时附上对应的原消息", vm.options.replyWithQuote, enabled) { vm.options = vm.options.copy(replyWithQuote = it) }
-    StudioSwitch("群回复时 @ 对方", "让对方更容易看到回复", vm.options.replyWithMention, enabled) { vm.options = vm.options.copy(replyWithMention = it) }
-    Text("对话长度", fontWeight = FontWeight.Medium)
-    BigFishResourceMode.entries.forEach { mode ->
-        LiquidChoice(vm.options.mode == mode, { vm.options = vm.options.copy(mode = mode) }, { Text("${mode.title} · ${mode.turns} 轮上下文") }, enabled = enabled)
+    StudioSwitch("私聊需要唤醒", "用唤醒词或 / 命令触发。", vm.options.friendNeedsWake, enabled) { vm.options = vm.options.copy(friendNeedsWake = it) }
+    StudioSwitch("关闭文字唤醒", "改用 @、引用或 / 命令。", vm.options.groupMentionOnly, enabled) { vm.options = vm.options.copy(groupMentionOnly = it) }
+    StudioInsetDivider()
+    StudioDisclosure("回复样式和对话长度") {
+        StudioSwitch("引用原消息", "", vm.options.replyWithQuote, enabled) { vm.options = vm.options.copy(replyWithQuote = it) }
+        StudioSwitch("群回复时 @ 对方", "", vm.options.replyWithMention, enabled) { vm.options = vm.options.copy(replyWithMention = it) }
+        Text("保留多少轮对话", fontWeight = FontWeight.Medium)
+        BigFishResourceMode.entries.forEach { mode ->
+            LiquidChoice(vm.options.mode == mode, { vm.options = vm.options.copy(mode = mode) },
+                { Text("${mode.title} · ${mode.turns} 轮") }, enabled = enabled)
+        }
     }
-    Text("语音识别和语音合成保持关闭。", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable internal fun chatTextStyle(size: Int) = MaterialTheme.typography.bodyLarge.copy(
@@ -55,7 +58,7 @@ import org.json.JSONObject
 )
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun StudioChat(vm: StudioModel, bottomInset: Dp = 0.dp) {
+@Composable internal fun StudioChat(vm: StudioModel, bottomInset: Dp, startChat: () -> Unit) {
     val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val colors = MaterialTheme.colorScheme
     val dark = LocalBigFishDark.current
@@ -66,7 +69,8 @@ import org.json.JSONObject
     val messageStyle = chatTextStyle(chatSize)
     val readyToEdit = !vm.chatting && !vm.stoppingChat && !vm.switchingChat
     val runtime by RuntimeStore.state.collectAsState()
-    LaunchedEffect(runtime.services.getValue(ServiceId.ASTRBOT).ready) {
+    val bot = runtime.services.getValue(ServiceId.ASTRBOT)
+    LaunchedEffect(bot.ready) {
         if (runtime.services.getValue(ServiceId.ASTRBOT).ready) vm.restoreChat()
     }
     var follow by remember { mutableStateOf(true) }
@@ -83,8 +87,22 @@ import org.json.JSONObject
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         if (vm.switchingChat) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (!runtime.services.getValue(ServiceId.ASTRBOT).ready) {
-            TextButton(onClick = { vm.go(StudioPage.HOME, true) }) { Text("思考引擎未就绪 · 前往运行页") }
+        if (!bot.ready) {
+            val setup = !runtime.componentsReady || !vm.configured || vm.pendingConfig
+            FilledTonalButton(onClick = {
+                when {
+                    setup -> vm.go(StudioPage.SETUP)
+                    bot.desiredRunning -> vm.go(StudioPage.SERVICES)
+                    else -> startChat()
+                }
+            }, modifier = Modifier.fillMaxWidth(), enabled = vm.loaded && (setup || bot.desiredRunning || (!runtime.busy && !vm.busy))) {
+                Text(when {
+                    !vm.loaded -> "正在读取设置"
+                    setup -> "先完成初次设置"
+                    bot.desiredRunning -> "查看启动进度"
+                    else -> "启动本机对话"
+                })
+            }
         }
         if (vm.messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -224,7 +242,7 @@ import org.json.JSONObject
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = {
-                        if (readyToEdit && vm.chatDraft.isNotBlank()) {
+                        if (readyToEdit && bot.ready && vm.chatDraft.isNotBlank()) {
                             follow = true
                             keyboard?.hide()
                             vm.send()
@@ -233,9 +251,9 @@ import org.json.JSONObject
                 )
                 Button(
                     onClick = { if (vm.chatting) vm.stopChat() else { follow = true; vm.send() } },
-                    enabled = !vm.stoppingChat && !vm.switchingChat && (vm.chatting || vm.chatDraft.isNotBlank()),
+                    enabled = !vm.stoppingChat && !vm.switchingChat && (vm.chatting || (bot.ready && vm.chatDraft.isNotBlank())),
                     shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.heightIn(min = 42.dp),
                 ) {
                     Text(if (vm.chatting || vm.stoppingChat) "停止" else "发送", maxLines = 1)

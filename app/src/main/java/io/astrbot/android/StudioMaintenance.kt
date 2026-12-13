@@ -40,6 +40,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.astrbot.android.core.*
 import io.astrbot.android.runtime.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.update
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipInputStream
@@ -99,42 +100,67 @@ import java.util.zip.ZipInputStream
             StudioArtwork(vm)
         }
         else -> {
-            StudioCard("第一次和她说话") {
-                Text("1. 点「准备环境」，保持鲸语在前台，等到显示「已准备」。")
-                Text("2. 在「配置云端模型」填写 API 地址、模型名称和 API Key。首次只用本机聊天时，主人 QQ 可留空。点「查看改动」再选「现在应用」。")
-                Text("3. 打开本机对话，发送「你好」。收到回复就可以在手机上聊天，暂时不用登录 QQ。")
-                Text("4. 想接收 QQ 消息时，先保存主人 QQ，再在「QQ 登录」启动服务并登录机器人小号。等消息通道已连通，用主人 QQ 私聊小号。")
-                StudioTile("开始设置", "查看当前进度，继续上次的步骤", { vm.go(StudioPage.SETUP) })
-                StudioTile("为什么没回复？", "检查引擎、模型和 QQ 连接", { vm.go(StudioPage.DIAGNOSTICS) })
+            StudioCard {
+                Column {
+                    StudioTile("重看新手引导", "", { vm.replayingGuide = true }, iconRes = R.drawable.ic_play)
+                    StudioInsetDivider(46.dp)
+                    StudioTile("继续初次设置", "", { vm.go(StudioPage.SETUP) }, iconRes = R.drawable.ic_settings)
+                    StudioInsetDivider(46.dp)
+                    StudioTile("为什么没回复？", "", { vm.go(StudioPage.DIAGNOSTICS) }, iconRes = R.drawable.ic_info)
+                }
             }
-            StudioCard("让机器人回复群聊") {
-                Text("在「回复规则」填入允许的群号，先用「回复规则试算」检查，再点「查看改动」保存。在群里 @机器人并发一句「你好」。")
-                StudioTile("回复规则", "查看好友、群号和唤醒词", { vm.go(StudioPage.ACCESS) })
-            }
-            StudioCard("让机器人看懂图片") {
-                Text("选择支持图片输入的聊天模型，开启「云端识图」并应用。在 QQ 私聊里先发一张普通静态图片。动态表情看不懂时，可以改发截图。")
-                Text("开启后图片会发送给模型服务商，可能产生额外费用。", style = MaterialTheme.typography.bodySmall)
-                StudioTile("云端模型", "选择模型和设置云端识图", { vm.go(StudioPage.MODEL) })
-            }
-            StudioCard("换性格或添加功能", "先启动思考引擎，再应用人设或安装插件。") {
-                StudioTile("人设仓库", "选角色，或导入 PNG、JSON 角色卡", { vm.go(StudioPage.PERSONA_LIBRARY) })
-                StudioTile("插件", "发现社区插件，或从可信的 GitHub 仓库、手机 ZIP 安装", { vm.go(StudioPage.PLUGINS) })
-            }
-            StudioCard("QQ 快捷指令", "点复制后粘贴到 QQ 自行发送，应用不会替你发送。") {
-                val commandClipboard = LocalClipboardManager.current
-                listOf("/help" to "查看已启用命令", "/new" to "开始新会话", "/reset" to "重置当前上下文", "/sid" to "查看当前会话标识").forEach { (command, description) ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Text(command, fontFamily = FontFamily.Monospace)
-                            Text(description, style = MaterialTheme.typography.bodySmall)
-                        }
-                        TextButton(onClick = { commandClipboard.setText(AnnotatedString(command)); vm.notice = "已复制 $command，请在 QQ 中自行发送" }) { Text("复制") }
+            StudioSectionHeader("常见问题")
+            StudioCard {
+                Column {
+                    StudioDisclosure("如何配置云端模型？") {
+                        Text("准备好环境，填入服务商给的 API 地址、密钥和模型名称。点「查看改动」再选「现在应用」。")
+                        StudioModelHelp()
+                        StudioTile("云端模型", "", { vm.go(StudioPage.MODEL) })
+                    }
+                    StudioInsetDivider()
+                    StudioDisclosure("如何接入 QQ？") {
+                        Text("先绑定日常使用的主人 QQ，再用机器人小号登录。QQ 在线且消息通道连通后，用主人 QQ 私聊小号。")
+                        StudioTile("QQ 登录", "", { vm.go(StudioPage.QQ) })
+                    }
+                    StudioInsetDivider()
+                    StudioDisclosure("如何让机器人回复群聊？") {
+                        Text("在「回复规则」填入允许的群号，试算后点「查看改动」保存。在群里 @机器人并发一句「你好」。")
+                        StudioTile("回复规则", "", { vm.go(StudioPage.ACCESS) })
+                    }
+                    StudioInsetDivider()
+                    StudioDisclosure("怎样让机器人看懂图片？") {
+                        Text("选择支持图片输入的聊天模型，开启「云端识图」并应用。先试一张普通静态图。图片会发送给模型服务商，可能产生额外费用。")
+                        StudioTile("云端模型", "", { vm.go(StudioPage.MODEL) })
+                    }
+                    StudioInsetDivider()
+                    StudioDisclosure("怎么换角色或添加功能？") {
+                        Text("启动思考引擎后可以应用人设或安装插件。只从可信来源安装插件。")
+                        StudioTile("人设仓库", "选择角色，或导入 PNG、JSON 角色卡", { vm.go(StudioPage.PERSONA_LIBRARY) })
+                        StudioTile("插件", "从社区、GitHub 仓库或手机 ZIP 安装", { vm.go(StudioPage.PLUGINS) })
+                    }
+                    StudioInsetDivider()
+                    StudioDisclosure("如何减少后台掉线？") {
+                        StudioTile("后台运行", "开启自动重连，检查电池和通知权限", { vm.go(StudioPage.BACKGROUND) })
                     }
                 }
-                Text("点击聊天页顶部「最近」切换本机会话。点输入框左侧的更多按钮，可以记下进度、查看书签、查资料或排查私聊。命令填入后需要手动发送。")
-                Text("手机聊天页的会话与 QQ 会话分别保存。", style = MaterialTheme.typography.bodySmall)
             }
-            StudioCard("让她留在后台") { StudioTile("后台运行", "电池豁免、通知和重启恢复", { vm.go(StudioPage.BACKGROUND) }) }
+            StudioCard {
+                StudioDisclosure("QQ 快捷指令") {
+                    Text("复制后请自行粘贴到 QQ 发送。")
+                    val commandClipboard = LocalClipboardManager.current
+                    listOf("/help" to "查看已启用命令", "/new" to "开始新会话", "/reset" to "重置当前上下文", "/sid" to "查看当前会话标识").forEach { (command, description) ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(command, fontFamily = FontFamily.Monospace)
+                                Text(description, style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(onClick = { commandClipboard.setText(AnnotatedString(command)); vm.notice = "已复制 $command，请在 QQ 中自行发送" }) { Text("复制") }
+                        }
+                    }
+                    Text("点击聊天页顶部「最近」切换本机会话。点输入框左侧的更多按钮，可以记下进度、查看书签、查资料或排查私聊。命令填入后需要手动发送。")
+                    Text("手机聊天页的会话与 QQ 会话分别保存。", style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
     }
 }
@@ -202,6 +228,7 @@ import java.util.zip.ZipInputStream
     LiquidOutlinedButton(onClick = { diagnostics.launch("WhaleTalk-diagnostics.zip") }, Modifier.fillMaxWidth()) { Text("导出诊断包") }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun StudioBackups(vm: StudioModel, state: ManagerState) {
     val context = LocalContext.current
     var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
@@ -214,19 +241,28 @@ import java.util.zip.ZipInputStream
             RuntimeService.command(context, "prepare-backup", sourceUri = uri.toString())
         }
     }
-    StudioCard("留一份安心", "备份可能包含 QQ 会话和 API 密钥，请保存在自己信任的位置。") {
+    StudioCard("备份与恢复", "备份可能包含 QQ 登录信息和 API 密钥，请保存在可信位置。") {
         LiquidButton(onClick = { RuntimeService.command(context, "backup") }, Modifier.fillMaxWidth(), enabled = !state.busy && state.componentsReady) { Text("创建本机快照") }
         LiquidButton(onClick = { RuntimeService.command(context, "shared-backup") }, Modifier.fillMaxWidth(), enabled = !state.busy && state.componentsReady) { Text("立即备份到下载目录") }
         LiquidOutlinedButton(onClick = { export.launch("WhaleTalk-backup.zip") }, Modifier.fillMaxWidth(), enabled = !state.busy && state.componentsReady) { Text("导出便携备份（不含 QQ 登录）") }
         LiquidOutlinedButton(onClick = { import.launch(arrayOf("application/zip", "application/octet-stream")) }, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("选择备份文件恢复") }
     }
-    StudioCard("自动备份", "默认关闭。开启后会按周期把登录状态、AstrBot 配置和插件备份到 Download/WhaleTalk/backups（最多保留 5 份，排除缓存）。为避免中断 QQ 登录，QQ 在线时会自动推迟；需要立即备份请点上方按钮。") {
-        listOf(SharedBackupInterval.OFF to "关闭", SharedBackupInterval.DAILY to "每天", SharedBackupInterval.WEEKLY to "每周").forEach { (id, label) ->
-            LiquidChoice(state.sharedBackupInterval == id, {
-                runCatching { SharedBackupStore(context).setInterval(id); RuntimeStore.state.value = RuntimeStore.state.value.copy(sharedBackupInterval = id) }
-                    .onFailure { vm.error = it.message ?: "自动备份设置未能保存" }
-            }, { Text(label) }, enabled = !state.busy)
+    if (state.portableImport != null) StudioCard("备份已准备好", "恢复会替换当前机器人数据，运行层会先保存恢复前快照。") {
+        LiquidButton(onClick = { confirm = "使用选中的备份替换当前数据？" to { RuntimeService.command(context, "apply-backup") } }, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("恢复这份备份") }
+        TextButton(onClick = { RuntimeService.command(context, "discard-backup") }) { Text("取消导入") }
+    }
+    StudioCard("自动备份", "含登录状态，保留最近 5 份。QQ 在线时会推迟。") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(SharedBackupInterval.OFF to "关闭", SharedBackupInterval.DAILY to "每天", SharedBackupInterval.WEEKLY to "每周").forEach { (id, label) ->
+                LiquidChoice(state.sharedBackupInterval == id, {
+                    runCatching {
+                        SharedBackupStore(context).setInterval(id)
+                        RuntimeStore.state.update { it.copy(sharedBackupInterval = id) }
+                    }.onFailure { vm.error = it.message ?: "自动备份设置未能保存" }
+                }, { Text(label) }, enabled = !state.busy)
+            }
         }
+        Text("存到 Download/WhaleTalk/backups", style = MaterialTheme.typography.bodySmall)
     }
     if (state.sharedBackups.isNotEmpty()) StudioCard("下载目录中的备份") {
         state.sharedBackups.forEach { item ->
@@ -238,10 +274,6 @@ import java.util.zip.ZipInputStream
                 RuntimeService.command(context, "prepare-backup", sourceUri = item.uri.toString())
             } }, enabled = !state.busy) { Text("恢复此备份") }
         }
-    }
-    if (state.portableImport != null) StudioCard("备份已准备好", "恢复会替换当前机器人数据，运行层会先保存恢复前快照。") {
-        LiquidButton(onClick = { confirm = "使用选中的备份替换当前数据？" to { RuntimeService.command(context, "apply-backup") } }, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("恢复这份备份") }
-        TextButton(onClick = { RuntimeService.command(context, "discard-backup") }) { Text("取消导入") }
     }
     if (state.backups.isEmpty()) StudioEmpty("还没有快照", "创建后，可在这里恢复或删除。")
     state.backups.forEach { backup ->
@@ -269,7 +301,7 @@ import java.util.zip.ZipInputStream
         try { report = StorageUsageRepository(context).scan() } catch (_: Exception) { vm.error = "读取存储占用失败" }
         finally { reading = false }
     }
-    StudioCard("手机里的小窝") {
+    StudioCard("空间概览") {
         StudioStatus("剩余空间", Formatter.formatFileSize(context, context.filesDir.usableSpace))
         report?.app?.let { StudioStatus("应用安装", Formatter.formatFileSize(context, it.app)); StudioStatus("应用数据", Formatter.formatFileSize(context, it.data)) }
         TextButton(onClick = { refresh++ }, enabled = !reading) { Text(if (reading) "正在统计…" else "重新统计") }

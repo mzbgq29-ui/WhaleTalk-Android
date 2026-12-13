@@ -45,10 +45,12 @@ private fun containsConfigSecret(value: Any?): Boolean = when(value) {
         val title=label(key,definition)
         when(original) {
             is JSONObject -> {
-                var expanded by remember(value,key){mutableStateOf(false)}
-                TextButton(onClick={expanded=!expanded}){Text((if(expanded)"收起 " else "展开 ")+title)}
-                if(expanded && depth<12) Column(Modifier.padding(start=10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                    StudioConfigFields(original,definition,labels,errors,field,enabled,depth+1)
+                if (depth < 12) androidx.compose.runtime.key(value, key) {
+                    val invalid = errors.keys.any { it.startsWith("$field.") }
+                    StudioDisclosure(title, summary = if (invalid) "有未修正的输入" else null) {
+                        StudioConfigFields(original, definition, labels, errors, field, enabled, depth + 1)
+                    }
+                    StudioInsetDivider()
                 }
             }
             is Boolean -> {
@@ -81,7 +83,11 @@ private fun containsConfigSecret(value: Any?): Boolean = when(value) {
 
 @Composable internal fun StudioEngineSettings(vm: StudioModel) {
     val context=LocalContext.current
-    val labels=remember(context){runCatching{context.assets.open("bigfish/config-labels.json").bufferedReader().use{JSONObject(it.readText())}}.getOrDefault(JSONObject())}
+    val labels by produceState(JSONObject(), context) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { context.assets.open("bigfish/config-labels.json").bufferedReader().use { JSONObject(it.readText()) } }.getOrDefault(JSONObject())
+        }
+    }
     var profile by remember{mutableStateOf("default")}
     var profiles by remember{mutableStateOf<List<JSONObject>>(emptyList())}
     var document by remember{mutableStateOf<JSONObject?>(null)}
@@ -103,7 +109,7 @@ private fun containsConfigSecret(value: Any?): Boolean = when(value) {
             failure = e
         }
     }
-    StudioCard("AstrBot 引擎设置","在本软件内修改本机引擎配置，保存后由引擎应用。语音功能保持关闭。") {
+    StudioCard("聊天配置", "保存后立即应用，语音功能保持关闭。") {
         profiles.forEach { item ->
             val id=item.optString("id").ifBlank{item.optString("conf_id")}.ifBlank{"default"}
             LiquidChoice(profile==id,{profile=id},{Text(item.optString("name",id))},enabled=!vm.busy)

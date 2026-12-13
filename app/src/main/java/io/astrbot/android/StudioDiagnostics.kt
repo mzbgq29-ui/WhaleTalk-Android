@@ -66,7 +66,11 @@ import kotlinx.coroutines.*
         LiquidButton(onClick = { vm.go(primary.second) }) { Text(primary.second.title) }
     }
     StudioCard("状态详情") {
-        Text(serviceSummary)
+        StudioStatus("运行环境", if (state.componentsReady) "已准备" else "待准备", state.componentsReady)
+        StudioStatus("模型配置", if (vm.configured) "已保存" else "未保存", vm.configured)
+        StudioStatus("思考引擎", layerLabel(bot), bot.ready)
+        StudioStatus("QQ 登录", qqAccountLabel(state, qq), qq.qq == QqState.ONLINE)
+        StudioStatus("消息通道", channelLabel(state, qq), qq.oneBot == OneBotState.CONNECTED)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LiquidOutlinedButton(onClick = { revision++ }, Modifier.weight(1f), enabled = !reading) { Text(if (reading) "检查中…" else "重新检查") }
             LiquidOutlinedButton(onClick = {
@@ -111,5 +115,9 @@ import kotlinx.coroutines.*
         StudioTile("后台运行", "检查电池豁免、运行通知与自启动权限。", { vm.go(StudioPage.BACKGROUND) })
         StudioTile("模型连接测试", "去模型页手动测试，并查看耗时；可能产生少量云端费用。", { vm.go(StudioPage.MODEL) })
     }
-    StudioCard("设备信息") { SelectionContainer { Text(device.ifBlank { "正在读取…" }, style = MaterialTheme.typography.bodySmall) } }
+    StudioCard {
+        StudioDisclosure("设备信息与技术详情") {
+            SelectionContainer { Text(device.ifBlank { "正在读取…" } + "\n" + serviceSummary, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
 }
