@@ -168,15 +168,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
         shape = MaterialTheme.shapes.large,
         color = if (accent) colors.primaryContainer else colors.surface,
         border = BorderStroke(
-            width = 0.75.dp,
-            color = if (accent) colors.primary.copy(alpha = 0.22f)
-            else colors.outlineVariant.copy(alpha = if (dark) 0.75f else 0.90f),
+            width = 0.5.dp,
+            color = if (accent) colors.primary.copy(alpha = 0.13f)
+            else colors.outlineVariant.copy(alpha = if (dark) 0.60f else 0.52f),
         ),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (title != null || subtitle != null) {
@@ -228,7 +228,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
                     .size(34.dp)
                     .background(
                         colors.primaryContainer.copy(alpha = if (dark) 0.58f else 0.82f),
-                        RoundedCornerShape(10.dp),
+                        MaterialTheme.shapes.small,
                     ),
                 contentAlignment = Alignment.Center,
             ) {

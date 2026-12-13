@@ -62,3 +62,16 @@ internal class StudioChatTurn(private val session: String) {
         }
     }
 }
+
+/** Unsent text stays in the current account's memory. The empty id is the new chat. */
+internal class SessionDrafts {
+    private val saved = mutableMapOf<String, String>()
+
+    fun switch(from: String, to: String, draft: String): String {
+        if (from == to) return draft
+        if (draft.isNotBlank()) saved[from] = draft else saved.remove(from)
+        return saved.remove(to).orEmpty()
+    }
+
+    fun clear() = saved.clear()
+}

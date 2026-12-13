@@ -173,7 +173,14 @@ open class BigFishStudioActivity : ComponentActivity() {
                             ),
                             title = {
                                 Text(
-                                    if (vm.page == StudioPage.HOME) "鲸语" else vm.page.title,
+                                    when (vm.page) {
+                                        StudioPage.HOME -> "鲸语"
+                                        StudioPage.CHAT -> vm.chatTitle
+                                        else -> vm.page.title
+                                    },
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    style = if (vm.page == StudioPage.CHAT) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                 )
                             },
@@ -188,15 +195,17 @@ open class BigFishStudioActivity : ComponentActivity() {
                                 }
                             },
                             actions = {
+                                if (vm.page == StudioPage.CHAT) ChatHeaderActions(vm)
                                 if (vm.page == StudioPage.HOME) {
                                     val pillText = when {
-                                        headerOnline -> "在线"
+                                        headerOnline -> "QQ 在线"
+                                        bot.ready -> "本机就绪"
                                         state.busy || vm.busy -> "处理中"
                                         state.services.values.any { it.desiredRunning } -> "连接中"
                                         else -> "未启动"
                                     }
                                     val pillTone = when {
-                                        headerOnline -> StudioBadgeTone.OK
+                                        headerOnline || bot.ready -> StudioBadgeTone.OK
                                         state.busy || vm.busy -> StudioBadgeTone.BUSY
                                         else -> StudioBadgeTone.NEUTRAL
                                     }
@@ -308,8 +317,8 @@ open class BigFishStudioActivity : ComponentActivity() {
             }
             AnimatedVisibility(
                 visible = dockVisible,
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut() + slideOutVertically { it / 2 },
+                enter = if (LocalReduceMotion.current) androidx.compose.animation.EnterTransition.None else fadeIn() + slideInVertically { it / 2 },
+                exit = if (LocalReduceMotion.current) androidx.compose.animation.ExitTransition.None else fadeOut() + slideOutVertically { it / 2 },
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
                 LiquidGlassBottomBar(
@@ -336,100 +345,69 @@ open class BigFishStudioActivity : ComponentActivity() {
     val running = state.services.values.any { it.desiredRunning }
     val needsSetup = !state.componentsReady || !vm.configured
     val enabled = !state.busy && !vm.busy && vm.loaded
-    val overview = when {
-        online -> "机器人已连接"
+    val localReady = bot.ready && !needsSetup && !vm.pendingConfig
+    val title = when {
         !vm.loaded -> "正在读取状态"
-        !state.componentsReady -> "请先准备运行环境"
-        !vm.configured -> "请先配置云端模型"
-        !running -> "服务未启动"
-        reconnect.exhausted -> "自动重连已暂停"
-        qq.qq == QqState.VERIFICATION_REQUIRED -> "QQ 需要验证"
-        qq.qq == QqState.LOGGED_OUT -> "QQ 需要登录"
-        else -> "正在等待连接"
+        needsSetup -> "欢迎来到鲸语"
+        vm.pendingConfig -> "模型配置待应用"
+        localReady -> when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+            in 5..10 -> "早上好"
+            in 11..13 -> "中午好"
+            in 14..17 -> "下午好"
+            else -> "晚上好"
+        }
+        bot.desiredRunning -> "正在连接引擎"
+        else -> "开始本机对话"
     }
-    val subStatus = when {
-        online -> "QQ 与消息通道正常，正在守护对话"
-        needsSetup -> "准备环境、保存模型，再试发第一句话"
-        reconnect.delayMillis != null -> "将在稍后自动尝试第 ${reconnect.attempt} 次重连"
-        running -> "本地服务正在启动或等待确认"
-        else -> "点击下方按钮启动本地机器人服务"
-    }
-    val badgeTone = when {
-        online -> StudioBadgeTone.OK
-        reconnect.delayMillis != null || running -> StudioBadgeTone.BUSY
-        reconnect.exhausted || qq.qq == QqState.VERIFICATION_REQUIRED -> StudioBadgeTone.WARN
-        else -> StudioBadgeTone.NEUTRAL
-    }
-    val badgeText = when {
-        online -> "运行正常"
-        needsSetup -> "待设置"
-        running -> "等待中"
-        else -> "已停止"
+    val action = when {
+        !vm.loaded -> "请稍候"
+        needsSetup -> "开始设置"
+        vm.pendingConfig -> "查看待应用配置"
+        localReady -> if (vm.receivedChatReply || vm.messages.isNotEmpty()) "继续对话" else "试发第一句话"
+        bot.desiredRunning -> "查看运行详情"
+        else -> "启动本机对话"
     }
     val colors = MaterialTheme.colorScheme
-    Surface(
-        color = colors.surface,
-        shape = MaterialTheme.shapes.large,
-        border = BorderStroke(0.75.dp, colors.outlineVariant.copy(alpha = if (LocalBigFishDark.current) 0.75f else 0.90f)),
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Box(
-                    Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .border(1.5.dp, colors.primary.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
-                        .clickable(role = Role.Button, onClickLabel = "打开鱼鱼来信") { vm.go(StudioPage.FISH_LETTERS) },
-                ) {
+    Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge)) {
+        StudioSea(Modifier.matchParentSize())
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(Modifier.size(62.dp).clip(MaterialTheme.shapes.large)
+                    .clickable(role = Role.Button, onClickLabel = "打开鱼鱼来信") { vm.go(StudioPage.FISH_LETTERS) }) {
                     StudioFishMascot(fishBrowsing, Modifier.fillMaxSize())
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(overview, style = MaterialTheme.typography.titleLarge)
-                    Text(subStatus, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                }
-                StudioBadge(badgeText, badgeTone)
-            }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                LiquidButton(
-                    onClick = {
-                        if (needsSetup && !running) vm.go(StudioPage.SETUP)
-                        else command(if (running) "stop" else "start", null)
-                    },
-                    modifier = Modifier.weight(1f),
-                    enabled = enabled,
-                ) {
-                    Icon(
-                        painter = painterResource(if (running) R.drawable.ic_stop else R.drawable.ic_play),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
+                    Text(
+                        when {
+                            !vm.loaded -> "正在检查运行环境"
+                            needsSetup -> "准备环境，配置模型，就能开始聊天"
+                            vm.pendingConfig -> "应用改动后再试聊"
+                            localReady -> vm.model
+                            else -> "本机聊天无需登录 QQ"
+                        },
+                        maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (running) "停止服务" else if (needsSetup) "开始设置" else "启动服务")
-                }
-                LiquidOutlinedButton(onClick = { vm.go(StudioPage.DIAGNOSTICS) }) {
-                    Text("为什么没回复？")
                 }
             }
+            LiquidButton(
+                onClick = {
+                    when {
+                        needsSetup || vm.pendingConfig -> vm.go(StudioPage.SETUP)
+                        localReady -> vm.go(StudioPage.CHAT, true)
+                        bot.desiredRunning -> vm.go(StudioPage.SERVICES)
+                        else -> command("start", ServiceId.ASTRBOT)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(), enabled = enabled,
+            ) { Text(action) }
         }
     }
     StudioPendingConfig(vm, enabled)
-    if (vm.loaded && !needsSetup && !online) {
-        StudioCard {
-            StudioTile("继续初次设置", "试用本机对话，或登录机器人 QQ", { vm.go(StudioPage.SETUP) }, iconRes = R.drawable.ic_settings)
-        }
-    }
     StudioCard {
+        StudioTile("人设仓库", "选择角色，或导入酒馆角色卡", { vm.go(StudioPage.PERSONA_LIBRARY) }, iconRes = R.drawable.ic_persona)
+        StudioInsetDivider(46.dp)
         val fishStatus = when {
             fishBrowsing -> "鱼鱼正在挑内容"
             fish.hasNewLetter -> "鱼鱼有新来信"
@@ -438,20 +416,37 @@ open class BigFishStudioActivity : ComponentActivity() {
         }
         StudioTile("鱼鱼来信", fishStatus, { vm.go(StudioPage.FISH_LETTERS) }, iconRes = R.drawable.ic_document)
     }
-    StudioSectionHeader("连接概览")
+    StudioSectionHeader("服务与连接")
     StudioCard {
-        StudioTile("QQ 登录", qqAccountLabel(state, qq), { vm.go(StudioPage.QQ) }, iconRes = R.drawable.ic_bot)
+        StudioTile("运行详情", if (bot.ready) "思考引擎已就绪" else "组件状态、资源用量和启停",
+            { vm.go(StudioPage.SERVICES) }, iconRes = R.drawable.ic_settings)
         StudioInsetDivider(46.dp)
-        val channel = if (reconnect.delayMillis != null) "等待第 ${reconnect.attempt} 次重连" else channelLabel(state, qq)
-        StudioTile("消息通道", channel, { vm.go(StudioPage.DIAGNOSTICS) }, iconRes = R.drawable.ic_link)
+        val qqLabel = when {
+            online -> qqAccountLabel(state, qq)
+            reconnect.exhausted -> "自动重连已暂停"
+            !qq.desiredRunning && !qq.ready -> "可选 · 未启用"
+            else -> qqAccountLabel(state, qq)
+        }
+        StudioTile("QQ 登录", qqLabel, { vm.go(StudioPage.QQ) }, iconRes = R.drawable.ic_bot)
+        if (qq.desiredRunning || qq.ready || reconnect.exhausted) {
+            StudioInsetDivider(46.dp)
+            val channel = if (reconnect.delayMillis != null) "等待第 ${reconnect.attempt} 次重连" else channelLabel(state, qq)
+            StudioTile("消息通道", channel, { vm.go(StudioPage.DIAGNOSTICS) }, iconRes = R.drawable.ic_link)
+        }
         StudioInsetDivider(46.dp)
         StudioTile("云端模型", if (vm.configured) vm.model else "尚未配置", { vm.go(StudioPage.MODEL) }, iconRes = R.drawable.ic_ai)
     }
-    StudioSectionHeader("常用管理")
     StudioCard {
-        StudioTile("运行详情", "组件状态、资源用量和启停", { vm.go(StudioPage.SERVICES) }, iconRes = R.drawable.ic_settings)
+        StudioTile("为什么没回复？", "检查模型、消息通道和回复规则", { vm.go(StudioPage.DIAGNOSTICS) }, iconRes = R.drawable.ic_info)
         StudioInsetDivider(46.dp)
         StudioTile("回复规则", "允许名单和唤醒方式", { vm.go(StudioPage.ACCESS) }, iconRes = R.drawable.ic_persona)
+    }
+    if (!needsSetup) {
+        LiquidOutlinedButton(onClick = { command(if (running) "stop" else "start", null) },
+            modifier = Modifier.fillMaxWidth(), enabled = enabled) {
+            Text(if (running) "停止服务" else "启动全部服务")
+        }
+        TextButton(onClick = { vm.go(StudioPage.SETUP) }) { Text("继续初次设置") }
     }
     StudioHomeUpdateBanner()
 }
@@ -489,7 +484,7 @@ open class BigFishStudioActivity : ComponentActivity() {
         }
     }
     StudioCard("2. 保存云端模型", "从服务商控制台获取 API 地址、模型名称和 API Key。") {
-        StudioTile("主人和模型", "填写日常使用的主人 QQ，然后点「查看改动」与「现在应用」", { vm.go(StudioPage.MODEL) },
+        StudioTile("配置云端模型", "首次本机聊天可以留空主人 QQ，查看改动后选择「现在应用」", { vm.go(StudioPage.MODEL) },
             if (vm.pendingConfig) "待应用" else if (vm.configured) "已保存" else null, iconRes = R.drawable.ic_ai)
     }
     StudioCard("3. 试发第一句话", "本机对话无需登录 QQ。收到回复后，再试 QQ 收发。") {
@@ -503,7 +498,9 @@ open class BigFishStudioActivity : ComponentActivity() {
     StudioCard("4. 接入 QQ（可选）", "登录画面里使用机器人小号，再用主人 QQ 给小号发私聊。") {
         StudioStatus("QQ 登录", if (qq.qq == QqState.ONLINE) "已登录" else "待登录", qq.qq == QqState.ONLINE)
         StudioStatus("消息通道", if (qqConnected) "已连通" else "等待连接", qqConnected)
-        if (canChat) {
+        if (canChat && vm.owner.isBlank()) {
+            StudioTile("绑定主人 QQ", "填写日常使用的 QQ 号并保存", { vm.go(StudioPage.MODEL) }, iconRes = R.drawable.ic_persona)
+        } else if (canChat) {
             StudioTile("打开 QQ 登录", "点击「启动 QQ 服务」，按 QQ 提示登录", { vm.go(StudioPage.QQ) }, iconRes = R.drawable.ic_bot)
         } else {
             Text("模型配置应用后即可登录机器人 QQ。")
@@ -519,9 +516,6 @@ open class BigFishStudioActivity : ComponentActivity() {
 @Composable private fun StudioModelPage(vm: StudioModel, state: ManagerState) {
     val enabled = !vm.busy && !state.busy
     StudioPendingConfig(vm, enabled)
-    StudioCard("账号", "主人 QQ 是用来管理和发消息的账号。机器人小号稍后在「QQ 登录」中登录。") {
-        StudioField(vm.owner, { vm.owner = it.take(20) }, "主人 QQ 号", numeric = true, enabled = enabled)
-    }
     StudioCard("云端模型", "兼容 Chat Completions 的服务均可手动配置。") {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BigFishModelPresets.all.forEach { preset ->
@@ -547,6 +541,9 @@ open class BigFishStudioActivity : ComponentActivity() {
                 BigFishSetupRepository(context).savedKeyFor(io.astrbot.android.core.BigFishInput.normalizeEndpoint(discoveryEndpoint))
             } }
         }, choose = { vm.model = it }, headersReader = { io.astrbot.android.core.BigFishInput.parseHeaders(discoveryHeaders) })
+    }
+    StudioCard("QQ 接入（可选）", "首次本机聊天可以留空。已绑定请保留原号码，机器人小号稍后在「QQ 登录」中登录。") {
+        StudioField(vm.owner, { vm.owner = it.take(20) }, "主人 QQ 号", numeric = true, enabled = enabled)
     }
     StudioCard("让机器人理解图片", "所选云端模型必须支持图片输入。文本连接测试不会验证识图能力。") {
         StudioSwitch("云端识图", "开启后图片会随消息发送给该模型服务商，可能产生 API 费用。", vm.options.vision, enabled) {
@@ -760,44 +757,42 @@ private fun studioPageIcon(page: StudioPage): Int = when (page) {
 @Composable private fun StudioTools(vm: StudioModel) {
     var query by rememberSaveable { mutableStateOf("") }
     StudioField(query, { query = it }, "搜索工具", clearable = true)
-    listOf(
-        "模型与回复" to listOf(StudioPage.MODEL, StudioPage.ACCESS, StudioPage.PROVIDERS, StudioPage.HISTORY, StudioPage.SESSIONS, StudioPage.STATS),
-        "人设与插件" to listOf(StudioPage.PERSONAS, StudioPage.PERSONA_LIBRARY, StudioPage.COMPANIONS, StudioPage.PLUGINS, StudioPage.CAPABILITIES, StudioPage.KNOWLEDGE, StudioPage.SCHEDULE),
-        "日志与备份" to listOf(StudioPage.DIAGNOSTICS, StudioPage.SERVICES, StudioPage.LOGS, StudioPage.BACKUP, StudioPage.STORAGE),
-        "进阶" to listOf(StudioPage.ENGINE, StudioPage.TERMINAL, StudioPage.EXTENSIONS),
-    ).forEach { (title, pages) ->
-        val visible = pages.filter { query.isBlank() || (it.title + it.section).contains(query.trim(), true) }
+    val groups = listOf(
+        "角色与记忆" to listOf(StudioPage.PERSONA_LIBRARY, StudioPage.PERSONAS, StudioPage.COMPANIONS, StudioPage.KNOWLEDGE),
+        "模型与会话" to listOf(StudioPage.MODEL, StudioPage.PROVIDERS, StudioPage.SESSIONS, StudioPage.HISTORY, StudioPage.STATS),
+        "QQ 与回复" to listOf(StudioPage.QQ, StudioPage.ACCESS, StudioPage.DIAGNOSTICS),
+        "插件与自动化" to listOf(StudioPage.PLUGINS, StudioPage.CAPABILITIES, StudioPage.SCHEDULE),
+        "数据与备份" to listOf(StudioPage.BACKUP, StudioPage.STORAGE),
+        "高级管理" to listOf(StudioPage.SERVICES, StudioPage.LOGS, StudioPage.ENGINE, StudioPage.TERMINAL, StudioPage.EXTENSIONS),
+    )
+    var found = false
+    for ((title, pages) in groups) {
+        val visible = pages.filter { (title + it.title + it.section).contains(query.trim(), true) }
         if (visible.isNotEmpty()) {
-            StudioSectionHeader(title)
-            StudioCard {
-                Column {
-                    visible.forEachIndexed { index, page ->
-                        if (index > 0) StudioInsetDivider(46.dp)
-                        StudioTile(page.title, page.section, { vm.go(page) }, iconRes = studioPageIcon(page))
-                    }
-                }
+            found = true
+            StudioPageGroup(vm, title, visible)
+        }
+    }
+    if (!found) StudioEmpty("没有匹配的工具", "试试搜索「模型」「角色」或「备份」。")
+}
+
+@Composable private fun StudioPageGroup(vm: StudioModel, title: String, pages: List<StudioPage>) {
+    StudioSectionHeader(title)
+    StudioCard {
+        Column {
+            pages.forEachIndexed { index, page ->
+                if (index > 0) StudioInsetDivider(46.dp)
+                StudioTile(page.title, page.section, { vm.go(page) }, iconRes = studioPageIcon(page))
             }
         }
     }
 }
 
 @Composable private fun StudioMe(vm: StudioModel) {
-    StudioSectionHeader("偏好")
-    StudioCard {
-        val prefPages = listOf(StudioPage.APPEARANCE, StudioPage.BACKGROUND, StudioPage.ACCOUNT)
-        prefPages.forEachIndexed { index, p ->
-            if (index > 0) StudioInsetDivider(46.dp)
-            StudioTile(p.title, p.section, { vm.go(p) }, iconRes = studioPageIcon(p))
-        }
-    }
-    StudioSectionHeader("更多")
-    StudioCard {
-        val morePages = listOf(StudioPage.DIAGNOSTICS, StudioPage.GUIDE, StudioPage.ABOUT, StudioPage.LICENSES)
-        morePages.forEachIndexed { index, p ->
-            if (index > 0) StudioInsetDivider(46.dp)
-            StudioTile(p.title, p.section, { vm.go(p) }, iconRes = studioPageIcon(p))
-        }
-    }
+    StudioPageGroup(vm, "外观与运行", listOf(StudioPage.APPEARANCE, StudioPage.BACKGROUND))
+    StudioPageGroup(vm, "账号与数据", listOf(StudioPage.ACCOUNT, StudioPage.BACKUP, StudioPage.STORAGE))
+    StudioPageGroup(vm, "帮助与反馈", listOf(StudioPage.DIAGNOSTICS, StudioPage.GUIDE))
+    StudioPageGroup(vm, "关于", listOf(StudioPage.ABOUT, StudioPage.LICENSES))
 }
 
 @Composable private fun StudioServices(vm: StudioModel, state: ManagerState, command: (String, ServiceId?) -> Unit) {

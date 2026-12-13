@@ -59,7 +59,12 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         get() = displayedError
         set(value) { displayedError = value?.let(io.astrbot.android.core.SecretRedactor::redact)?.take(240) }
     var notice by mutableStateOf<String?>(null)
-    private var session = ""
+    private var session by mutableStateOf("")
+    private val drafts = SessionDrafts()
+    var switchingChat by mutableStateOf(false)
+        private set
+    val chatTitle: String get() = messages.firstOrNull { it.mine && !it.text.startsWith("/") }
+        ?.text?.lineSequence()?.firstOrNull()?.take(32)?.ifBlank { null } ?: if (session.isBlank()) "新会话" else "本机对话"
     private var identity = ""
     private var chatEpoch = 0L
     private var recent = emptyList<Pair<String,String>>()
@@ -260,13 +265,49 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
             repository.chatIdentity() to repository.modelRevision()
         }
         if (user != identity) {
+            drafts.clear()
+            if (identity.isNotBlank()) chatDraft = ""
             chatEpoch++; session = ""; recent = emptyList(); messages.clear(); identity = user
         }
         receivedChatReply = revision.isNotBlank() && identity.isNotBlank() && chatPrefs.getString(trialKey, null) == revision
     }
 
+    private fun switchDraft(target: String) {
+        chatDraft = drafts.switch(session, target, chatDraft)
+    }
+
+    suspend fun recentChats(): List<Pair<String, String>> {
+        readChatIdentity()
+        check(identity.isNotBlank()) { "请先登录本机管理账号" }
+        val epoch = chatEpoch
+        val rows = api.bot("/api/chat/sessions") as JSONArray
+        return if (epoch == chatEpoch) StudioChatState.recent(rows, identity) else emptyList()
+    }
+
+    fun isCurrentChat(id: String) = id == session
+
+    fun selectChat(id: String) {
+        if (chatting || stoppingChat || switchingChat || id == session) return
+        switchingChat = true
+        error = null
+        viewModelScope.launch {
+            try {
+                readChatIdentity()
+                check(identity.isNotBlank())
+                openHistory(id, ++chatEpoch)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = "无法打开这段对话，请检查引擎状态或重新选择。"
+            } finally {
+                switchingChat = false
+            }
+        }
+    }
+
     fun newChat() {
-        if (chatting || stoppingChat) return
+        if (chatting || stoppingChat || switchingChat) return
+        if (session.isBlank()) chatDraft = "" else switchDraft("")
         chatEpoch++; session = ""; messages.clear(); error = null
         chatPrefs.edit().remove(position).apply()
     }
@@ -276,19 +317,22 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         val value = api.bot("/api/chat/get_session?session_id=$encoded&page_size=200") as JSONObject
         val history = StudioChatState.history(value, id, identity)
         if (epoch != chatEpoch) return
+        switchDraft(id)
         session = id; messages.clear(); messages.addAll(history)
         chatPrefs.edit().putString(position, id).apply()
     }
 
     suspend fun restoreChat() {
-        if (chatting || stoppingChat) return
+        if (chatting || stoppingChat || switchingChat) return
         readChatIdentity()
-        if (chatting || identity.isBlank() || session.isNotEmpty()) return
+        if (chatting || switchingChat || identity.isBlank() || session.isNotEmpty()) return
         val id = chatPrefs.getString(position, null)?.takeIf(String::isNotBlank) ?: return
         val epoch = ++chatEpoch
+        switchingChat = true
         try { openHistory(id, epoch) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { if (epoch == chatEpoch) error = "暂时无法恢复上次对话，可用 /鲸语 最近对话 重新选择" }
+        finally { switchingChat = false }
     }
 
     private suspend fun historyCommand(text: String, epoch: Long): Boolean {
@@ -299,7 +343,7 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
             recentUntil = android.os.SystemClock.elapsedRealtime() + 300_000
             val result = if (recent.isEmpty()) "还没有可打开的本机对话。" else recent.mapIndexed { i, pair ->
                 "${i+1}. ${pair.second}"
-            }.joinToString("\n", postfix = "\n5 分钟内发送 /鲸语 打开 2 可切换到第 2 项。")
+            }.joinToString("\n", postfix = "\n5 分钟内发送 /鲸语 打开 1 可切换到第 1 项。")
             messages.add(StudioMessage(false, result)); return true
         }
         if (!text.startsWith("/鲸语 打开")) return false
@@ -311,7 +355,7 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun send() {
-        if (chatting || stoppingChat || chatDraft.isBlank()) return
+        if (chatting || stoppingChat || switchingChat || chatDraft.isBlank()) return
         val text = chatDraft.trim(); chatDraft = ""; chatting = true; error = null
         chatJob = viewModelScope.launch {
             var started = false

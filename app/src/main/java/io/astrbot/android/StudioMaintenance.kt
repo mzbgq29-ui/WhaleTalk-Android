@@ -325,12 +325,19 @@ import java.util.zip.ZipInputStream
     val preferences = remember { context.getSharedPreferences("bigfish-ui", 0) }
     var theme by remember { mutableStateOf(preferences.getString("theme", "system")) }
     var dynamicColor by remember { mutableStateOf(preferences.getBoolean("dynamic_color", false)) }
+    var reduced by remember { mutableStateOf(preferences.getBoolean("reduce_motion", false)) }
     StudioCard("主题") {
         listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色").forEach { (id, label) ->
             LiquidChoice(theme == id, { theme = id; preferences.edit().putString("theme", id).apply() }, { Text(label) }, Modifier.fillMaxWidth())
         }
         if (android.os.Build.VERSION.SDK_INT >= 31) StudioSwitch("跟随壁纸颜色", "用于页面背景和表面。", dynamicColor) { value ->
             dynamicColor = value; preferences.edit().putBoolean("dynamic_color", value).apply()
+        }
+    }
+    StudioCard("动效") {
+        StudioSwitch("减少动态效果", "关闭底栏回弹、底栏过渡和海面动效。", reduced) { value ->
+            reduced = value
+            preferences.edit().putBoolean("reduce_motion", value).apply()
         }
     }
 }

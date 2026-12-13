@@ -56,55 +56,33 @@ import org.json.JSONObject
     val colors = MaterialTheme.colorScheme
     val dark = LocalBigFishDark.current
     val keyboard = LocalSoftwareKeyboardController.current
-    var confirmNewChat by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val readyToEdit = !vm.chatting && !vm.stoppingChat && !vm.switchingChat
     val runtime by RuntimeStore.state.collectAsState()
     LaunchedEffect(runtime.services.getValue(ServiceId.ASTRBOT).ready) {
         if (runtime.services.getValue(ServiceId.ASTRBOT).ready) vm.restoreChat()
     }
-    var previousSize by remember { mutableIntStateOf(0) }
-    LaunchedEffect(vm.messages.size, vm.messages.lastOrNull()?.text?.length) {
-        val nearBottom = (scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= (previousSize - 2).coerceAtLeast(0)
-        val sent = vm.messages.size != previousSize && vm.messages.lastOrNull()?.mine == true
-        previousSize = vm.messages.size
-        if (vm.messages.isNotEmpty() && (nearBottom || sent)) scroll.scrollToItem(vm.messages.lastIndex)
+    var follow by remember { mutableStateOf(true) }
+    LaunchedEffect(scroll) {
+        snapshotFlow { !scroll.canScrollForward to scroll.isScrollInProgress }.collect { (atBottom, moving) ->
+            if (moving || atBottom) follow = atBottom
+        }
     }
-    if (confirmNewChat) {
-        AlertDialog(
-            onDismissRequest = { confirmNewChat = false },
-            title = { Text("开始新对话") },
-            text = { Text("将清空当前界面中的聊天记录并新建本机对话，是否继续？") },
-            confirmButton = {
-                TextButton(onClick = { confirmNewChat = false; vm.newChat() }) { Text("新对话") }
-            },
-            dismissButton = { TextButton(onClick = { confirmNewChat = false }) { Text("取消") } },
-        )
+    LaunchedEffect(vm.messages.size, vm.messages.lastOrNull()?.text?.length, vm.switchingChat) {
+        if (vm.switchingChat) follow = true
+        if (vm.messages.isNotEmpty() && !scroll.isScrollInProgress && follow) {
+            scroll.scrollToItem(vm.messages.size)
+        }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-            shape = RoundedCornerShape(14.dp),
-            color = colors.surfaceContainer,
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("本机对话", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
-                FilledTonalButton(
-                    onClick = { if (vm.messages.isEmpty()) vm.newChat() else confirmNewChat = true },
-                    enabled = !vm.chatting && !vm.stoppingChat,
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    modifier = Modifier.heightIn(min = 34.dp),
-                ) {
-                    Text("新对话", style = MaterialTheme.typography.labelMedium)
-                }
-            }
+        if (vm.switchingChat) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (!runtime.services.getValue(ServiceId.ASTRBOT).ready) {
+            TextButton(onClick = { vm.go(StudioPage.HOME, true) }) { Text("思考引擎未就绪 · 前往运行页") }
         }
         if (vm.messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(
-                    Modifier.padding(horizontal = 12.dp),
+                    Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -117,20 +95,17 @@ import org.json.JSONObject
                         StudioMascot(Modifier.fillMaxSize())
                     }
                     Text("和鲸语聊点什么", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("发送一条消息开始聊天", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    Text(if (vm.configured) vm.model else "请先配置云端模型", style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        listOf("介绍一下你自己", "帮我检查当前设定", "写一段晚安问候").forEach { starter ->
+                        listOf("介绍一下你自己", "写一段晚安问候", "/鲸语 帮助").forEach { starter ->
                             LiquidChoice(
                                 selected = false,
-                                onClick = {
-                                    if (!vm.chatting && !vm.stoppingChat) {
-                                        vm.chatDraft = starter
-                                        vm.send()
-                                    }
-                                },
+                                enabled = readyToEdit && vm.chatDraft.isBlank(),
+                                onClick = { vm.chatDraft = starter },
                                 label = { Text(starter) },
                             )
                         }
@@ -139,28 +114,38 @@ import org.json.JSONObject
             }
         } else {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val showAvatar = maxWidth >= 320.dp
                 val maxBubbleWidth = (maxWidth * 0.84f).coerceAtMost(420.dp)
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     state = scroll,
                     contentPadding = PaddingValues(vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     itemsIndexed(vm.messages) { index, item ->
                         val pendingReply = !item.mine && item.text.isBlank() && vm.chatting && index == vm.messages.lastIndex
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (item.mine) Arrangement.End else Arrangement.Start) {
+                        val sameSpeaker = index > 0 && vm.messages[index - 1].mine == item.mine
+                        Row(Modifier.fillMaxWidth().padding(top = if (sameSpeaker) 0.dp else 10.dp),
+                            horizontalArrangement = if (item.mine) Arrangement.End else Arrangement.Start) {
+                            if (!item.mine && showAvatar) {
+                                if (sameSpeaker) Spacer(Modifier.width(38.dp))
+                                else {
+                                    StudioMascot(Modifier.size(30.dp).clip(CircleShape))
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                            }
                             Surface(
                                 modifier = Modifier.widthIn(min = 44.dp, max = maxBubbleWidth),
                                 shape = RoundedCornerShape(
-                                    topStart = 20.dp,
-                                    topEnd = 20.dp,
-                                    bottomEnd = if (item.mine) 6.dp else 20.dp,
-                                    bottomStart = if (item.mine) 20.dp else 6.dp,
+                                    topStart = if (!item.mine && !sameSpeaker) 5.dp else 20.dp,
+                                    topEnd = if (item.mine && !sameSpeaker) 5.dp else 20.dp,
+                                    bottomEnd = 20.dp,
+                                    bottomStart = 20.dp,
                                 ),
                                 color = if (item.mine) colors.primary else colors.surface,
                                 border = if (item.mine) null else BorderStroke(
                                     0.75.dp,
-                                    colors.outlineVariant.copy(alpha = if (dark) 0.75f else 0.90f),
+                                    colors.outlineVariant.copy(alpha = if (dark) 0.50f else 0.35f),
                                 ),
                             ) {
                                 if (pendingReply) {
@@ -175,7 +160,7 @@ import org.json.JSONObject
                                 } else {
                                     SelectionContainer {
                                         Text(
-                                            text = item.text.ifBlank { "等待回复…" },
+                                            text = item.text.ifBlank { "回复已结束，未收到文字" },
                                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                             color = if (item.mine) colors.onPrimary else colors.onSurface,
                                             style = MaterialTheme.typography.bodyMedium,
@@ -185,6 +170,18 @@ import org.json.JSONObject
                             }
                         }
                     }
+                    item { Spacer(Modifier.height(1.dp)) }
+                }
+                if (!follow && scroll.canScrollForward) {
+                    FilledTonalButton(
+                        onClick = {
+                            follow = true
+                            scope.launch {
+                                if (vm.messages.isNotEmpty()) scroll.scrollToItem(vm.messages.size)
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+                    ) { Text("回到最新") }
                 }
             }
         }
@@ -201,11 +198,12 @@ import org.json.JSONObject
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                ChatTools(vm, readyToEdit)
                 TextField(
                     value = vm.chatDraft,
                     onValueChange = { vm.chatDraft = it },
                     modifier = Modifier.weight(1f),
-                    enabled = !vm.chatting && !vm.stoppingChat,
+                    enabled = readyToEdit,
                     placeholder = { Text("输入消息…", color = colors.onSurfaceVariant) },
                     maxLines = 4,
                     colors = TextFieldDefaults.colors(
@@ -218,20 +216,21 @@ import org.json.JSONObject
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = {
-                        if (!vm.chatting && !vm.stoppingChat && vm.chatDraft.isNotBlank()) {
+                        if (readyToEdit && vm.chatDraft.isNotBlank()) {
+                            follow = true
                             keyboard?.hide()
                             vm.send()
                         }
                     }),
                 )
                 Button(
-                    onClick = { if (vm.chatting) vm.stopChat() else vm.send() },
-                    enabled = !vm.stoppingChat && (vm.chatting || vm.chatDraft.isNotBlank()),
+                    onClick = { if (vm.chatting) vm.stopChat() else { follow = true; vm.send() } },
+                    enabled = !vm.stoppingChat && !vm.switchingChat && (vm.chatting || vm.chatDraft.isNotBlank()),
                     shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     modifier = Modifier.heightIn(min = 42.dp),
                 ) {
-                    Text(if (vm.stoppingChat) "正在停止…" else if (vm.chatting) "停止回复" else "发送")
+                    Text(if (vm.chatting || vm.stoppingChat) "停止" else "发送", maxLines = 1)
                 }
             }
         }

@@ -5,8 +5,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -75,15 +78,57 @@ import org.json.JSONObject
             TextButton(onClick={vm.run("同步提示词模板"){rows=repository.synchronize();vm.notice="模板已更新，酒馆角色卡和收藏保留"}},enabled=!vm.busy){Text("同步 AI Short")}
         }
         error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-        LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=bottomInset + 24.dp)) {
-            items(displayed,key={it.id}){item->StudioCard(item.name,item.description.ifBlank{item.source}){
-                Text(item.tags.filter{it!="tavern"}.joinToString(" · "){tags[it]?:it},style=MaterialTheme.typography.bodySmall)
-                Row {
-                    TextButton(onClick={selected=item}){Text("预览与导入")}
-                    TextButton(onClick={runCatching{repository.favorite(item.id,item.id !in favorites);favorites=repository.favorites()}.onFailure{vm.error="收藏未能保存"}}){Text(if(item.id in favorites)"已收藏" else "收藏")}
+        val singleColumn = LocalBigFishCompact.current || mode != "酒馆角色" || displayed.size <= 1
+        if (displayed.isEmpty()) {
+            StudioEmpty("没有匹配的角色", "换个关键词，或导入手机上的酒馆角色卡。")
+        } else LazyVerticalGrid(
+            columns = if (singleColumn) GridCells.Fixed(1) else GridCells.Adaptive(152.dp),
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(bottom = bottomInset + 24.dp),
+        ) {
+            items(displayed, key = { it.id }) { item ->
+                val favorite = item.id in favorites
+                val colors = MaterialTheme.colorScheme
+                val tint = when (item.id.hashCode() and 3) {
+                    0 -> colors.tertiary
+                    1 -> colors.secondary
+                    else -> colors.primary
                 }
-            }}
-            if(displayed.isEmpty())item{StudioEmpty("没有匹配的角色","换个关键词，或导入手机上的酒馆角色卡。")}
+                Surface(
+                    onClick = { selected = item },
+                    shape = MaterialTheme.shapes.large,
+                    color = colors.surface,
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Surface(shape = CircleShape, color = tint.copy(alpha = 0.11f)) {
+                                Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                                    Text(item.name.take(1), color = tint, style = MaterialTheme.typography.titleMedium)
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    runCatching {
+                                        repository.favorite(item.id, !favorite)
+                                        favorites = repository.favorites()
+                                    }.onFailure { vm.error = "收藏未能保存" }
+                                },
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                            ) { Text(if (favorite) "已收藏" else "收藏") }
+                        }
+                        Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.description.ifBlank { item.source }, style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(item.tags.filter { it != "tavern" }.joinToString(" · ") { tags[it] ?: it },
+                            style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        TextButton(onClick = { selected = item }, modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 2.dp)) { Text("预览与导入") }
+                    }
+                }
+            }
         }
     }
     selected?.let{item->
@@ -104,7 +149,7 @@ import org.json.JSONObject
             vm.notice=if(apply)"角色已应用到默认聊天；新会话使用新设定" else "角色已导入，原有默认人设保留"
             selected=null
         }}
-        AlertDialog(onDismissRequest={if(!vm.busy)selected=null},title={Text(item.name)},text={
+        AlertDialog(onDismissRequest={if(!vm.busy)selected=null},title={Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis)},text={
             Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 Text("来源：${item.source}"+(if(item.license.isNotBlank())" · ${item.license}" else ""),style=MaterialTheme.typography.bodySmall)
                 if(activeCard!=null) {

@@ -169,6 +169,7 @@ internal val LocalBigFishCompact = staticCompositionLocalOf { false }
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
 
+    val reduced = LocalReduceMotion.current
     val selectedIndex = items.indexOf(selected).coerceAtLeast(0)
     var dragging by remember { mutableStateOf(false) }
     var dragIndex by remember { mutableFloatStateOf(selectedIndex.toFloat()) }
@@ -179,22 +180,22 @@ internal val LocalBigFishCompact = staticCompositionLocalOf { false }
 
     val activeIndex by animateFloatAsState(
         targetValue = if (dragging) dragIndex else selectedIndex.toFloat(),
-        animationSpec = if (dragging) snap() else spring(dampingRatio = 0.74f, stiffness = 440f),
+        animationSpec = if (dragging || reduced) snap() else spring(dampingRatio = 0.74f, stiffness = 440f),
         label = "glassPosition",
     )
     val pressure by animateFloatAsState(
         targetValue = if (dragging) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        animationSpec = if (reduced) snap() else spring(dampingRatio = 0.72f, stiffness = 420f),
         label = "glassPressure",
     )
 
     val dockGradient = if (dark) {
         Brush.verticalGradient(
-            listOf(Color(0xFF232B3B).copy(alpha = 0.88f), Color(0xFF131822).copy(alpha = 0.82f)),
+            listOf(Color(0xFF233651).copy(alpha = 0.88f), Color(0xFF121F34).copy(alpha = 0.82f)),
         )
     } else {
         Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.94f), Color(0xFFF9FAFD).copy(alpha = 0.86f)),
+            listOf(Color.White.copy(alpha = 0.94f), Color(0xFFF1F6FF).copy(alpha = 0.86f)),
         )
     }
     val dockRim = if (dark) {
@@ -280,7 +281,7 @@ internal val LocalBigFishCompact = staticCompositionLocalOf { false }
                             val center = Offset(padPx + (activeIndex + 0.5f) * slotPx, size.height / 2)
                             val stretch = if (dragging) abs(dragIndex - dragIndex.roundToInt()) else 0f
                             val halfWidth = slotPx * (0.48f + 0.07f * pressure + 0.22f * stretch)
-                            val halfHeight = size.height * (0.44f + 0.12f * pressure)
+                            val halfHeight = size.height * (0.425f + 0.055f * pressure)
                             val rect = Rect(center.x - halfWidth, center.y - halfHeight,
                                 center.x + halfWidth, center.y + halfHeight)
                             val lens = Path().apply {
@@ -289,10 +290,11 @@ internal val LocalBigFishCompact = staticCompositionLocalOf { false }
                             clipPath(lens, ClipOp.Difference) { this@drawWithContent.drawContent() }
                             clipPath(lens) {
                                 drawRect(Brush.verticalGradient(
-                                    listOf(if (dark) Color.White.copy(alpha = 0.18f) else Color(0x33778493),
-                                        Color.Transparent, Color.White.copy(alpha = 0.28f)),
+                                    listOf(colors.primary.copy(alpha = if (dark) 0.23f else 0.14f),
+                                        colors.primary.copy(alpha = 0.06f)),
                                     startY = rect.top, endY = rect.bottom))
-                                scale(1.10f + 0.20f * pressure, 1.10f + 0.24f * pressure, center) {
+                                val zoom = if (reduced) 1f else 1.04f + 0.06f * pressure
+                                scale(zoom, zoom, center) {
                                     this@drawWithContent.drawContent()
                                 }
                             }
@@ -310,12 +312,12 @@ internal val LocalBigFishCompact = staticCompositionLocalOf { false }
                         val hoverFocus = if (dragging) abs(dragIndex - index) < 0.45f else isSelected
                         val itemTint by animateColorAsState(
                             targetValue = if (hoverFocus) colors.primary else colors.onSurfaceVariant,
-                            animationSpec = tween(durationMillis = 180),
+                            animationSpec = if (reduced) snap() else tween(durationMillis = 180),
                             label = "dockItemTint",
                         )
                         val iconScale by animateFloatAsState(
-                            targetValue = if (hoverFocus) 1.08f else 1f,
-                            animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+                            targetValue = if (hoverFocus && !reduced) 1.04f else 1f,
+                            animationSpec = if (reduced) snap() else spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
                             label = "dockItemScale",
                         )
                         Column(

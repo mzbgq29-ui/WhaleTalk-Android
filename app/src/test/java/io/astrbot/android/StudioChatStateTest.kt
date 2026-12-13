@@ -5,6 +5,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StudioChatStateTest {
+    @Test fun draftsFollowTheirSessionAndClearWithIdentity() {
+        val drafts = SessionDrafts()
+        assertEquals("", drafts.switch("a", "b", "only a"))
+        assertEquals("only a", drafts.switch("b", "a", "only b"))
+        assertEquals("", drafts.switch("a", "", ""))
+        assertEquals("only b", drafts.switch("", "b", "new draft"))
+        assertEquals("", drafts.switch("b", "a", "updated"))
+        assertEquals("new draft", drafts.switch("a", "", ""))
+        drafts.clear()
+        assertEquals("", drafts.switch("", "b", ""))
+    }
+
+    @Test fun recentOnlyContainsOwnedLocalConversations() {
+        val rows = org.json.JSONArray()
+        for ((owner, platform) in listOf("me" to "webchat", "other" to "webchat", "me" to "qq")) {
+            rows.put(JSONObject().put("creator", owner).put("platform_id", platform)
+                .put("session_id", owner + platform).put("is_group", false))
+        }
+        assertEquals(listOf("mewebchat"), StudioChatState.recent(rows, "me").map { it.first })
+    }
+
     @Test fun restoreOnlyMyPlainHistory() {
         val value = JSONObject("""{"session":{"session_id":"s","creator":"me","platform_id":"webchat","is_group":0},
             "history":[{"content":{"type":"user","message":[{"type":"plain","text":"hello"}]}},
