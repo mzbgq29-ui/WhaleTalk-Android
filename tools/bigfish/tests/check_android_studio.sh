@@ -6,6 +6,10 @@ set -euo pipefail
 package=dev.whaletalk.android
 runner="$package.test/androidx.test.runner.AndroidJUnitRunner"
 mkdir -p reports
+adb shell svc power stayon true
+adb shell settings put system screen_off_timeout 1800000
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
 check_studio() {
     local name=$1 output="reports/studio-$1.txt"
     adb shell pm clear "$package" | grep -q Success

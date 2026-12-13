@@ -79,7 +79,8 @@ private const val CURRENT = "guide_step"
     val practice = step == 2 && !tried
     val colors = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 560.dp).fillMaxSize().padding(horizontal = 22.dp)) {
+        val compact = LocalBigFishCompact.current
+        Column(Modifier.widthIn(max = 560.dp).fillMaxSize().padding(horizontal = if (compact) 16.dp else 22.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("鲸语  ·  新手引导", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 if (replay) TextButton(onClick = { move(-1) }) { Text("结束重看") }
@@ -91,10 +92,16 @@ private const val CURRENT = "guide_step"
                     Spacer(Modifier.weight(1f).height(5.dp).background(if (index <= step) colors.primary else colors.outlineVariant, CircleShape))
                 }
             }
-            val compact = LocalBigFishCompact.current
             key(step) {
+                val scroll = rememberScrollState()
+                if (step == 2 && tried) {
+                    // Wait for the new bubbles to be measured, including after a font change.
+                    LaunchedEffect(scroll.maxValue) {
+                        if (scroll.maxValue != Int.MAX_VALUE) scroll.scrollTo(scroll.maxValue)
+                    }
+                }
                 Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp, Alignment.CenterVertically),
                 ) {
                     val title = when (step) {
@@ -113,24 +120,24 @@ private const val CURRENT = "guide_step"
                     Text(title, Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
                         style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium)
                     Text(when (step) {
-                        0 -> "在手机上运行你的聊天机器人。先在应用里聊天，之后再按需接入 QQ。"
-                        1 -> "准备好运行环境后，打开「云端模型」，填写服务商提供的三项信息。"
-                        2 -> "平时从「运行」启动机器人，点「聊天」发消息。现在来试一次。"
-                        else -> "接入 QQ 是可选的，需要两个不同的账号。"
+                        0 -> "先在手机里聊天，之后可以接入 QQ。"
+                        1 -> "准备好环境后，在「云端模型」填这三项。"
+                        2 -> "从「运行」启动机器人，再点「聊天」发消息。"
+                        else -> "接入 QQ 需要两个不同的账号。"
                     }, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
                     when (step) {
                         0 -> StudioCard {
                             if (vm.configured || vm.pendingConfig) {
                                 GuideItem(R.drawable.ic_backup, "已有设置会保留", "看完引导就能回到运行页。")
-                            } else GuideItem(R.drawable.ic_home, "首次准备", "预留 6 GB 空间，解压时保持应用在前台。")
+                            } else GuideItem(R.drawable.ic_home, "首次准备", "预留 6 GB，解压时留在应用内。")
                             StudioInsetDivider(46.dp)
                             GuideItem(R.drawable.ic_settings, "设置里可以搜索", "试试搜「字号」或「密钥」。")
                         }
                         1 -> {
                             StudioCard {
-                                GuideItem(R.drawable.ic_link, "API 地址", "选择服务商可自动填入常用地址。")
-                                GuideItem(R.drawable.ic_visibility_off, "API Key", "你的专属密钥，请妥善保管。")
-                                GuideItem(R.drawable.ic_ai, "模型名称", "获取列表后选择，也能自己填写。")
+                                GuideItem(R.drawable.ic_link, "API 地址", "选服务商可自动填入。")
+                                GuideItem(R.drawable.ic_visibility_off, "API Key", "向服务商获取，妥善保管。")
+                                GuideItem(R.drawable.ic_ai, "模型名称", "从列表选择或手动填写。")
                             }
                             Text("选「查看改动」再「现在应用」。测试和聊天会向服务商发送内容，可能产生费用。",
                                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
@@ -186,7 +193,7 @@ private const val CURRENT = "guide_step"
 @Composable private fun PracticeChat(tried: Boolean) {
     val colors = MaterialTheme.colorScheme
     StudioCard {
-        Text("离线演示 · 不会发送到云端", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        Text("离线演示 · 不联网", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             StudioMascot(Modifier.size(44.dp))
             Text("我叫鱼鱼，想和我聊聊吗？", style = MaterialTheme.typography.bodyLarge)

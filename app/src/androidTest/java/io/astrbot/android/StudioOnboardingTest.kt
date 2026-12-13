@@ -36,7 +36,13 @@ class StudioOnboardingTest {
         instrumentation.waitForIdleSync()
         val folder = File(instrumentation.targetContext.filesDir, "ui-preview").apply { mkdirs() }
         // Capture the frame drawn by Compose, not the previously presented display buffer.
-        val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
+        val bitmap = try {
+            rule.onRoot().captureToImage().asAndroidBitmap()
+        } catch (_: ComposeTimeoutException) {
+            // The emulator sometimes misses the redraw callback when a window finishes resizing.
+            rule.waitForIdle()
+            requireNotNull(instrumentation.uiAutomation.takeScreenshot()) { "Could not capture $name" }
+        }
         try {
             File(folder, "$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         } finally { bitmap.recycle() }
@@ -61,6 +67,7 @@ class StudioOnboardingTest {
         rule.onNodeWithText("下一步").assertDoesNotExist()
         press("试发「你好」")
         visible("你好呀！今天有什么想分享的？")
+        rule.onNodeWithText("你好呀！今天有什么想分享的？").assertIsDisplayed()
         screen("03-demo")
         press("下一步")
         visible("想在 QQ 上聊？")
