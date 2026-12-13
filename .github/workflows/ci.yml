@@ -137,7 +137,14 @@ jobs:
             grep -E '^e: |^error: ' "$RUNNER_TEMP/kotlin.log" | head -25 | sed 's/^/::error title=Kotlin::/'
             exit 1
           }
+      - name: Cache Android test runtime
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-sdk34-${{ hashFiles('app/build.gradle.kts') }}
       - name: Run unit tests and compile Android instrumentation tests
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2
         run: |
           set -o pipefail
           bash gradlew :core:test :app:testBootstrapDebugUnitTest :app:compileBootstrapDebugAndroidTestKotlin --no-daemon 2>&1 | tee "$RUNNER_TEMP/tests.log" || {
