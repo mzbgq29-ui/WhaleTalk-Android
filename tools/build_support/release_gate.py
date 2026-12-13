@@ -46,6 +46,8 @@ def versions(root):
             "Expected stable Android application ID and version")
     if version == "2.0.0":
         require(code == 100913, "Unexpected Android 2.0 version code")
+    if version == "2.1.0":
+        require(code == 100914, "Unexpected Android 2.1 version code")
     desktop = root / "desktop"
     npm = read_json(desktop / "ui/package-lock.json")
     cargo = tomllib.loads((desktop / "Cargo.toml").read_text(encoding="utf-8"))

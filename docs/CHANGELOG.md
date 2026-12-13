@@ -1,5 +1,23 @@
 # 更新记录
 
+## v2.1.0（鲸语 WhaleTalk）
+
+Android 版本代码 100914，包名 dev.whaletalk.android。Windows 10/11 x64 同步更新至 2.1.0。
+
+### 聊天和界面
+
+- **更快回到对话**。手机首页会根据当前进度显示设置、启动或继续聊天。点聊天页顶部「最近」就能搜索和切换本机会话。电脑端将初次设置放到性能数据上方，小窗口也能更快找到试聊入口。
+- **对话工具**。手机点输入框左侧的更多按钮，电脑点「对话工具」，即可记下进度、查看书签、续聊、查资料或排查主人私聊。选好后先检查输入框，再发送。续聊会调用模型，查资料可能消耗检索额度。
+- **草稿与搜索**。两端在当前应用进程内按会话分别保留草稿。电脑端关闭聊天搜索会恢复完整记录，生成回复时切到其他工作区也能继续接收。
+- **外观与排版**。双端更新浅色和深色配色。手机角色仓库按屏幕宽度调整列数，可在「设置 → 外观」选择聊天字号或减少动态效果。
+
+### 下载和升级
+
+- **Android 8.0 及以上 ARM64**。下载 `arm64-v8a.apk`，如浏览器拦截可下载 `arm64-v8a.zip` 并解压。升级前导出备份，停止服务后用同签名 APK 覆盖安装。
+- **Windows 10/11 x64**。先备份并从托盘退出旧版。安装版下载 `x64-setup.exe`。便携版完整解压 `x64-portable.zip` 到新目录，启动前复制旧版的整个 `data/` 文件夹，保留原目录。Windows 文件没有 Authenticode 发布者签名，请按同版 Windows SHA-256 清单核对。
+
+[手机上手](https://github.com/mzbgq29-ui/WhaleTalk-Android/blob/v2.1.0/docs/INSTALL.md) · [电脑上手](https://github.com/mzbgq29-ui/WhaleTalk-Android/blob/v2.1.0/docs/INSTALL-WINDOWS.md) · [书签与续聊](https://github.com/mzbgq29-ui/WhaleTalk-Android/blob/v2.1.0/WHALETALK.md)
+
 ## v2.0.0（鲸语 WhaleTalk）
 
 Android 版本代码 100913，包名 dev.whaletalk.android。Windows 10/11 x64 同步更新至 2.0.0。
