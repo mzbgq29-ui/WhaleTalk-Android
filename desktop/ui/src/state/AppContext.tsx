@@ -25,7 +25,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(''), busyRef = useRef(false);
   const [toasts, setToasts] = useState<Toast[]>([]), toastCounter = useRef(0);
   const [prefs, updatePrefs] = useState(storedPrefs), [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
-  const [receivedChatReply, setReceivedChatReply] = useState(false);
+  const [trial, setTrial] = useState('');
+  const trialKey = 'whaletalk-trial-' + (config.scope ?? '');
+  const receivedChatReply = !config.pending && !!config.model_revision && trial===config.model_revision;
+  useEffect(()=>{setTrial(localStorage.getItem(trialKey) ?? '');},[trialKey,config.model_revision]);
+  const setReceivedChatReply = useCallback((value:boolean)=>{
+    const revision=value&&!config.pending?config.model_revision??'':'';
+    if(revision)localStorage.setItem(trialKey,revision);else localStorage.removeItem(trialKey);
+    setTrial(revision);
+  },[trialKey,config.model_revision,config.pending]);
   const [persona, updatePersona] = useState(() => localStorage.getItem('whaletalk-persona-label') ?? '深海鲸鱼娘');
   const [pending, updatePending] = useState(false), [reconnects, setReconnects] = useState(0);
   const pendingRef = useRef(pending); pendingRef.current = pending;

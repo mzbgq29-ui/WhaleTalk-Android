@@ -362,6 +362,7 @@ impl StudioApi {
     pub async fn send_chat(
         &self,
         session: &str,
+        request_id: &str,
         text: &str,
         events: &EventBus,
     ) -> Result<CancellationToken> {
@@ -400,6 +401,7 @@ impl StudioApi {
         let cancel = CancellationToken::new();
         let child = cancel.clone();
         let session = session.to_owned();
+        let request_id = request_id.to_owned();
         let events = events.clone();
         tokio::spawn(async move {
             let mut stream = response.bytes_stream();
@@ -420,11 +422,17 @@ impl StudioApi {
                         return Err(HostError::message("chat stream exceeds size limit"));
                     }
                     for value in decoder.push(&chunk)? {
-                        events.emit("chat:event", json!({"session": session, "data": value}));
+                        events.emit(
+                            "chat:event",
+                            json!({"session": session,"requestId": request_id, "data": value}),
+                        );
                     }
                 }
                 for value in decoder.push(b"\n\n")? {
-                    events.emit("chat:event", json!({"session": session, "data": value}));
+                    events.emit(
+                        "chat:event",
+                        json!({"session": session,"requestId": request_id, "data": value}),
+                    );
                 }
                 Ok(())
             }
@@ -432,12 +440,12 @@ impl StudioApi {
             if let Err(error) = result {
                 events.emit(
                     "chat:event",
-                    json!({"session":session,"error":crate::commands::safe_error(error)}),
+                    json!({"session":session,"requestId":request_id,"error":crate::commands::safe_error(error)}),
                 );
             }
             events.emit(
                 "chat:event",
-                json!({"session":session,"done":true,"cancelled":child.is_cancelled()}),
+                json!({"session":session,"requestId":request_id,"done":true,"cancelled":child.is_cancelled()}),
             );
             child.cancel();
         });

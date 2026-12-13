@@ -120,8 +120,25 @@ impl DesktopPrefs {
                     config["memory_tools"][key] = enabled.clone();
                 }
                 config["memory_summary"] = object_value(&config["memory_summary"]);
-                if !self.companion_memory_enabled {
-                    config["memory_summary"]["enabled"] = json!(false);
+                let summary = &mut config["memory_summary"];
+                if !self.companion_memory_enabled || !summary["enabled"].is_boolean() {
+                    summary["enabled"] = json!(false);
+                }
+                let limit = summary["max_calls_per_session_hour"].as_u64().unwrap_or(4);
+                summary["max_calls_per_session_hour"] = json!(limit.clamp(1, 4));
+                for (section, option) in [
+                    ("identity", "merge_platform_accounts"),
+                    (
+                        "private_companion_bridge",
+                        "cross_window_emotional_continuity_enabled",
+                    ),
+                    ("retrieval", "embedding_enabled"),
+                    ("source_semantic", "enabled"),
+                ] {
+                    config[section] = object_value(&config[section]);
+                    if config[section][option].is_null() {
+                        config[section][option] = json!(false);
+                    }
                 }
                 // Match the offline companion defaults without adding extra cloud services.
                 config["retrieval"] = json!({

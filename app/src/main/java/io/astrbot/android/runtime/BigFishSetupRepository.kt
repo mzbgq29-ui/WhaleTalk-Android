@@ -52,6 +52,7 @@ internal class BigFishSetupRepository(private val context: Context) {
         }
         return digest(values.toString())
     }
+    fun chatIdentity(): String = safeRead(configuration)?.optJSONObject("dashboard")?.optString("username").orEmpty()
     fun modelRevision(): String = safeRead(configuration)?.let(::modelRevision).orEmpty()
     private fun modelRevision(doc: JSONObject): String {
         val selected = doc.optJSONObject("agent_runner")?.optJSONObject("config")?.optJSONObject("model")?.optString("provider_id").orEmpty()

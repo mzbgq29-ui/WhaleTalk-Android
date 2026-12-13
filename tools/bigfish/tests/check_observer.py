@@ -79,7 +79,7 @@ def test_android_connection_observer_does_not_report_closed_sockets_as_live():
 
     async def run_once():
         with tempfile.TemporaryDirectory() as folder:
-            target = Path(folder) / "observation.json"
+            target = Path(folder) / "onebot-observation.json"
             dead = Socket(True)
             uncertain_event = Socket(False)
             platform = Platform({"account": dead}, {dead, uncertain_event})
@@ -94,7 +94,7 @@ def test_android_connection_observer_does_not_report_closed_sockets_as_live():
 
             old_path = module.Path
             old_sleep = module.asyncio.sleep
-            module.Path = lambda _path: target
+            module.Path = lambda _path: target.parent
             module.asyncio.sleep = stop_after_one_observation
             try:
                 try:

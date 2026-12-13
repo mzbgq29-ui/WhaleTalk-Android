@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit
 internal class StudioApi(private val context: Context) {
     private val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(180, TimeUnit.SECONDS).followRedirects(false).build()
+    private val chatClient = client.newBuilder().retryOnConnectionFailure(false).build()
     private val authLock = Mutex()
     open class AccountLoginRequired(message: String) : IllegalStateException(message)
     private class AuthExpired : AccountLoginRequired("本机服务认证已失效，请在「本机管理账号」中登录")
@@ -113,7 +114,7 @@ internal class StudioApi(private val context: Context) {
         val request = Request.Builder().url(origin(ServiceId.ASTRBOT) + "/api/chat/send")
             .header("Authorization", "Bearer $token").header("Accept", "text/event-stream")
             .post(body(JSONObject().put("session_id", session).put("message", text).put("locale", "zh-CN"))).build()
-        cancellable(client.newCall(request)) { response ->
+        cancellable(chatClient.newCall(request)) { response ->
                 if (response.code == 401) throw AuthExpired()
                 check(response.isSuccessful) { "对话服务暂时无法响应（${response.code}）" }
                 val source = requireNotNull(response.body).source()

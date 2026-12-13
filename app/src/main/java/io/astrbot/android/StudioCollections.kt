@@ -57,6 +57,10 @@ import org.json.JSONObject
     val dark = LocalBigFishDark.current
     val keyboard = LocalSoftwareKeyboardController.current
     var confirmNewChat by remember { mutableStateOf(false) }
+    val runtime by RuntimeStore.state.collectAsState()
+    LaunchedEffect(runtime.services.getValue(ServiceId.ASTRBOT).ready) {
+        if (runtime.services.getValue(ServiceId.ASTRBOT).ready) vm.restoreChat()
+    }
     var previousSize by remember { mutableIntStateOf(0) }
     LaunchedEffect(vm.messages.size, vm.messages.lastOrNull()?.text?.length) {
         val nearBottom = (scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= (previousSize - 2).coerceAtLeast(0)
@@ -70,7 +74,7 @@ import org.json.JSONObject
             title = { Text("开始新对话") },
             text = { Text("将清空当前界面中的聊天记录并新建本机对话，是否继续？") },
             confirmButton = {
-                TextButton(onClick = { confirmNewChat = false; vm.session = ""; vm.messages.clear() }) { Text("新对话") }
+                TextButton(onClick = { confirmNewChat = false; vm.newChat() }) { Text("新对话") }
             },
             dismissButton = { TextButton(onClick = { confirmNewChat = false }) { Text("取消") } },
         )
@@ -87,7 +91,7 @@ import org.json.JSONObject
             ) {
                 Text("本机对话", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
                 FilledTonalButton(
-                    onClick = { if (vm.messages.isEmpty()) vm.session = "" else confirmNewChat = true },
+                    onClick = { if (vm.messages.isEmpty()) vm.newChat() else confirmNewChat = true },
                     enabled = !vm.chatting && !vm.stoppingChat,
                     shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),

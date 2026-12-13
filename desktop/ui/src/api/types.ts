@@ -27,7 +27,7 @@ export interface ModelConfigRequest {
   owner: string; endpoint: string; model: string; key: string; friends: string; groups: string;
   options: BigFishOptions; customHeaders: [string, string][];
 }
-export interface ConfigDocument { value: JsonObject; revision?: string; pending?: boolean; scope?: string }
+export interface ConfigDocument { value: JsonObject; revision?: string; pending?: boolean; scope?: string; model_revision?: string }
 export interface ConfigDiffPreview { files: { name: string; created: boolean; changes: { path: string; before: Json | null; after: Json | null }[] }[] }
 export interface ReplyRuleRequest {
   owner: string; friends: string; groups: string; options: BigFishOptions;
@@ -46,7 +46,7 @@ export interface BackupManifest {
 export interface LogTail { service: string; lines: number; text: string }
 export interface StorageStats { root: string; portable: boolean; runtimeBytes: number; persistentBytes: number; logBytes: number; backupBytes: number; totalBytes: number; files: number }
 export interface UpdateResult { current: string; available: boolean; release: { tag_name: string; name: string; html_url: string; body: string } | null }
-export interface ChatEvent { session: string; data?: Json; error?: string; done?: boolean; cancelled?: boolean }
+export interface ChatEvent { session: string; requestId: string; data?: Json; error?: string; done?: boolean; cancelled?: boolean }
 export interface LogEvent { service: string; stream?: string; text: string }
 export interface EventMap { 'system:prefs': DesktopPrefs; 'runtime:state': RuntimeSnapshot; 'chat:event': ChatEvent; 'log:line': LogEvent; 'runtime:log': LogEvent; 'runtime:recovery': { service: string; success: boolean; attempt: number } }
 
@@ -102,8 +102,8 @@ export interface CommandMap {
   chat_history: [{ session: string }, Json];
   chat_create_session: [{ title: string }, Json];
   chat_delete_session: [{ session: string }, void];
-  chat_send: [{ session: string; message: string }, { session: string; accepted: boolean; event: string }];
-  chat_cancel: [{ session: string }, boolean];
+  chat_send: [{ session: string; message: string; requestId:string }, { session: string; accepted: boolean; event: string }];
+  chat_cancel: [{ session: string; requestId:string }, boolean];
   studio_builtin_personas: [undefined, PersonaSummary[]];
   studio_import_character: [{ path: string }, ImportResult];
   studio_preview_character: [{ path: string }, CharacterPreview];

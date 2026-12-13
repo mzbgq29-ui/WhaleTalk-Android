@@ -45,7 +45,7 @@ export const api = {
   config_preview_reply_rule: (request: CommandMap['config_preview_reply_rule'][0]['request']) => command('config_preview_reply_rule', { request }),
   chat_sessions: () => command('chat_sessions'), chat_history: (session: string) => command('chat_history', { session }),
   chat_create_session: (title: string) => command('chat_create_session', { title }), chat_delete_session: (session: string) => command('chat_delete_session', { session }),
-  chat_send: (session: string, message: string) => command('chat_send', { session, message }), chat_cancel: (session: string) => command('chat_cancel', { session }),
+  chat_send: (session: string, message: string, requestId:string) => command('chat_send', { session, message, requestId }), chat_cancel: (session: string,requestId:string) => command('chat_cancel', { session,requestId }),
   studio_builtin_personas: () => command('studio_builtin_personas'), studio_import_character: (path: string) => command('studio_import_character', { path }),
   studio_preview_character: (path: string) => command('studio_preview_character', { path }), studio_apply_persona: (id: string) => command('studio_apply_persona', { id }),
   studio_export_persona: (id: string, destination: string) => command('studio_export_persona', { id, destination }),

@@ -79,14 +79,16 @@ pub async fn chat_delete_session(
 pub async fn chat_send(
     session: String,
     message: String,
+    request_id: String,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
     validate_identifier(&session, "会话")?;
+    validate_identifier(&request_id, "请求")?;
     if message.trim().is_empty() || message.chars().count() > 32_000 {
         return Err("消息不能为空且不得超过 32000 字符".into());
     }
     let mut chats = state.chats.lock().await;
-    chats.retain(|_, token| !token.is_cancelled());
+    chats.retain(|_, (_, token)| !token.is_cancelled());
     if chats.contains_key(&session) {
         return Err("此会话仍在生成回复".into());
     }
@@ -95,20 +97,29 @@ pub async fn chat_send(
     }
     let token = state
         .api
-        .send_chat(&session, message.trim(), &state.events)
+        .send_chat(&session, &request_id, message.trim(), &state.events)
         .await
         .map_err(safe_error)?;
-    chats.insert(session.clone(), token);
+    chats.insert(session.clone(), (request_id, token));
     Ok(json!({"session":session,"accepted":true,"event":"chat:event"}))
 }
 #[tauri::command]
-pub async fn chat_cancel(session: String, state: State<'_, AppState>) -> Result<bool, String> {
+pub async fn chat_cancel(
+    session: String,
+    request_id: String,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
     validate_identifier(&session, "会话")?;
-    let token = state.chats.lock().await.remove(&session);
-    if let Some(token) = &token {
-        token.cancel();
+    let mut chats = state.chats.lock().await;
+    let Some((active, token)) = chats.get(&session) else {
+        return Ok(false);
+    };
+    if active != &request_id || token.is_cancelled() {
+        return Ok(false);
     }
-    state
+    token.cancel();
+    // Keep the session reserved until the engine has received the stop request.
+    let stopped = state
         .api
         .post(
             StudioService::AstrBot,
@@ -117,7 +128,11 @@ pub async fn chat_cancel(session: String, state: State<'_, AppState>) -> Result<
         )
         .await
         .map_err(safe_error)?;
-    Ok(token.is_some())
+    chats.remove(&session);
+    Ok(stopped["data"]["stopped_count"]
+        .as_u64()
+        .unwrap_or_default()
+        > 0)
 }
 
 pub(crate) fn segment(value: &str) -> String {

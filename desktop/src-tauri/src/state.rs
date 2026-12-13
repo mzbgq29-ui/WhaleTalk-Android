@@ -13,7 +13,7 @@ pub struct AppState {
     pub events: EventBus,
     pub supervisor: Supervisor,
     pub api: StudioApi,
-    pub chats: Mutex<HashMap<String, CancellationToken>>,
+    pub chats: Mutex<HashMap<String, (String, CancellationToken)>>,
     pub exiting: AtomicBool,
     pub mutations: Mutex<()>,
 }

@@ -18,6 +18,8 @@ pub struct ConfigDocument {
     pub pending: bool,
     #[serde(default)]
     pub scope: String,
+    #[serde(default)]
+    pub model_revision: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -46,11 +48,15 @@ impl std::fmt::Debug for ModelConfigRequest {
 #[tauri::command]
 pub fn config_read(state: State<'_, AppState>) -> Result<ConfigDocument, String> {
     let value = journal::disk(&state.paths).map_err(safe_error)?;
-    let scope = whaletalk_core::files::sha256_bytes(state.paths.root.to_string_lossy().as_bytes());
+    let scope = journal::revision(&serde_json::json!([
+        state.paths.root.to_string_lossy(),
+        value["dashboard"]["username"]
+    ]));
     Ok(ConfigDocument {
         revision: Some(journal::revision(&value)),
         pending: journal::pending(&state.paths).map_err(safe_error)?,
         scope,
+        model_revision: journal::model_revision(&value),
         value,
     })
 }

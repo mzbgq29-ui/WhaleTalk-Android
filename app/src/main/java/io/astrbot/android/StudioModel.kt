@@ -11,6 +11,7 @@ import io.astrbot.android.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+import org.json.JSONArray
 
 internal enum class StudioPage(val title: String, val section: String = "鲸鱼工作室") {
     HOME("运行"), CHAT("聊天"), TOOLS("工具"), ME("设置"),
@@ -58,7 +59,15 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         get() = displayedError
         set(value) { displayedError = value?.let(io.astrbot.android.core.SecretRedactor::redact)?.take(240) }
     var notice by mutableStateOf<String?>(null)
-    var session by mutableStateOf("")
+    private var session = ""
+    private var identity = ""
+    private var chatEpoch = 0L
+    private var recent = emptyList<Pair<String,String>>()
+    private var recentUntil = 0L
+    private val chatPrefs by lazy { context.getSharedPreferences("studio-chat-v2", android.content.Context.MODE_PRIVATE) }
+    private val chatScope get() = InstalledVersions.digest(listOf(context.filesDir.absolutePath, identity))
+    private val position get() = "session-$chatScope"
+    private val trialKey get() = "trial-$chatScope"
     var chatDraft by mutableStateOf("")
     val messages = mutableStateListOf<StudioMessage>()
     var chatting by mutableStateOf(false)
@@ -87,6 +96,7 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
             val headers = summary?.optString("endpoint")?.takeIf(String::isNotBlank)?.let(repository::savedHeadersFor).orEmpty()
             Triple(summary, repository.pending, headers)
         }
+        readChatIdentity()
         configured = record != null
         pendingConfig = pending
         record?.let {
@@ -179,7 +189,7 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
             }
         }
         if (verifyModel) ModelRecents(context).remember(input.endpoint, input.model)
-        if (!preview.preferencesOnly) receivedChatReply = false
+        if (verifyModel) receivedChatReply = false
         key = ""
         pendingConfig = true
         if (deferred) {
@@ -227,7 +237,15 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         val base = endpoint; val selectedModel = model; val suppliedKey = key
         val headers = BigFishInput.parseHeaders(customHeaders)
         val credentials = withContext(Dispatchers.IO) {
-            suppliedKey.ifBlank { BigFishSetupRepository(context).savedKeyFor(base) }
+            val repository = BigFishSetupRepository(context)
+            val previous = repository.summary()?.optString("endpoint").orEmpty()
+            if (previous.isNotBlank() && BigFishInput.normalizeEndpoint(previous) != BigFishInput.normalizeEndpoint(base)) {
+                val old = repository.savedHeadersFor(previous)
+                require(headers.none { entry -> old.any { it.key.equals(entry.key, true) && it.value == entry.value } }) {
+                    "更换接口地址时，请先清除旧地址的自定义请求头"
+                }
+            }
+            suppliedKey.ifBlank { repository.savedKeyFor(base) }
         }
         val input = BigFishInput("", base, selectedModel, credentials, customHeaders = headers)
         val begin = android.os.SystemClock.elapsedRealtime()
@@ -236,43 +254,123 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         ModelRecents(context).remember(input.endpoint, input.model)
         notice = "连接测试通过 · ${elapsed} 毫秒 · 配置未保存"
     }
+    private suspend fun readChatIdentity() {
+        val (user, revision) = withContext(Dispatchers.IO) {
+            val repository = BigFishSetupRepository(context)
+            repository.chatIdentity() to repository.modelRevision()
+        }
+        if (user != identity) {
+            chatEpoch++; session = ""; recent = emptyList(); messages.clear(); identity = user
+        }
+        receivedChatReply = revision.isNotBlank() && identity.isNotBlank() && chatPrefs.getString(trialKey, null) == revision
+    }
+
+    fun newChat() {
+        if (chatting || stoppingChat) return
+        chatEpoch++; session = ""; messages.clear(); error = null
+        chatPrefs.edit().remove(position).apply()
+    }
+
+    private suspend fun openHistory(id: String, epoch: Long) {
+        val encoded = java.net.URLEncoder.encode(id, "UTF-8")
+        val value = api.bot("/api/chat/get_session?session_id=$encoded&page_size=200") as JSONObject
+        val history = StudioChatState.history(value, id, identity)
+        if (epoch != chatEpoch) return
+        session = id; messages.clear(); messages.addAll(history)
+        chatPrefs.edit().putString(position, id).apply()
+    }
+
+    suspend fun restoreChat() {
+        if (chatting || stoppingChat) return
+        readChatIdentity()
+        if (chatting || identity.isBlank() || session.isNotEmpty()) return
+        val id = chatPrefs.getString(position, null)?.takeIf(String::isNotBlank) ?: return
+        val epoch = ++chatEpoch
+        try { openHistory(id, epoch) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { if (epoch == chatEpoch) error = "暂时无法恢复上次对话，可用 /鲸语 最近对话 重新选择" }
+    }
+
+    private suspend fun historyCommand(text: String, epoch: Long): Boolean {
+        if (text == "/鲸语 最近对话") {
+            val items = api.bot("/api/chat/sessions") as JSONArray
+            if (epoch != chatEpoch) return true
+            recent = StudioChatState.recent(items, identity)
+            recentUntil = android.os.SystemClock.elapsedRealtime() + 300_000
+            val result = if (recent.isEmpty()) "还没有可打开的本机对话。" else recent.mapIndexed { i, pair ->
+                "${i+1}. ${pair.second}"
+            }.joinToString("\n", postfix = "\n5 分钟内发送 /鲸语 打开 2 可切换到第 2 项。")
+            messages.add(StudioMessage(false, result)); return true
+        }
+        if (!text.startsWith("/鲸语 打开")) return false
+        val index = text.removePrefix("/鲸语 打开").trim().toIntOrNull() ?: 0
+        require(index in 1..recent.size && android.os.SystemClock.elapsedRealtime() < recentUntil) {
+            "编号无效或已过期，请先发送 /鲸语 最近对话"
+        }
+        openHistory(recent[index - 1].first, epoch); return true
+    }
+
     fun send() {
         if (chatting || stoppingChat || chatDraft.isBlank()) return
-        val text = chatDraft.trim(); chatDraft = ""; messages.add(StudioMessage(true, text)); chatting = true; error = null
+        val text = chatDraft.trim(); chatDraft = ""; chatting = true; error = null
         chatJob = viewModelScope.launch {
+            var started = false
             try {
-                if (session.isBlank()) session = (api.bot("/api/chat/new_session") as JSONObject).getString("session_id")
-                messages.add(StudioMessage(false, "")); val index = messages.lastIndex
-                api.sendChat(session, text) { event ->
+                readChatIdentity()
+                check(identity.isNotBlank()) { "请先确认本机管理账号和思考引擎已就绪" }
+                val epoch = ++chatEpoch
+                if (historyCommand(text, epoch)) return@launch
+                if (session.isBlank()) {
+                    val last = chatPrefs.getString(position, null)
+                    if (!last.isNullOrEmpty()) openHistory(last, epoch)
+                    else {
+                        val created = (api.bot("/api/chat/new_session") as JSONObject).getString("session_id")
+                        if (epoch != chatEpoch) return@launch
+                        session = created; chatPrefs.edit().putString(position, created).apply()
+                    }
+                }
+                val revision = withContext(Dispatchers.IO) { BigFishSetupRepository(context).modelRevision() }
+                if (epoch != chatEpoch) return@launch
+                val id = session; val turn = StudioChatTurn(id)
+                messages.add(StudioMessage(true, text)); messages.add(StudioMessage(false, "")); val index = messages.lastIndex
+                started = true
+                api.sendChat(id, text) { event ->
                     withContext(Dispatchers.Main) {
-                        if (event.optString("type") == "error") kotlin.error(event.optString("data", "对话失败"))
-                        if (event.optString("type") == "plain" && event.optString("chain_type") !in setOf("reasoning", "think")) {
-                            val chunk = event.optString("data")
-                            messages[index] = messages[index].copy(text = if (event.optBoolean("streaming")) messages[index].text + chunk else chunk)
+                        if (epoch == chatEpoch && session == id) {
+                            turn.receive(event)
+                            if (messages[index].text != turn.text) messages[index] = StudioMessage(false, turn.text)
                         }
                     }
                 }
-                if (messages[index].text.isBlank()) {
-                    messages[index] = messages[index].copy(text = "这次没有收到文字回复，请检查模型或插件设置。")
-                } else receivedChatReply = true
+                if (epoch != chatEpoch || session != id) return@launch
+                check(turn.ended) { "回复中断，已保留收到的内容，请先核对聊天记录" }
+                if (turn.text.isBlank()) messages[index] = StudioMessage(false, "这次没有收到文字回复，请检查模型或插件设置。")
+                if (turn.verified && !text.startsWith("/") && revision.isNotEmpty() && !pendingConfig &&
+                    withContext(Dispatchers.IO) { BigFishSetupRepository(context).modelRevision() } == revision && epoch == chatEpoch) {
+                    chatPrefs.edit().putString(trialKey, revision).apply(); receivedChatReply = true
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (e: Exception) { error = e.message?.let(io.astrbot.android.core.SecretRedactor::redact)?.take(220) ?: "没有收到回复，请稍后重试" }
-            finally { chatting = false; chatJob = null }
+            catch (e: Exception) {
+                if (!started && chatDraft.isEmpty()) chatDraft = text
+                error = e.message?.let(SecretRedactor::redact)?.take(220) ?: "没有收到回复，请稍后重试"
+            } finally { chatting = false; chatJob = null }
         }
     }
     fun stopChat() {
         if (stoppingChat) return
-        val current = session
-        val pending = chatJob
+        chatEpoch++
+        val current = session; val pending = chatJob
         stoppingChat = true
         viewModelScope.launch {
             try {
                 pending?.cancelAndJoin()
-                if (current.isNotBlank()) api.bot("/api/chat/stop", "POST", JSONObject().put("session_id", current))
+                if (current.isNotBlank()) {
+                    val result = api.bot("/api/chat/stop", "POST", JSONObject().put("session_id", current)) as JSONObject
+                    check(result.optInt("stopped_count") > 0)
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
-                // Do not reuse a session whose remote stop was not acknowledged.
-                session = ""
+                session = ""; chatPrefs.edit().remove(position).apply()
                 error = "未确认远端已停止，下次发送会建立新对话"
             } finally { stoppingChat = false }
         }

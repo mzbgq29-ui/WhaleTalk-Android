@@ -18,6 +18,38 @@ fn conflict() -> HostError {
 pub fn revision(value: &Value) -> String {
     sha256_bytes(value.to_string().as_bytes())
 }
+pub fn model_revision(doc: &Value) -> String {
+    let id = &doc["agent_runner"]["config"]["model"]["provider_id"];
+    if !id.is_string() {
+        return String::new();
+    }
+    let Some(model) = doc["provider"]
+        .as_array()
+        .and_then(|v| v.iter().find(|p| &p["id"] == id))
+    else {
+        return String::new();
+    };
+    let source = doc["provider_sources"]
+        .as_array()
+        .and_then(|v| v.iter().find(|p| p["id"] == model["provider_source_id"]))
+        .unwrap_or(&Value::Null);
+    let projection = |v: &Value| {
+        serde_json::json!([
+            v["id"],
+            v["enable"],
+            v["model"],
+            v["api_base"],
+            v["key"],
+            v["custom_headers"],
+            v["modalities"]
+        ])
+    };
+    revision(&json!([
+        projection(model),
+        projection(source),
+        model["provider_source_id"]
+    ]))
+}
 pub fn pending(paths: &AppPaths) -> Result<bool> {
     Ok(file(paths).try_exists()?)
 }

@@ -233,3 +233,18 @@ assert(!edited.history.some(c=>c.method && c.method!=='GET'));
 const otherEdit=fixture(latestRules);
 await applyConfigUpdate(patch,{...options,preview:original},otherEdit.host);
 equal(otherEdit.disk().platform_settings,latestRules.platform_settings);
+
+{
+  const {ChatTurn,ownsSession}=module('api/chat.ts',{'./config':config});
+  const mine={session_id:'B',creator:'me',platform_id:'webchat',is_group:0};
+  assert(ownsSession(mine,'B','me')); assert(!ownsSession(mine,'B','other'));assert(!ownsSession(mine,'A','me'));
+  const turn=new ChatTurn('B','second',true);
+  const frame=data=>turn.accept({session:'B',requestId:'second',data});
+  assert.equal(turn.accept({session:'B',requestId:'first',done:true}),'ignored');
+  for(const chain_type of ['reasoning','think','tool_call','tool_call_result'])frame({type:'plain',chain_type,data:'hidden'});
+  assert.equal(turn.text,'');frame({type:'plain',data:'ok'});frame({type:'complete'});assert(!turn.verified);
+  frame({type:'end',modelReply:true});assert.equal(turn.accept({session:'B',requestId:'second',done:true}),'done');assert(turn.verified);
+  const interrupted=new ChatTurn('B','third',true);
+  interrupted.accept({session:'B',requestId:'third',data:{type:'plain',data:'partial'}});
+  assert.equal(interrupted.accept({session:'B',requestId:'third',done:true}),'failed');assert(!interrupted.verified);assert.equal(interrupted.text,'partial');
+}
