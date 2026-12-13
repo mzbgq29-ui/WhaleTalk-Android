@@ -648,13 +648,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(config["bundle"]["windows"]["nsis"]["installMode"], "currentUser")
 
     def test_release_triggers_modes_and_exact_artifact_names(self):
-        self.assertIn("tags: ['v*', 'windows-v*']", self.release)
-        for name in ("checkout_ref", "release_tag", "runtime_lock_url", "runtime_lock_sha256"):
-            self.assertRegex(self.release, rf"{name}:\n(?:.*\n){{0,5}}\s+default: ''")
-        self.assertRegex(self.release, r"runtime_mode:.*\n(?:.*\n){0,4}\s+default: bundled")
-        self.assertIn("options: [bundled, bootstrap]", self.release)
-        self.assertIn('RUNTIME_LOCK_URL: ${{ inputs.runtime_lock_url }}', self.release)
-        self.assertIn('RUNTIME_LOCK_SHA256: ${{ inputs.runtime_lock_sha256 }}', self.release)
+        self.assertIn("workflow_call:", self.release)
+        self.assertIn("ref: ${{ github.sha }}", self.release)
+        self.assertIn("prepare --mode bundled", self.release)
+        self.assertIn("check_chat_engine.py", self.release)
+        self.assertIn("check_installer.py", self.release)
+        self.assertIn("windows.commit", self.release)
+        self.assertNotIn("--mode bootstrap", self.release)
+        self.assertNotIn("tags:", self.release)
         self.assertIn('tauri build --bundles nsis', self.release)
         self.assertIn('--config ../target/windows-release.conf.json -- --locked', self.release)
         self.assertIn('--binary desktop/target/release/whaletalk-desktop.exe', self.release)
@@ -664,19 +665,20 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('if-no-files-found: error', self.release)
 
     def test_release_publish_guard_and_android_race(self):
-        self.assertIn("contents: write", self.release)
-        self.assertIn("group: release-windows", self.release)
-        self.assertIn("if: steps.refs.outputs.release_tag != ''", self.release)
-        for command in ("gh release view", "gh release create", "gh release upload", "--clobber"):
-            self.assertIn(command, self.release)
-        self.assertGreaterEqual(self.release.count("gh release view"), 2)
-        edit_lines = [line.strip() for line in self.release.splitlines() if "gh release edit" in line]
-        self.assertEqual(len(edit_lines), 1)
-        self.assertTrue(edit_lines[0].startswith("if ($env:RELEASE_TAG -like 'windows-v*') { gh release edit "))
-        self.assertIn('--draft=false --title "鲸语 $env:VERSION · Windows x64" --notes-file "$notes"', edit_lines[0])
-        self.assertTrue(edit_lines[0].endswith('if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }'))
-        self.assertGreater(self.release.index(edit_lines[0]), self.release.index("gh release upload"))
-        self.assertNotIn("gh release delete", self.release)
+        workflows = ROOT / ".github/workflows"
+        for workflow in (self.release, (workflows / "release.yml").read_text(encoding="utf-8")):
+            self.assertNotIn("contents: write", workflow)
+            self.assertNotIn("gh release upload", workflow)
+            self.assertNotIn("--clobber", workflow)
+        publish = (workflows / "publish.yml").read_text(encoding="utf-8")
+        self.assertEqual(publish.count("contents: write"), 1)
+        self.assertIn("branches: ['verify/v*', 'release/v*']", publish)
+        self.assertIn("needs: [android-checks, windows-checks, android-candidate, windows-candidate]", publish)
+        self.assertIn("release_gate.py verify candidate", publish)
+        self.assertIn("release_gate.py select candidate", publish)
+        self.assertEqual(publish.count("run-id: ${{ steps.verified.outputs.run_id }}"), 2)
+        self.assertIn("release_gate.py publish candidate", publish)
+        self.assertNotIn("--clobber", publish)
 
 
 class PackageTests(unittest.TestCase):

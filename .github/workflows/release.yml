@@ -1,37 +1,27 @@
-name: Release APK
-
+name: Android release candidate
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_call:
+    secrets:
+      WHALETALK_RELEASE_KEYSTORE:
+        required: true
+      WHALETALK_RELEASE_STORE_PASSWORD:
+        required: true
+      WHALETALK_RELEASE_KEY_PASSWORD:
+        required: true
+      WHALETALK_RELEASE_KEY_ALIAS:
+        required: true
+      WHALETALK_RELEASE_CERT_SHA256:
+        required: true
   workflow_dispatch:
-    inputs:
-      checkout_ref:
-        description: 'Git commit, branch, or tag to build (default: this workflow ref)'
-        required: false
-        default: ''
-      previous_tag:
-        description: 'Previous release with Android ZIP and checksums (default: newest complete release, or v1.8.0)'
-        required: false
-        default: ''
-      release_tag:
-        description: 'GitHub Release tag. Leave blank on manual runs to upload a signed verification APK.'
-        required: false
-        default: ''
-
 permissions:
-  contents: write
-
-concurrency:
-  group: release-apk
-  cancel-in-progress: false
+  contents: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      PREVIOUS_FALLBACK_TAG: v1.8.0
+      PREVIOUS_TAG: v1.9.10
     steps:
       - name: Free runner disk space
         run: |
@@ -41,56 +31,11 @@ jobs:
           sudo docker system prune -af || true
           df -h
 
-      - name: Resolve build refs
-        id: refs
-        env:
-          INPUT_CHECKOUT: ${{ inputs.checkout_ref }}
-          INPUT_PREVIOUS: ${{ inputs.previous_tag }}
-          INPUT_RELEASE: ${{ inputs.release_tag }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_CHECKOUT}" ]; then
-            CHECKOUT="${INPUT_CHECKOUT}"
-          else
-            CHECKOUT="${GITHUB_REF}"
-          fi
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_RELEASE}" ]; then
-            RELEASE_TAG="${INPUT_RELEASE}"
-          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            RELEASE_TAG="${GITHUB_REF_NAME}"
-          else
-            RELEASE_TAG=""
-          fi
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_PREVIOUS}" ]; then
-            PREVIOUS="${INPUT_PREVIOUS}"
-          else
-            PREVIOUS=""
-            CANDIDATES="$(gh release list --limit 100 --json tagName,isDraft,isPrerelease | jq -r \
-              --arg rel "${RELEASE_TAG}" '[.[] | select((.isDraft|not) and (.isPrerelease|not) and (.tagName != $rel) and (.tagName | test("^v[0-9]+[.][0-9]+[.][0-9]+$"))) | .tagName] | .[]')"
-            while IFS= read -r CANDIDATE; do
-              [ -n "${CANDIDATE}" ] || continue
-              ASSETS="$(gh release view "${CANDIDATE}" --json assets --jq '[.assets[].name] | join("\n")' || true)"
-              if grep -Eq '^WhaleTalk-Android-[0-9.]+-arm64-v8a[.]zip$' <<< "${ASSETS}" \
-                && grep -Eq '^WhaleTalk-[0-9.]+-SHA256[.]txt$' <<< "${ASSETS}"; then
-                PREVIOUS="${CANDIDATE}"
-                break
-              fi
-            done <<< "${CANDIDATES}"
-            if [ -z "${PREVIOUS}" ] || [ "${PREVIOUS}" = "${RELEASE_TAG}" ]; then
-              PREVIOUS="${PREVIOUS_FALLBACK_TAG}"
-            fi
-          fi
-          echo "checkout=${CHECKOUT}" >> "$GITHUB_OUTPUT"
-          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "previous_tag=${PREVIOUS}" >> "$GITHUB_OUTPUT"
-          echo "Building checkout=${CHECKOUT} release_tag=${RELEASE_TAG} previous_tag=${PREVIOUS}"
-
       - name: Checkout application sources
         uses: actions/checkout@v4
         with:
-          ref: ${{ steps.refs.outputs.checkout }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
           lfs: true
           fetch-depth: 0
 
@@ -140,7 +85,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          PREVIOUS_TAG: ${{ steps.refs.outputs.previous_tag }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/previous"
@@ -323,7 +267,6 @@ jobs:
 
       - name: Verify signature and package release files
         env:
-          RELEASE_TAG: ${{ steps.refs.outputs.release_tag }}
           WHALETALK_RELEASE_CERT_SHA256: ${{ secrets.WHALETALK_RELEASE_CERT_SHA256 }}
         run: |
           set -euo pipefail
@@ -337,101 +280,30 @@ jobs:
           cp validation/rust-native-verification.json native/rust/target/rust-build.json \
             native/rust/target/rust-dependency-sources.zip dist/
           cp "$RUNNER_TEMP/rust-runtime-extraction.txt" dist/
-          if [ -n "$RELEASE_TAG" ]; then
-            python3 tools/bigfish/deliver.py
-          else
-            cp validation/apk-verification.json dist/
-            (cd dist && sha256sum ./*.apk > SHA256SUMS.txt)
-          fi
+          python3 tools/bigfish/deliver.py
+          printf '%s\n' "$GITHUB_SHA" > dist/android.commit
+          cp validation/apk-verification.json dist/
           ls -lh dist/
-
-      - name: Upload signed verification APK
-        if: steps.refs.outputs.release_tag == ''
+      - name: Upload Android release candidate
         uses: actions/upload-artifact@v4
         with:
-          name: WhaleTalk-signed-ARM64-verification
+          name: WhaleTalk-Android-${{ github.sha }}
+          retention-days: 3
           compression-level: 0
           if-no-files-found: error
           path: |
-            dist/*.apk
-            dist/SHA256SUMS.txt
+            dist/WhaleTalk-Android-*.apk
+            dist/WhaleTalk-Android-*.zip
+            dist/WhaleTalk-*-SHA256.txt
+            dist/android.commit
             dist/apk-verification.json
+      - name: Upload Android build evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: WhaleTalk-Android-evidence
+          retention-days: 3
+          path: |
             dist/rust-native-verification.json
             dist/rust-build.json
             dist/rust-dependency-sources.zip
             dist/rust-runtime-extraction.txt
-
-      - name: Publish GitHub Release
-        if: steps.refs.outputs.release_tag != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ steps.refs.outputs.release_tag }}
-          CHECKOUT_REF: ${{ steps.refs.outputs.checkout }}
-          CERT: ${{ secrets.WHALETALK_RELEASE_CERT_SHA256 }}
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import os, pathlib, re
-          changelog = pathlib.Path("docs/CHANGELOG.md").read_text(encoding="utf8")
-          match = re.search(r"(## v1\.\d+\.\d+（鲸语 WhaleTalk）.*?)(?=\n## |\Z)", changelog, re.S)
-          body = match.group(1).strip() if match else changelog.split("\n## ", 1)[0].strip()
-          tag = os.environ["RELEASE_TAG"]
-          cert = os.environ["CERT"]
-          notes = f"""# 鲸语 {tag.lstrip('v')}
-
-          ## 下载一个适合你设备的文件
-
-          在页面下方展开 **Assets**。手机和电脑分别打包，如果还没看到对应附件，等该平台构建完成后再刷新。
-
-          | 设备 | 文件名结尾 | 使用方法 |
-          | --- | --- | --- |
-          | Android 8.0+ ARM64 | `arm64-v8a.apk` | 约 1 GB，点开安装，建议预留 6 GB |
-          | 手机浏览器拦截 APK | `arm64-v8a.zip` | 解压后安装里面的 APK |
-          | Windows 10/11 x64 | `x64-setup.exe` | 双击打开安装向导 |
-          | Windows 便携版 | `x64-portable.zip` | 完整解压后运行 WhaleTalk.exe |
-
-          首次使用先准备环境、保存模型、试发「你好」，收到文字回复后再按需登录机器人 QQ。
-
-          [手机上手](https://github.com/{os.environ['GH_REPO']}/blob/{tag}/docs/INSTALL.md) · [Windows 上手](https://github.com/{os.environ['GH_REPO']}/blob/{tag}/docs/INSTALL-WINDOWS.md) · [常见问题](https://github.com/{os.environ['GH_REPO']}/blob/{tag}/docs/TROUBLESHOOTING.md)
-
-          {body}
-
-          ## 校验与升级
-
-          `source.zip` 和 `Source code` 是源码，无法安装。Windows 安装包未做 Authenticode 签名，请从本页下载，核对对应平台的 `SHA256.txt` 校验清单。
-
-          本版本使用仓库维护用的长期签名密钥，证书 SHA-256 为 `{cert}`。
-          该证书与鲸语 1.3.9 的签名不同。若手机上已经安装 1.3.9，不能直接覆盖升级；请先在旧版导出备份，卸载后再安装本版本，然后导入备份。
-          """
-          # dedent
-          notes = "\n".join(line[10:] if line.startswith("          ") else line for line in notes.splitlines())
-          pathlib.Path(os.environ["RUNNER_TEMP"], "release-notes.md").write_text(notes.strip() + "\n", encoding="utf8")
-          print("notes written")
-          PY
-          # Prefer the official checksum filename used by 1.3.9
-          VERSION="${RELEASE_TAG#v}"
-          if [ -f "dist/SHA256SUMS.txt" ]; then
-            cp dist/SHA256SUMS.txt "dist/WhaleTalk-${VERSION}-SHA256.txt"
-          fi
-          TARGET="$(git rev-parse HEAD)"
-          FILES=(
-            "dist/WhaleTalk-Android-${VERSION}-arm64-v8a.zip"
-            "dist/WhaleTalk-Android-${VERSION}-arm64-v8a.apk"
-            "dist/WhaleTalk-Android-${VERSION}-source.zip"
-            "dist/WhaleTalk-${VERSION}-SHA256.txt"
-          )
-          for f in "${FILES[@]}"; do
-            test -f "$f"
-            ls -lh "$f"
-          done
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "${FILES[@]}" --clobber
-            gh release edit "$RELEASE_TAG" --title "鲸语 ${VERSION}" --notes-file "$RUNNER_TEMP/release-notes.md"
-          else
-            gh release create "$RELEASE_TAG" "${FILES[@]}" \
-              --title "鲸语 ${VERSION}" \
-              --notes-file "$RUNNER_TEMP/release-notes.md" \
-              --target "$TARGET"
-          fi
-          gh release view "$RELEASE_TAG"

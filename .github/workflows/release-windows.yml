@@ -1,71 +1,25 @@
-name: Release Windows
-
+name: Windows release candidate
 on:
-  push:
-    tags: ['v*', 'windows-v*']
+  workflow_call:
   workflow_dispatch:
-    inputs:
-      checkout_ref:
-        description: 'Commit, branch or tag to build (blank: workflow ref)'
-        required: false
-        default: ''
-      release_tag:
-        description: 'Release tag matching v<desktop version>; blank: checksum preview Artifact only'
-        required: false
-        default: ''
-      runtime_mode:
-        description: 'bundled: complete offline runtime (default); bootstrap: lightweight UI preview'
-        type: choice
-        options: [bundled, bootstrap]
-        default: bundled
-      runtime_lock_url:
-        description: 'Optional HTTPS URL of a complete windows-sources.lock.json for bundled builds'
-        required: false
-        default: ''
-      runtime_lock_sha256:
-        description: 'Required SHA-256 of runtime_lock_url when supplied'
-        required: false
-        default: ''
-
 permissions:
-  contents: write
-
-concurrency:
-  group: release-windows
-  cancel-in-progress: false
+  contents: read
 
 jobs:
   release:
     runs-on: windows-latest
     timeout-minutes: 180
+    env:
+      PYTHONUTF8: '1'
     defaults:
       run:
         shell: pwsh
     steps:
-      - name: Resolve build refs
-        id: refs
-        env:
-          INPUT_CHECKOUT: ${{ inputs.checkout_ref }}
-          INPUT_RELEASE: ${{ inputs.release_tag }}
-          INPUT_MODE: ${{ inputs.runtime_mode }}
-        run: |
-          $checkout = if ($env:INPUT_CHECKOUT) { $env:INPUT_CHECKOUT } else { $env:GITHUB_REF }
-          $release = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
-            $env:INPUT_RELEASE
-          } elseif ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { '' }
-          # Default to bundled so GitHub Releases ship a ready-to-use all-in-one installer.
-          $mode = if ($env:INPUT_MODE) { $env:INPUT_MODE } else { 'bundled' }
-          foreach ($value in @($checkout, $release, $mode)) {
-            if ($value -match "[\r\n]") { throw 'Multiline build inputs are not supported' }
-          }
-          "checkout=$checkout" >> $env:GITHUB_OUTPUT
-          "release_tag=$release" >> $env:GITHUB_OUTPUT
-          "runtime_mode=$mode" >> $env:GITHUB_OUTPUT
-
       - name: Checkout application sources
         uses: actions/checkout@v4
         with:
-          ref: ${{ steps.refs.outputs.checkout }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
           lfs: true
           fetch-depth: 0
       - name: Setup Python
@@ -122,73 +76,56 @@ jobs:
         run: python tools/build_support/build_windows_runtime.py --check-lock
       - name: Run Windows Python unit tests
         run: python -m unittest discover -s tools/bigfish/tests -v
-      - name: Assemble selected runtime and bundle configuration
+      - name: Assemble full runtime and bundle configuration
         id: prepare
-        env:
-          RELEASE_TAG: ${{ steps.refs.outputs.release_tag }}
-          RUNTIME_MODE: ${{ steps.refs.outputs.runtime_mode }}
-          RUNTIME_LOCK_URL: ${{ inputs.runtime_lock_url }}
-          RUNTIME_LOCK_SHA256: ${{ inputs.runtime_lock_sha256 }}
         run: |
-          python tools/build_support/package_windows_release.py prepare --mode "$env:RUNTIME_MODE" --runtime desktop/target/windows-runtime --config desktop/target/windows-release.conf.json
+          $logs = Join-Path $env:RUNNER_TEMP 'assemble.log'
+          python tools/build_support/package_windows_release.py prepare --mode bundled --runtime desktop/target/windows-runtime --config desktop/target/windows-release.conf.json 2>&1 | Tee-Object -FilePath $logs
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content $logs -Tail 12 | ForEach-Object { Write-Host "::error title=Windows assembly::$_" }
+            exit 1
+          }
+      - name: Verify the bundled Python, engine and production guards
+        shell: bash
+        run: |
+          set -o pipefail
+          root=desktop/target/windows-runtime
+          "$root/runtime/python/python.exe" -I -B -X utf8 tools/bigfish/tests/check_chat_engine.py "$root/runtime/astrbot" "$root/manager/patches" 2>&1 | tee smoke.log || {
+            tail -22 smoke.log | cut -c1-400 | sed 's/^/::error title=Windows engine::/'
+            exit 1
+          }
       - name: Build Tauri NSIS release
         shell: bash
         working-directory: desktop/src-tauri
         run: |
           tauri --version
-          tauri build --bundles nsis --config ../target/windows-release.conf.json -- --locked
+          set -o pipefail
+          tauri build --bundles nsis --config ../target/windows-release.conf.json -- --locked 2>&1 | tee ../target/tauri.log || {
+            tail -20 ../target/tauri.log | cut -c1-400 | sed 's/^/::error title=Windows bundler::/'
+            exit 1
+          }
       - name: Package setup portable and SHA256
         run: |
           python tools/build_support/package_windows_release.py package --runtime desktop/target/windows-runtime --binary desktop/target/release/whaletalk-desktop.exe --installer-dir desktop/target/release/bundle/nsis --dist desktop/target/windows-dist
-      - name: Upload Windows release preview
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:GITHUB_SHA | Set-Content -Encoding ascii desktop/target/windows-dist/windows.commit
+      - name: Verify full installer payload against the portable manifest
+        shell: bash
+        run: |
+          set -o pipefail
+          python tools/build_support/check_installer.py desktop/target/windows-dist desktop/target/windows-runtime 2>&1 | tee setup-check.log || {
+            tail -15 setup-check.log | cut -c1-400 | sed 's/^/::error title=NSIS verification::/'
+            exit 1
+          }
+      - name: Upload Windows release candidate
         uses: actions/upload-artifact@v4
         with:
-          name: WhaleTalk-Windows-${{ steps.prepare.outputs.version }}-x64-${{ steps.refs.outputs.runtime_mode }}
+          name: WhaleTalk-Windows-${{ github.sha }}
+          retention-days: 3
           compression-level: 0
           if-no-files-found: error
           path: |
+            desktop/target/windows-dist/windows.commit
             desktop/target/windows-dist/WhaleTalk-Windows-${{ steps.prepare.outputs.version }}-x64-setup.exe
             desktop/target/windows-dist/WhaleTalk-Windows-${{ steps.prepare.outputs.version }}-x64-portable.zip
             desktop/target/windows-dist/WhaleTalk-Windows-${{ steps.prepare.outputs.version }}-SHA256.txt
-      - name: Publish GitHub Release
-        if: steps.refs.outputs.release_tag != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ steps.refs.outputs.release_tag }}
-          VERSION: ${{ steps.prepare.outputs.version }}
-          RUNTIME_MODE: ${{ steps.refs.outputs.runtime_mode }}
-        run: |
-          $target = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $existingTag = git rev-parse --verify "refs/tags/$env:RELEASE_TAG^{commit}" 2>$null
-          if ($LASTEXITCODE -eq 0 -and $existingTag -ne $target) {
-            throw 'Release tag points at a different commit; build that tag explicitly'
-          }
-          $notes = Join-Path $env:RUNNER_TEMP 'windows-release-notes.md'
-          @(
-            "# 鲸语 $env:VERSION · Windows x64"
-            ''
-            if ($env:RUNTIME_MODE -eq 'bundled') {
-              '完整一键安装版（bundled）：已内置 Python 3.13、AstrBot 4.29.3、陪伴插件、SnowLuma 2.4.2 与独立托管官方 NTQQ 9.9.37.54395，下载后直接安装即可使用，无需手动配置环境。'
-            } else {
-              '轻量预览版（bootstrap）：仅供桌面界面与打包结构预览，启动服务需使用 bundled 完整版。'
-            }
-            ''
-            '安装版选 *-x64-setup.exe；绿色便携版完整解压 *-x64-portable.zip 后运行 WhaleTalk.exe。'
-            '程序当前未做 Authenticode 签名，若 Windows SmartScreen 提示请选择「更多信息 → 仍要运行」；SHA256.txt 用于文件完整性校验。使用说明见仓库 docs/INSTALL-WINDOWS.md。'
-          ) | Set-Content -Encoding utf8 $notes
-          gh release view "$env:RELEASE_TAG" --repo "$env:GH_REPO" *> $null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create "$env:RELEASE_TAG" --repo "$env:GH_REPO" --target "$target" --title "鲸语 $env:VERSION" --notes-file "$notes"
-            # Android may have created the same Release between view and create.
-            if ($LASTEXITCODE -ne 0) {
-              gh release view "$env:RELEASE_TAG" --repo "$env:GH_REPO" *> $null
-              if ($LASTEXITCODE -ne 0) { throw 'Could not create or find the shared Release' }
-            }
-          }
-          $prefix = "desktop/target/windows-dist/WhaleTalk-Windows-$env:VERSION"
-          gh release upload "$env:RELEASE_TAG" --repo "$env:GH_REPO" "$prefix-x64-setup.exe" "$prefix-x64-portable.zip" "$prefix-SHA256.txt" --clobber
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($env:RELEASE_TAG -like 'windows-v*') { gh release edit "$env:RELEASE_TAG" --repo "$env:GH_REPO" --draft=false --title "鲸语 $env:VERSION · Windows x64" --notes-file "$notes"; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
-          # Existing Android release title/notes/assets are preserved for shared v* tags.

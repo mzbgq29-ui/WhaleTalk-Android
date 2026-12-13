@@ -1,0 +1,89 @@
+name: WhaleTalk release
+on:
+  push:
+    branches: ['verify/v*', 'release/v*']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: whaletalk-${{ startsWith(github.ref_name, 'release/') && 'public-release' || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  android-checks:
+    if: startsWith(github.ref_name, 'verify/')
+    uses: ./.github/workflows/ci.yml
+  windows-checks:
+    if: startsWith(github.ref_name, 'verify/')
+    uses: ./.github/workflows/ci-windows.yml
+  android-candidate:
+    if: startsWith(github.ref_name, 'verify/')
+    uses: ./.github/workflows/release.yml
+    secrets:
+      WHALETALK_RELEASE_KEYSTORE: ${{ secrets.WHALETALK_RELEASE_KEYSTORE }}
+      WHALETALK_RELEASE_STORE_PASSWORD: ${{ secrets.WHALETALK_RELEASE_STORE_PASSWORD }}
+      WHALETALK_RELEASE_KEY_PASSWORD: ${{ secrets.WHALETALK_RELEASE_KEY_PASSWORD }}
+      WHALETALK_RELEASE_KEY_ALIAS: ${{ secrets.WHALETALK_RELEASE_KEY_ALIAS }}
+      WHALETALK_RELEASE_CERT_SHA256: ${{ secrets.WHALETALK_RELEASE_CERT_SHA256 }}
+  windows-candidate:
+    if: startsWith(github.ref_name, 'verify/')
+    uses: ./.github/workflows/release-windows.yml
+  verify:
+    needs: [android-checks, windows-checks, android-candidate, windows-candidate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: WhaleTalk-Android-${{ github.sha }}
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: WhaleTalk-Windows-${{ github.sha }}
+          path: candidate
+      - name: Verify both distributions, source, notes and all seven files
+        run: python -B tools/build_support/release_gate.py verify candidate
+  publish:
+    if: startsWith(github.ref_name, 'release/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Find successful verification at the current main commit
+        id: verified
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -B tools/build_support/release_gate.py select candidate
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.verified.outputs.run_id }}
+          name: WhaleTalk-Android-${{ github.sha }}
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.verified.outputs.run_id }}
+          name: WhaleTalk-Windows-${{ github.sha }}
+          path: candidate
+      - name: Verify all files, publish the draft and check public downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_RUN: ${{ steps.verified.outputs.run_id }}
+        run: python -B tools/build_support/release_gate.py publish candidate

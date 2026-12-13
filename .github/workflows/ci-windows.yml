@@ -1,12 +1,20 @@
 name: Windows Desktop CI
 on:
+  workflow_call:
   push:
+    branches-ignore: ['release/**', 'verify/**']
     paths:
       - 'desktop/**'
       - 'runtime/windows-sources.lock.json'
       - 'runtime/projects.lock.json'
       - 'tools/build_support/build_windows_runtime.py'
       - 'tools/build_support/package_windows_release.py'
+      - 'tools/build_support/check_installer.py'
+      - 'tools/build_support/release_gate.py'
+      - 'tools/bigfish/tests/test_release_gate.py'
+      - 'tools/bigfish/tests/test_whaletalk_chat.py'
+      - 'tools/bigfish/tests/check_chat_engine.py'
+      - '.github/workflows/publish.yml'
       - 'tools/bigfish/tests/requirements-windows.txt'
       - 'tools/bigfish/tests/test_windows_runtime.py'
       - 'app/src/main/assets/runtime/**'
@@ -22,6 +30,12 @@ on:
       - 'runtime/projects.lock.json'
       - 'tools/build_support/build_windows_runtime.py'
       - 'tools/build_support/package_windows_release.py'
+      - 'tools/build_support/check_installer.py'
+      - 'tools/build_support/release_gate.py'
+      - 'tools/bigfish/tests/test_release_gate.py'
+      - 'tools/bigfish/tests/test_whaletalk_chat.py'
+      - 'tools/bigfish/tests/check_chat_engine.py'
+      - '.github/workflows/publish.yml'
       - 'tools/bigfish/tests/requirements-windows.txt'
       - 'tools/bigfish/tests/test_windows_runtime.py'
       - 'app/src/main/assets/runtime/**'
