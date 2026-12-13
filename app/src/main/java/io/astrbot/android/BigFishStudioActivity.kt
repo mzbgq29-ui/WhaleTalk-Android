@@ -648,7 +648,7 @@ open class BigFishStudioActivity : ComponentActivity() {
                 vm.options = vm.options.copy(vision = it)
             }
             StudioInsetDivider()
-            StudioDisclosure("自定义请求头", summary = if (headers.isNotBlank()) "已填写" else null) {
+            StudioDisclosure("自定义请求头", summary = if (vm.customHeaders.isNotBlank()) "已填写" else null) {
                 StudioField(vm.customHeaders, { vm.customHeaders = it }, "请求头", multiline = true, enabled = enabled,
                     hint = "每行一条 Name: Value，或填写 JSON 对象。不要在此填写 API Key。")
             }
