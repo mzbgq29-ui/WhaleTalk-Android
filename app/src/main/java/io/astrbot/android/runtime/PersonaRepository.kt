@@ -39,6 +39,29 @@ internal class PersonaRepository(private val context: Context) {
     }.getOrElse { PersonaInstallation(unavailable = it.message?.takeIf { message -> message.any { c -> c in '\u4e00'..'\u9fff' } }
         ?.let(SecretRedactor::redact) ?: AppText.get(R.string.ui_this_persona_database_version_is_incompatible_copy_the_prompt)) }
 
+    /** Stage the default in the existing setup transaction. Only the engine creates a fresh database. */
+    fun stageFirstLaunch(updated: JSONObject, preset: PersonaPreset): Boolean {
+        if (database.exists() || File(database.path + "-wal").exists() || DurableFiles.exists(undo)) return false
+        val runner = updated.getJSONObject("agent_runner")
+        val settings = runner.getJSONObject("config")
+        val selected = settings.optJSONObject("persona") ?: JSONObject().also { settings.put("persona", it) }
+        if (runner.optString("runner_type") != "local" || selected.optString("persona_id", "default") != "default") return false
+        check(!hasPendingChange)
+        DurableFiles.write(journal, JSONObject().put("schema", 1).put("firstLaunch", true)
+            .put("target", preset.databaseId).put("prompt", preset.prompt))
+        selected.put("persona_id", preset.databaseId)
+        return true
+    }
+
+    fun verifyFirstLaunch(preset: PersonaPreset) {
+        check(personaObject(readConfig()).getString("persona_id") == preset.databaseId) { "默认人设未能生效" }
+        open(readOnly = true).use { db ->
+            checkSchema(db)
+            check(exists(db, preset.databaseId)) { "默认人设尚未就绪" }
+        }
+        DurableFiles.write(undo, JSONObject().put("schema", 1).put("previous", "default").put("applied", preset.databaseId))
+    }
+
     fun begin(preset: PersonaPreset?, applyDefault: Boolean, restorePrevious: Boolean = false) {
         checkLocalized(!hasPendingChange) { AppText.get(R.string.ui_an_unfinished_persona_operation_must_be_recovered_first) }
         val configuration = readConfig()
@@ -87,6 +110,18 @@ internal class PersonaRepository(private val context: Context) {
     fun recover(): Boolean {
         val record = DurableFiles.read(journal) ?: return false
         checkLocalized(record.getInt("schema") == 1) { AppText.get(R.string.ui_incompatible_persona_recovery_record_data_is_preserved) }
+        if (record.optBoolean("firstLaunch")) {
+            // The setup journal owns the prior config. Never remove an unrelated or user-edited persona.
+            if (database.isFile) open().use { db ->
+                val created = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personas'", null)
+                    .use { it.moveToFirst() }
+                if (created) db.delete("personas", "persona_id = ? AND system_prompt = ?",
+                    arrayOf(record.getString("target"), record.getString("prompt")))
+            }
+            if (DurableFiles.read(undo)?.optString("applied") == record.getString("target")) DurableFiles.removeRecord(undo)
+            DurableFiles.removeRecord(journal)
+            return true
+        }
         val configuration = readConfig()
         open().use { db ->
             checkSchema(db)

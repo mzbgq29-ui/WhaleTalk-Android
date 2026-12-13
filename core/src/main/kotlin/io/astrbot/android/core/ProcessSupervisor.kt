@@ -52,6 +52,7 @@ class ProcessSupervisor(
                     if (event.upstreamRequested || autoRestart()) {
                         runCatching { startInternal(false) }.onFailure { onExited(Event.Exited(generation, -1)) }
                     } else {
+                        mutableState.value = mutableState.value.copy(retryPending = false)
                         log("${id.label} 已关闭自动重连，取消待执行的重启")
                     }
                 }
@@ -170,21 +171,24 @@ class ProcessSupervisor(
         val upstreamRequested = maintenance == MaintenanceState.IDLE &&
             runCatching { expectedRestart(event.exitCode) }.getOrDefault(false)
         val blocked = terminalFailure(event.exitCode)
+        val retry = blocked == null && (upstreamRequested || autoRestart())
+        val decision = if (retry) restartPolicy.onUnexpectedExit(monotonicMillis(), true, maintenance)
+            else RestartDecision.Suppressed
         if (!upstreamRequested) {
             history.processFailed(blocked ?: "进程意外退出，代码 ${event.exitCode}", wallClockMillis())
             mutableState.value = mutableState.value.copy(process = ProcessState.CRASHED,
                 health = HealthState.UNKNOWN, qq = QqState.UNKNOWN, oneBot = OneBotState.UNKNOWN,
-                checkedAtMillis = null, detail = blocked ?: "进程退出，代码 ${event.exitCode}", history = history.history)
+                checkedAtMillis = null, retryPending = decision is RestartDecision.Retry, detail = blocked ?: "进程退出，代码 ${event.exitCode}", history = history.history)
         }
         if (blocked != null) {
             log("${id.label} $blocked")
             return
         }
-        if (!upstreamRequested && !autoRestart()) {
+        if (!retry) {
             log("${id.label} 已关闭自动重连，保持停止")
             return
         }
-        when (val decision = restartPolicy.onUnexpectedExit(monotonicMillis(), true, maintenance)) {
+        when (decision) {
             RestartDecision.Suppressed -> Unit
             RestartDecision.Exhausted -> {
                 mutableState.value = mutableState.value.copy(process = ProcessState.CRASHED,

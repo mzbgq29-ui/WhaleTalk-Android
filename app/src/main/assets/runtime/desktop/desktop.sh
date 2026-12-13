@@ -97,12 +97,15 @@ trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 Xvfb "$DISPLAY" -screen 0 "${desktop_geometry}x24" -nolisten tcp -extension MIT-SHM -auth "$XAUTHORITY" > "$desktop_root/logs/xvfb.log" 2>&1 &
 xvfb_pid="$!"
-for desktop_attempt in {1..75}; do
+for desktop_attempt in {1..79}; do
     if xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then break; fi
     kill -0 "$xvfb_pid"
-    sleep 0.2
+    if (( desktop_attempt <= 4 )); then sleep 0.05; else sleep 0.2; fi
+    if (( desktop_attempt == 79 )); then xdpyinfo -display "$DISPLAY" >/dev/null; fi
 done
-xdpyinfo -display "$DISPLAY" >/dev/null
+if [[ ${WHALETALK_DISPLAY_TOKEN:-} =~ ^[0-9a-f]{32}$ ]]; then
+    printf '%s' "$WHALETALK_DISPLAY_TOKEN" > "$desktop_root/display-ready"
+fi
 : > "$desktop_root/logs/fluxbox.log"
 supervise_helper fluxbox "$desktop_root/logs/fluxbox.log" env HOME="$desktop_root/desktop-home" fluxbox -rc "$desktop_root/desktop-home/.fluxbox/init" &
 desktop_supervisors+=("$!")

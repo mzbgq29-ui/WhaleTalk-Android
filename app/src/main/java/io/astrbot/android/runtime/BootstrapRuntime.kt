@@ -33,7 +33,6 @@ class BootstrapRuntime(private val context: Context) {
 
     suspend fun install(progress: (String) -> Unit = {}) = withContext(Dispatchers.IO) {
         lock.withLock {
-            val manifest = bundledManifest()
             val marker = File(rootfs, ".astrbot-bootstrap.json")
             if (DurableFiles.exists(marker)) {
                 val installed = requireNotNull(DurableFiles.read(marker)) { "运行记录不完整，原数据已保留" }
@@ -47,7 +46,7 @@ class BootstrapRuntime(private val context: Context) {
                 return@withLock
             }
             val staging = File(rootfs.parentFile, "ubuntu.installing")
-            prepareAt(staging, manifest, progress)
+            prepareAt(staging, bundledManifest(), progress)
             // Only an interrupted, uncommitted bootstrap can exist here.
             checkLocalized(!rootfs.exists()) { AppText.get(R.string.ui_unrecognized_existing_runtime_initialization_stopped_data_is_preserved) }
             DurableFiles.move(staging, rootfs)
@@ -67,31 +66,7 @@ class BootstrapRuntime(private val context: Context) {
             val assetBase = "bootstrap/$abi"
             requireLocalized(manifest.getString("abi") == abi) { AppText.get(R.string.ui_bundled_runtime_architecture_mismatch) }
             progress(AppText.get(R.string.ui_verifying_bundled_ubuntu_resources))
-            val digest = MessageDigest.getInstance("SHA-256")
-            var bytesRead = 0L
-            context.assets.open("$assetBase/ubuntu.tar.bin").use { input ->
-                val buffer = ByteArray(128 * 1024)
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    digest.update(buffer, 0, count)
-                    bytesRead += count
-                }
-            }
-            val actual = digest.digest().joinToString("") { "%02x".format(it) }
             val expected = manifest.getString("sha256")
-            requireLocalized(actual == expected) {
-                // Keep checksum details in exported runtime logs, with a short recovery hint in the UI.
-                runCatching {
-                    RuntimeStore.log(context, LogCategory.RUNTIME).append(
-                        "${Instant.now()} Ubuntu asset integrity mismatch: " +
-                            "asset=$assetBase/ubuntu.tar.bin abi=$abi bytesRead=$bytesRead " +
-                            "expectedSha256=$expected actualSha256=$actual"
-                    )
-                }
-                AppText.get(R.string.ui_ubuntu_resource_integrity_check_failed)
-            }
             requireLocalized(manifest.getLong("unpackedBytes") in 1..(12L * 1024 * 1024 * 1024)) { AppText.get(R.string.ui_resource_size_exceeds_the_supported_limit) }
             RuntimeStorageAdvice.fromManifest(manifest, context.filesDir.usableSpace)?.takeIf { it.shouldWarn }?.let {
                 progress(it.message)
@@ -100,7 +75,28 @@ class BootstrapRuntime(private val context: Context) {
             checkLocalized(staging.mkdirs()) { AppText.get(R.string.ui_cannot_create_runtime_staging_directory) }
             try {
                 progress(AppText.get(R.string.ui_extracting_ubuntu_runtime))
-                extract(assetBase, staging, manifest.getLong("unpackedBytes"), progress)
+                try {
+                    RuntimeArchiveExtractor.extractAssetVerified(
+                        context,
+                        "$assetBase/ubuntu.tar.bin",
+                        expected,
+                        staging,
+                        manifest.getLong("unpackedBytes"),
+                        progress,
+                        replace = false,
+                        entriesText = R.string.ui_extracting_ubuntu_entries,
+                    )
+                } catch (failure: java.io.IOException) {
+                    if (failure.message?.contains("SHA-256 mismatch") == true) {
+                        runCatching {
+                            RuntimeStore.log(context, LogCategory.RUNTIME).append(
+                                "${Instant.now()} Ubuntu asset integrity mismatch: asset=$assetBase/ubuntu.tar.bin abi=$abi ${failure.message}"
+                            )
+                        }
+                        throw LocalizedStateException(AppText.get(R.string.ui_ubuntu_resource_integrity_check_failed), failure)
+                    }
+                    throw failure
+                }
                 prepareDesktopSnapshot(staging, manifest, progress)
                 listOf("root", "tmp", "proc", "sys", "dev", "run", "var/tmp", "var/log", "var/cache", "persistent").forEach { File(staging, it).mkdirs() }
                 Os.chmod(File(staging, "tmp").path, 1023)
@@ -230,19 +226,8 @@ class BootstrapRuntime(private val context: Context) {
         fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         checkLocalized(snapshot.getString("bundleSHA256") == sha(bundle)) { AppText.get(R.string.qq_bundle_missing) }
         progress(AppText.get(R.string.qq_snapshot_verify))
-        val digest = MessageDigest.getInstance("SHA-256")
-        var size = 0L
-        context.assets.open("$asset/desktop.tar.bin").use { input ->
-            val buffer = ByteArray(128 * 1024)
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count); size += count
-            }
-        }
-        checkLocalized(size == snapshot.getLong("bytes") &&
-            digest.digest().joinToString("") { "%02x".format(it) } == snapshot.getString("sha256")) { AppText.get(R.string.qq_bundle_missing) }
+        val packedSize = context.assets.openFd("$asset/desktop.tar.bin").use { it.declaredLength }
+        checkLocalized(packedSize == snapshot.getLong("bytes")) { AppText.get(R.string.qq_bundle_missing) }
         // This overlay contains dpkg state. Apply it only before committing a new
         // bootstrap, never to an existing guest with user-installed packages.
         check(!File(staging, ".astrbot-bootstrap.json").exists())
@@ -258,21 +243,32 @@ class BootstrapRuntime(private val context: Context) {
             check(path.parent.toFile().canonicalFile.toPath().startsWith(root))
             java.nio.file.Files.deleteIfExists(path)
         }
-        extract(asset, staging, unpacked, progress, image = "desktop.tar.bin", replace = true,
-            entriesText = R.string.qq_snapshot_extract)
+        try {
+            RuntimeArchiveExtractor.extractAssetVerified(
+                context,
+                "$asset/desktop.tar.bin",
+                snapshot.getString("sha256"),
+                staging,
+                unpacked,
+                progress,
+                replace = true,
+                entriesText = R.string.qq_snapshot_extract,
+            )
+        } catch (failure: java.io.IOException) {
+            if (failure.message?.contains("SHA-256 mismatch") == true) {
+                throw LocalizedStateException(AppText.get(R.string.qq_bundle_missing), failure)
+            }
+            throw failure
+        }
         val marker = JSONObject(File(staging, "var/lib/astrbot-manager/desktop-packages.json").readText())
         checkLocalized(marker.getString("bundleSHA256") == snapshot.getString("bundleSHA256") &&
             marker.getString("baseRuntimeSHA256") == base.getString("sha256")) { AppText.get(R.string.qq_bundle_missing) }
     }
 
-    private suspend fun extract(assetBase: String, staging: File, expectedBytes: Long, progress: (String) -> Unit,
-                                image: String = "ubuntu.tar.bin", replace: Boolean = false,
-                                entriesText: Int = R.string.ui_extracting_ubuntu_entries) {
-        RuntimeArchiveExtractor.extractAsset(context, "$assetBase/$image", staging, expectedBytes,
-            progress, replace, entriesText)
-    }
-
     fun processBuilder(vararg command: String): ProcessBuilder = processBuilderAt(rootfs, *command)
+
+    fun processBuilderInDir(guestWorkdir: String, vararg command: String): ProcessBuilder =
+        processBuilderAtWithWorkdir(rootfs, isSeccompDisabledForCurrentKernel(context), guestWorkdir, *command)
 
     fun terminalProcessBuilder(columns: Int, rows: Int, vararg command: String): ProcessBuilder = processBuilder(*command).apply {
         require(columns in 1..1000 && rows in 1..1000)
@@ -378,7 +374,15 @@ class BootstrapRuntime(private val context: Context) {
         }
     }
 
-    private fun processBuilderAt(guestRoot: File, disableSeccomp: Boolean, vararg command: String): ProcessBuilder {
+    private fun processBuilderAt(guestRoot: File, disableSeccomp: Boolean, vararg command: String): ProcessBuilder =
+        processBuilderAtWithWorkdir(guestRoot, disableSeccomp, "/root", *command)
+
+    private fun processBuilderAtWithWorkdir(
+        guestRoot: File,
+        disableSeccomp: Boolean,
+        guestWorkdir: String,
+        vararg command: String,
+    ): ProcessBuilder {
         val tmp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
         // Android has no /dev/shm; Electron needs a private writable shared-memory directory.
         val sharedMemory = File(context.cacheDir, "guest-shm").apply { mkdirs() }
@@ -413,7 +417,7 @@ class BootstrapRuntime(private val context: Context) {
             "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "${sharedMemory.path}:/dev/shm",
             "-b", "${persistent.path}:/persistent", "-b", "${manager.path}:/manager", "-b", "${sharedFiles.path}:/android-share",
         ) + machineIdBinding + hostPathBindings + listOf(
-            "-w", "/root",
+            "-w", guestWorkdir,
             "/usr/bin/env", "-i", "HOME=/root", "USER=root", "TMPDIR=/tmp",
             "PATH=/manager/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "ANDROID_SHARED_DIR=/android-share",
             "LANG=C.UTF-8", "TERM=xterm-256color", "SHELL=/bin/bash",

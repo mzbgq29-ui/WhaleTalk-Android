@@ -33,6 +33,7 @@ internal object DeviceBridge {
     private var server: LocalServerSocket? = null
     private var session: String? = null
     private var listener: Job? = null
+    private var guestScript: ByteArray? = null
     private val clients = java.util.concurrent.ConcurrentHashMap.newKeySet<LocalSocket>()
     private fun configuration(context: Context) = File(context.filesDir, "manager/device-access/session.json")
 
@@ -146,9 +147,10 @@ internal object DeviceBridge {
     }
 
     @Synchronized fun prepareGuest(context: Context) {
-        val directory = File(context.filesDir, "manager/bin").apply { mkdirs() }
+        val directory = File(context.filesDir, "manager/bin")
         val target = File(directory, "android-device")
-        val bytes = context.assets.open("runtime/device/android-device.py").use { it.readBytes() }
+        directory.mkdirs()
+        val bytes = guestScript ?: context.assets.open("runtime/device/android-device.py").use { it.readBytes() }.also { guestScript = it }
         if (!target.isFile || !target.readBytes().contentEquals(bytes)) {
             val temporary = File(directory, "android-device.new")
             temporary.writeBytes(bytes); Os.chmod(temporary.path, 448)

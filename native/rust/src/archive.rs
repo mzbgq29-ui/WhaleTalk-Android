@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Bounded APK-region gzip/tar extraction. Links are deferred until regular
 //! files are complete, and every parent remains confined to the staging tree.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Write};
 use std::os::fd::FromRawFd;
@@ -14,6 +14,7 @@ use flate2::read::MultiGzDecoder;
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
 use jni::JNIEnv;
+use sha2::{Digest, Sha256};
 
 const BUFFER_BYTES: usize = 128 * 1024;
 const MAX_FILE_BYTES: u64 = 1024 * 1024 * 1024;
@@ -101,6 +102,45 @@ impl<R: Read> Read for CancelReader<'_, R> {
     fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
         crate::check_cancelled(self.cancellation).map_err(io::Error::other)?;
         self.source.read(output)
+    }
+}
+
+struct HashingReader<R> {
+    inner: R,
+    digest: Sha256,
+    bytes_read: u64,
+}
+
+impl<R: Read> HashingReader<R> {
+    fn new(inner: R) -> Self {
+        Self {
+            inner,
+            digest: Sha256::new(),
+            bytes_read: 0,
+        }
+    }
+
+    fn finish(mut self, cancel: &AtomicBool) -> Result<(u64, String), String> {
+        let mut sink = [0_u8; 64 * 1024];
+        loop {
+            crate::check_cancelled(cancel)?;
+            let count = self.read(&mut sink).map_err(|error| error.to_string())?;
+            if count == 0 {
+                break;
+            }
+        }
+        Ok((self.bytes_read, format!("{:x}", self.digest.finalize())))
+    }
+}
+
+impl<R: Read> Read for HashingReader<R> {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        let count = self.inner.read(output)?;
+        if count > 0 {
+            self.digest.update(&output[..count]);
+            self.bytes_read = self.bytes_read.saturating_add(count as u64);
+        }
+        Ok(count)
     }
 }
 
@@ -571,6 +611,263 @@ fn extract_reader_with_limits<R: Read, F: FnMut(i32, i32) -> Result<(), String>>
     Ok(())
 }
 
+fn extract_verified_reader<R: Read, F: FnMut(i32, i32) -> Result<(), String>>(
+    source: R,
+    expected_sha256: &str,
+    destination: &Path,
+    expected_bytes: u64,
+    replace: bool,
+    cancellation: &AtomicBool,
+    progress: F,
+) -> Result<(), String> {
+    if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid expected archive SHA-256".into());
+    }
+    let mut hashing = HashingReader::new(source);
+    extract_reader(
+        &mut hashing,
+        destination,
+        expected_bytes,
+        replace,
+        cancellation,
+        progress,
+    )?;
+    let (_bytes, actual_sha256) = hashing.finish(cancellation)?;
+    if !actual_sha256.eq_ignore_ascii_case(expected_sha256) {
+        return Err(format!(
+            "Archive SHA-256 mismatch: expected {expected_sha256}, actual {actual_sha256}"
+        ));
+    }
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct ManifestFileSpec {
+    bytes: u64,
+    sha256: String,
+}
+
+fn file_sha256(
+    path: &Path,
+    expected_len: u64,
+    buffer: &mut [u8],
+    cancel: &AtomicBool,
+) -> Result<Option<String>, String> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    if !meta.is_file() || std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+        return Err("Manifest destination must be an unlinked regular file".into());
+    }
+    if meta.len() != expected_len {
+        return Ok(None);
+    }
+    let mut input = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let mut digest = Sha256::new();
+    let mut seen = 0_u64;
+    loop {
+        crate::check_cancelled(cancel)?;
+        let n = input.read(buffer).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        seen = seen.saturating_add(n as u64);
+        if seen > expected_len {
+            return Ok(None);
+        }
+        digest.update(&buffer[..n]);
+    }
+    if seen != expected_len {
+        return Ok(None);
+    }
+    Ok(Some(format!("{:x}", digest.finalize())))
+}
+
+/// Single-pass SnowLuma manifest tar.gz extractor: hashes the whole archive while
+/// streaming decompression, verifies every file's exact size & SHA-256, and skips
+/// already-verified resumed files in staging.
+#[allow(clippy::too_many_arguments)]
+fn extract_manifest_tar_reader<R: Read, F: FnMut(&str, u64, u64) -> Result<(), String>>(
+    source: R,
+    expected_archive_sha256: &str,
+    manifest_files_json: &str,
+    destination: &Path,
+    expected_unpacked_bytes: u64,
+    cancellation: &AtomicBool,
+    mut progress: F,
+) -> Result<(), String> {
+    const MAX_MANIFEST_ENTRY_BYTES: u64 = 160 * 1024 * 1024;
+    crate::check_cancelled(cancellation)?;
+    if expected_archive_sha256.len() != 64
+        || !expected_archive_sha256
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("Invalid expected archive SHA-256".into());
+    }
+    let specs: HashMap<String, ManifestFileSpec> =
+        serde_json::from_str(manifest_files_json).map_err(|e| format!("Invalid manifest: {e}"))?;
+    let metadata = fs::symlink_metadata(destination).map_err(|e| e.to_string())?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err("Archive staging root must be a real directory".into());
+    }
+    let root = fs::canonicalize(destination).map_err(|e| e.to_string())?;
+
+    // A previous APK may have left an interrupted staging tree. Reject unlisted files and
+    // aliases before updating any resumed files. The caller removes invalid staging data.
+    let mut pending = vec![root.clone()];
+    while let Some(parent) = pending.pop() {
+        for item in fs::read_dir(parent).map_err(|e| e.to_string())? {
+            crate::check_cancelled(cancellation)?;
+            let path = item.map_err(|e| e.to_string())?.path();
+            let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            if meta.is_dir() {
+                pending.push(path);
+            } else {
+                let name = path
+                    .strip_prefix(&root)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .ok_or("Invalid staging path")?;
+                if !meta.is_file()
+                    || std::os::unix::fs::MetadataExt::nlink(&meta) != 1
+                    || !specs.contains_key(name)
+                {
+                    return Err("Unexpected file in manifest staging directory".into());
+                }
+            }
+        }
+    }
+    let mut hashing = HashingReader::new(source);
+    let cancel_reader = CancelReader {
+        source: &mut hashing,
+        cancellation,
+    };
+    let decoder = MultiGzDecoder::new(BufReader::with_capacity(BUFFER_BYTES, cancel_reader));
+    let mut archive = tar::Archive::new(decoder);
+    let mut seen = HashSet::with_capacity(specs.len());
+    let mut verified_parents = HashSet::new();
+    let mut buffer = vec![0_u8; BUFFER_BYTES];
+    let mut total = 0_u64;
+
+    for entry in archive.entries().map_err(|e| e.to_string())? {
+        crate::check_cancelled(cancellation)?;
+        let mut entry = entry.map_err(|e| e.to_string())?;
+        let kind = entry.header().entry_type();
+        if !kind.is_file() || kind.is_symlink() || kind.is_hard_link() {
+            return Err("Manifest archive contains non-regular entry".into());
+        }
+        let raw_name = entry
+            .path()
+            .map_err(|e| e.to_string())?
+            .to_str()
+            .ok_or("Invalid archive path encoding")?
+            .to_owned();
+        let relative = entry_path(&raw_name)?;
+        let Some(spec) = specs.get(&raw_name) else {
+            return Err(format!("Unexpected manifest archive entry: {raw_name}"));
+        };
+        if !seen.insert(raw_name.clone()) {
+            return Err(format!("Duplicate manifest archive entry: {raw_name}"));
+        }
+        let size = entry.size();
+        if size != spec.bytes || size > MAX_MANIFEST_ENTRY_BYTES {
+            return Err(format!("Invalid manifest entry size: {raw_name}"));
+        }
+        ensure_directory(
+            &root,
+            relative.parent().unwrap_or_else(|| Path::new("")),
+            Some(&mut verified_parents),
+        )?;
+        let target = root.join(&relative);
+        let already_valid = file_sha256(&target, size, &mut buffer, cancellation)?
+            .is_some_and(|digest| digest.eq_ignore_ascii_case(&spec.sha256));
+        let mode = if matches!(raw_name.as_str(), "node" | "launcher.sh") {
+            0o700
+        } else {
+            0o600
+        };
+        if already_valid {
+            OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                .open(&target)
+                .and_then(|f| f.set_permissions(fs::Permissions::from_mode(mode)))
+                .map_err(|e| e.to_string())?;
+            let mut skipped = 0_u64;
+            while skipped < size {
+                crate::check_cancelled(cancellation)?;
+                let want = (size - skipped).min(buffer.len() as u64) as usize;
+                let n = entry.read(&mut buffer[..want]).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    return Err("Archive entry truncated while skipping".into());
+                }
+                skipped += n as u64;
+            }
+            total = total
+                .checked_add(size)
+                .ok_or("Archive extracted size overflow")?;
+        } else {
+            let mut output =
+                destination_file(&root, &relative, false, false, Some(&mut verified_parents))?;
+            let mut file_hash = Sha256::new();
+            let mut written = 0_u64;
+            loop {
+                crate::check_cancelled(cancellation)?;
+                let n = entry.read(&mut buffer).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                written = written
+                    .checked_add(n as u64)
+                    .ok_or("Archive file size overflow")?;
+                total = total
+                    .checked_add(n as u64)
+                    .ok_or("Archive extracted size overflow")?;
+                if written > size || total > expected_unpacked_bytes {
+                    return Err("Manifest archive exceeded declared size".into());
+                }
+                output.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
+                file_hash.update(&buffer[..n]);
+            }
+            if written != size {
+                return Err("Manifest archive file truncated".into());
+            }
+            let actual_file_hash = format!("{:x}", file_hash.finalize());
+            if !actual_file_hash.eq_ignore_ascii_case(&spec.sha256) {
+                return Err(format!("Manifest file SHA-256 mismatch: {raw_name}"));
+            }
+            output
+                .set_permissions(fs::Permissions::from_mode(mode))
+                .map_err(|e| e.to_string())?;
+        }
+        progress(&raw_name, total, expected_unpacked_bytes)?;
+    }
+
+    if seen.len() != specs.len() || total != expected_unpacked_bytes {
+        return Err("Manifest archive incomplete".into());
+    }
+    let mut decoder = archive.into_inner();
+    loop {
+        crate::check_cancelled(cancellation)?;
+        if decoder.read(&mut buffer).map_err(|e| e.to_string())? == 0 {
+            break;
+        }
+    }
+    drop(decoder);
+    let (_bytes, actual_archive_sha) = hashing.finish(cancellation)?;
+    if !actual_archive_sha.eq_ignore_ascii_case(expected_archive_sha256) {
+        return Err("Manifest archive SHA-256 mismatch".into());
+    }
+    Ok(())
+}
+
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_io_astrbot_android_core_NativeArchive_extractNative(
@@ -619,6 +916,124 @@ pub extern "system" fn Java_io_astrbot_android_core_NativeArchive_extractNative(
             }
         }
         result
+    });
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_io_astrbot_android_core_NativeArchive_extractVerifiedNative(
+    mut env: JNIEnv,
+    _class: JClass,
+    descriptor: jint,
+    offset: jlong,
+    length: jlong,
+    expected_sha256: JString,
+    destination: JString,
+    expected_bytes: jlong,
+    replace: jboolean,
+    progress: JObject,
+    cancellation: jlong,
+) {
+    crate::jni_call(&mut env, |env| {
+        if expected_bytes < 0 || progress.is_null() {
+            return Err("Invalid native archive arguments".into());
+        }
+        let expected_sha256: String = env
+            .get_string(&expected_sha256)
+            .map_err(|error| error.to_string())?
+            .into();
+        let destination: String = env
+            .get_string(&destination)
+            .map_err(|error| error.to_string())?
+            .into();
+        let token = crate::cancellation(cancellation)?;
+        let source = RegionReader::duplicate(descriptor, offset, length)?;
+        let result = extract_verified_reader(
+            source,
+            &expected_sha256,
+            Path::new(&destination),
+            expected_bytes as u64,
+            replace != 0,
+            &token,
+            |entries, links| {
+                env.call_method(
+                    &progress,
+                    "onProgress",
+                    "(II)V",
+                    &[JValue::Int(entries), JValue::Int(links)],
+                )
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+            },
+        );
+        if let Err(message) = &result {
+            if message.starts_with("Invalid archive path") && !env.exception_check().unwrap_or(true)
+            {
+                let _ = env.throw_new("java/lang/IllegalArgumentException", message);
+            }
+        }
+        result
+    });
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_io_astrbot_android_core_NativeArchive_extractManifestTarNative(
+    mut env: JNIEnv,
+    _class: JClass,
+    descriptor: jint,
+    offset: jlong,
+    length: jlong,
+    expected_archive_sha256: JString,
+    manifest_files_json: JString,
+    destination: JString,
+    expected_unpacked_bytes: jlong,
+    progress: JObject,
+    cancellation: jlong,
+) {
+    crate::jni_call(&mut env, |env| {
+        if expected_unpacked_bytes < 0 || progress.is_null() {
+            return Err("Invalid native manifest archive arguments".into());
+        }
+        let expected_archive_sha256: String = env
+            .get_string(&expected_archive_sha256)
+            .map_err(|error| error.to_string())?
+            .into();
+        let manifest_files_json: String = env
+            .get_string(&manifest_files_json)
+            .map_err(|error| error.to_string())?
+            .into();
+        let destination: String = env
+            .get_string(&destination)
+            .map_err(|error| error.to_string())?
+            .into();
+        let token = crate::cancellation(cancellation)?;
+        let source = RegionReader::duplicate(descriptor, offset, length)?;
+        extract_manifest_tar_reader(
+            source,
+            &expected_archive_sha256,
+            &manifest_files_json,
+            Path::new(&destination),
+            expected_unpacked_bytes as u64,
+            &token,
+            |name, written, total| {
+                env.with_local_frame(4, |env| -> jni::errors::Result<()> {
+                    let jname = JObject::from(env.new_string(name)?);
+                    env.call_method(
+                        &progress,
+                        "onProgress",
+                        "(Ljava/lang/String;JJ)V",
+                        &[
+                            JValue::Object(&jname),
+                            JValue::Long(written as jlong),
+                            JValue::Long(total as jlong),
+                        ],
+                    )?;
+                    Ok(())
+                })
+                .map_err(|error| error.to_string())
+            },
+        )
     });
 }
 
@@ -976,6 +1391,82 @@ mod tests {
     }
 
     #[test]
+    fn single_pass_verified_extract_and_manifest_tar_enforce_sha256_and_resume() {
+        let sandbox = Sandbox::new();
+        let root = sandbox.root();
+        let bytes = fixture(|builder| {
+            file(builder, "node", b"node-binary");
+            file(builder, "native/hook.so", b"hook-payload");
+        });
+        let archive_sha = format!("{:x}", Sha256::digest(&bytes));
+        extract_verified_reader(
+            Cursor::new(&bytes),
+            &archive_sha,
+            &root,
+            23,
+            false,
+            &AtomicBool::new(false),
+            |_, _| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(fs::read(root.join("node")).unwrap(), b"node-binary");
+
+        // Wrong archive SHA-256 is rejected
+        let bad_root = sandbox.0.join("bad-sha");
+        fs::create_dir(&bad_root).unwrap();
+        assert!(extract_verified_reader(
+            Cursor::new(&bytes),
+            &"0".repeat(64),
+            &bad_root,
+            23,
+            false,
+            &AtomicBool::new(false),
+            |_, _| Ok(()),
+        )
+        .is_err());
+
+        // Manifest tar extraction + resume skips already-valid file
+        let manifest_root = sandbox.0.join("manifest-extract");
+        fs::create_dir(&manifest_root).unwrap();
+        let node_sha = format!("{:x}", Sha256::digest(b"node-binary"));
+        let hook_sha = format!("{:x}", Sha256::digest(b"hook-payload"));
+        let manifest_json = serde_json::json!({
+            "node": {"bytes": 11, "sha256": node_sha},
+            "native/hook.so": {"bytes": 12, "sha256": hook_sha},
+        })
+        .to_string();
+        extract_manifest_tar_reader(
+            Cursor::new(&bytes),
+            &archive_sha,
+            &manifest_json,
+            &manifest_root,
+            23,
+            &AtomicBool::new(false),
+            |_, _, _| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::metadata(manifest_root.join("node"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        // Second run resumes cleanly over existing verified files
+        extract_manifest_tar_reader(
+            Cursor::new(&bytes),
+            &archive_sha,
+            &manifest_json,
+            &manifest_root,
+            23,
+            &AtomicBool::new(false),
+            |_, _, _| Ok(()),
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn cancellation_is_observed_during_native_entry_processing() {
         let sandbox = Sandbox::new();
         let root = sandbox.root();
@@ -1046,8 +1537,9 @@ mod tests {
             }
             let source = File::open(assets.join(directory).join(archive)).unwrap();
             let token = AtomicBool::new(false);
-            extract_reader(
+            extract_verified_reader(
                 source,
+                manifest["sha256"].as_str().unwrap(),
                 &root,
                 expected,
                 directory.starts_with("desktop"),
@@ -1063,6 +1555,23 @@ mod tests {
             )
             .unwrap();
         }
+        let snow = assets.join("snowluma/arm64-v8a");
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(snow.join("manifest.json")).unwrap()).unwrap();
+        let runtime = sandbox.0.join("snowluma");
+        fs::create_dir(&runtime).unwrap();
+        extract_manifest_tar_reader(
+            File::open(snow.join("runtime.tar.bin")).unwrap(),
+            manifest["sha256"].as_str().unwrap(),
+            &manifest["files"].to_string(),
+            &runtime,
+            manifest["unpackedBytes"].as_u64().unwrap(),
+            &AtomicBool::new(false),
+            |_, _, _| Ok(()),
+        )
+        .unwrap();
+        assert!(runtime.join("node").is_file());
+        assert!(runtime.join("index.mjs").is_file());
         for relative in [
             "usr/bin/env",
             "usr/bin/python3",

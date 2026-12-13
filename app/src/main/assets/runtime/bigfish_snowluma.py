@@ -203,15 +203,20 @@ def main():
     # including discovery before a QQ PID's environment can be inspected.
     runtime=prepare_ipc_directory()
     env.update(SNOWLUMA_HOOK_RUNTIME_DIR=str(runtime),XDG_RUNTIME_DIR=str(runtime))
-    desktop=launch(['/bin/bash',str(DESKTOP/'desktop.sh')],env=env)
+    # The desktop already validates Xauthority with xdpyinfo. A fresh token avoids
+    # both stale readiness and a second stream of subprocesses under PRoot.
+    token=secrets.token_hex(16)
+    ready=DESKTOP/'display-ready'
+    desktop=launch(['/bin/bash',str(DESKTOP/'desktop.sh')],env=dict(env,WHALETALK_DISPLAY_TOKEN=token))
     active_desktop=desktop
     deadline=time.monotonic()+30
-    while subprocess.run(['/usr/bin/xdpyinfo','-display',':20'],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
-        if stopping:return 0
-        if desktop.poll() is not None or time.monotonic()>deadline: raise RuntimeError('QQ login desktop failed to start')
-        time.sleep(.2)
     password=(STATE/'bootstrap-password').read_text().strip()
     port=manager['port']
+    while True:
+        if stopping:return 0
+        if desktop.poll() is not None or time.monotonic()>deadline: raise RuntimeError('QQ login desktop failed to start')
+        if ready.is_file() and ready.read_text()==token: break
+        time.sleep(.05)
     snow_env=dict(env,SNOWLUMA_HOOK_AUTOLOAD='0',SNOWLUMA_WEBUI_HOST='127.0.0.1',SNOWLUMA_WEBUI_PORT=str(port),SNOWLUMA_WEBUI_BOOTSTRAP_PASSWORD=password,SNOWLUMA_ACCEPT_EULA='1',SNOWLUMA_ACCEPT_PRIVACY='1',SNOWLUMA_LOG_MAX_TOTAL_MB='128',SNOWLUMA_LOG_RETAIN_DAYS='3')
     snow_args=[str(DESKTOP/'guest-compat'),str(RUNTIME/'node'),str(RUNTIME/'index.mjs')]
     snow=launch(snow_args,env=snow_env,cwd=STATE)

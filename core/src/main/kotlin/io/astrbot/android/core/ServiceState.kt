@@ -43,6 +43,7 @@ data class ServiceStatus(
     val detail: String = "",
     val processGeneration: Long = 0,
     val history: ServiceHistory = ServiceHistory(),
+    val retryPending: Boolean = false,
 ) {
     val ready: Boolean get() = process == ProcessState.RUNNING &&
         health in setOf(HealthState.AVAILABLE, HealthState.RECHECKING, HealthState.DISABLED)

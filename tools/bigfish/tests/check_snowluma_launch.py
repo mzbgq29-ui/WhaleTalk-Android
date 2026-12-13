@@ -45,6 +45,8 @@ with tempfile.TemporaryDirectory(prefix='bigfish-snow-launch-') as temporary:
     calls = []
 
     def launch(arguments, env=None, cwd=None):
+        if not calls:
+            (launcher.DESKTOP / 'display-ready').write_text(env['WHALETALK_DISPLAY_TOKEN'])
         calls.append((arguments, env, cwd))
         directory = Path(env['SNOWLUMA_HOOK_RUNTIME_DIR'])
         assert directory == launcher.ROOT.parent.parent / 'sl-ipc'
@@ -94,6 +96,9 @@ with tempfile.TemporaryDirectory(prefix='bigfish-snow-launch-') as temporary:
             return self.returncode
 
     def fake_launch(arguments, env=None, cwd=None):
+        if not bridge_calls:
+            assert (launcher.DESKTOP / 'display-ready').read_text() != env['WHALETALK_DISPLAY_TOKEN']
+            (launcher.DESKTOP / 'display-ready').write_text(env['WHALETALK_DISPLAY_TOKEN'])
         proc = FakeProc(f'proc-{len(bridge_calls)}')
         bridge_calls.append((arguments, proc))
         launcher.children.append(proc)

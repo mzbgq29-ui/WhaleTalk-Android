@@ -5,19 +5,32 @@ import json
 import os
 from pathlib import Path
 import runpy
+import tempfile
 import sys
 import uuid
 
 from astrbot_instance import AstrBotInstance, InstanceBlocked, configured_endpoint
 
+nonce = os.environ["ASTRBOT_MANAGER_OBSERVATION_NONCE"]
 try:
     instance_lock = AstrBotInstance().acquire(configured_endpoint())
-except (InstanceBlocked, OSError):
+except (InstanceBlocked, OSError, ValueError, TypeError) as error:
+    # Leave the active owner's migration record intact, even when two launches overlap.
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir="/manager", delete=False) as report:
+            json.dump({"nonce": nonce, "status": getattr(error, "status", "inspection-failed")}, report)
+        os.replace(report.name, "/manager/astrbot-blocked.json")
+    except OSError:
+        pass
     print("AstrBot instance guard: startup blocked; check the existing instance and dashboard port.", flush=True)
     sys.exit(73)
 
+# The launcher's argv is visible to guest processes. Keep credentials out of it.
+password_file = Path("/persistent/manager/astrbot-initial-password")
+if password_file.is_file():
+    os.environ["ASTRBOT_DASHBOARD_INITIAL_PASSWORD"] = password_file.read_text(encoding="utf-8").rstrip("\r\n")
+
 sys.path.insert(0, "/opt/astrbot")
-nonce = os.environ["ASTRBOT_MANAGER_OBSERVATION_NONCE"]
 target = Path("/manager/astrbot-startup.json")
 log_policy = "pending"
 restart_policy = "pending"
@@ -89,6 +102,13 @@ if (__version__ in ("4.29.1", "4.29.3") and inspect.iscoroutinefunction(original
             raise
         finally:
             migration_active = False
+        if not migration_failed and os.environ.get("WHALETALK_FIRST_PERSONA") == nonce:
+            try:
+                from initial_persona import install as install_first_persona
+                await install_first_persona(args[0], args[1], nonce)
+            except Exception:
+                record("failed", __version__)
+                raise
         record("failed" if migration_failed else "passed", __version__)
         return result
 

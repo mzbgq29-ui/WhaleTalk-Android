@@ -15,20 +15,30 @@ import java.io.InputStream
 
 /** APK assets are read directly from their bounded file region by the Rust extractor. */
 internal object RuntimeArchiveExtractor {
-    suspend fun extractAsset(
+    /** Single-pass Rust SHA-256 verification and tar.gz extraction directly from APK asset fd. */
+    suspend fun extractAssetVerified(
         context: Context,
         asset: String,
+        expectedSha256: String,
         staging: File,
         expectedBytes: Long,
         progress: (String) -> Unit = {},
         replace: Boolean = false,
         entriesText: Int = R.string.ui_extracting_ubuntu_entries,
     ) = withContext(Dispatchers.IO) {
-        // .bin assets are stored uncompressed in the APK. Keep the descriptor alive
-        // across the complete native operation; Rust duplicates it and uses pread.
         context.assets.openFd(asset).use { source ->
-            extractDescriptor(source.parcelFileDescriptor.fd, source.startOffset, source.declaredLength,
-                staging, expectedBytes, progress, replace, entriesText)
+            NativeArchive.extractVerified(
+                source.parcelFileDescriptor.fd,
+                source.startOffset,
+                source.declaredLength,
+                expectedSha256,
+                staging.path,
+                expectedBytes,
+                replace,
+            ) { entries, links ->
+                progress(if (links >= 0) AppText.get(R.string.ui_preparing_ubuntu_links_entries, links)
+                    else AppText.get(entriesText, entries))
+            }
         }
     }
 

@@ -5,21 +5,18 @@ package io.astrbot.android.runtime
 import android.content.Context
 import android.os.StatFs
 import android.system.Os
+import io.astrbot.android.core.NativeArchive
 import io.astrbot.android.core.ServiceId
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.zip.GZIPInputStream
 
 /** Private platform distribution. Vendor JavaScript, authentication and agreements are preserved. */
 class BigFishSnowLuma(private val context: Context) {
@@ -38,14 +35,6 @@ class BigFishSnowLuma(private val context: Context) {
     }
     fun versionLockEnabled(): Boolean = QqHotUpdateGuard.lockEnabled(context)
     fun setVersionLockEnabled(enabled: Boolean) = QqHotUpdateGuard.setLockEnabled(context, enabled)
-    private fun shaFile(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(65536)
-            while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
     private fun log(message: String) {
         RuntimeStore.log(context, LogCategory.MANAGER).append("${java.time.Instant.now()} $message")
     }
@@ -81,87 +70,43 @@ class BigFishSnowLuma(private val context: Context) {
         root.mkdirs(); Os.chmod(root.path, 448)
         val manifest = context.assets.open("$asset/manifest.json").bufferedReader().use { JSONObject(it.readText()) }
         val unpacked = manifest.getLong("unpackedBytes")
-        val needed = unpacked * 2 + 64L * 1024 * 1024
-        val available = StatFs(context.filesDir.path).availableBytes
-        check(available >= needed) {
-            "准备 SnowLuma 运行层需要约 ${needed / 1024 / 1024} MB 可用空间，当前仅 ${available / 1024 / 1024} MB"
-        }
         val target = File(root, "runtime")
         val installed = DurableFiles.read(File(target, ".bigfish-runtime.json"))
         if (installed?.optString("sha256") != manifest.getString("sha256") ||
             listOf("node", "index.mjs", "native/snowluma-linux-arm64.so", "native/snowluma-linux-arm64.node").any { !File(target, it).isFile }) {
-            val digest = MessageDigest.getInstance("SHA-256")
-            val packedBytes = runCatching { context.assets.openFd("$asset/runtime.tar.bin").use { it.length } }.getOrDefault(-1L)
-            var read = 0L
-            var lastReport = 0L
-            context.assets.open("$asset/runtime.tar.bin").use { input ->
-                val buffer = ByteArray(131072)
-                while (true) {
-                    coroutine.ensureActive()
-                    val n = input.read(buffer); if (n < 0) break
-                    digest.update(buffer, 0, n); read += n
-                    if (packedBytes > 0 && read - lastReport >= 2L * 1024 * 1024) {
-                        lastReport = read
-                        val fraction = 0.06f + 0.14f * (read.toFloat() / packedBytes.toFloat())
-                        report("正在校验内置包 ${read / 1024 / 1024}/${packedBytes / 1024 / 1024} MB", fraction)
-                    }
-                }
+            val needed = unpacked * 2 + 64L * 1024 * 1024
+            val available = StatFs(context.filesDir.path).availableBytes
+            check(available >= needed) {
+                "准备 SnowLuma 运行层需要约 ${needed / 1024 / 1024} MB 可用空间，当前仅 ${available / 1024 / 1024} MB"
             }
-            check(digest.digest().joinToString("") { "%02x".format(it) } == manifest.getString("sha256")) { "SnowLuma 内置资源校验失败" }
             val staging = File(root, "runtime.installing")
-            if (!staging.isDirectory) {
+            if (!staging.isDirectory || java.nio.file.Files.isSymbolicLink(staging.toPath())) {
                 DurableFiles.delete(staging) { coroutine.ensureActive() }
                 check(staging.mkdirs())
             }
+            // The old marker can survive cancellation between verification and the directory swap.
+            val marker = File(staging, ".bigfish-runtime.json")
+            if (DurableFiles.exists(marker) || File(marker.path + ".new").exists()) DurableFiles.removeRecord(marker)
             val entries = manifest.getJSONObject("files")
-            val expected = entries.keys().asSequence().toSet()
-            val seen = mutableSetOf<String>()
-            var total = 0L
+            var lastProgress = 0L
             try {
-                context.assets.open("$asset/runtime.tar.bin").use { raw -> GZIPInputStream(raw).use { gzip -> TarArchiveInputStream(gzip).use { tar ->
-                    while (true) {
-                        coroutine.ensureActive()
-                        val entry = tar.nextTarEntry ?: break
-                        val name = entry.name
-                        check(entry.isFile && !entry.isSymbolicLink && !entry.isLink && name in expected && seen.add(name)) { "SnowLuma 资源目录不符合预期" }
-                        val out = File(staging, name)
-                        check(out.canonicalPath.startsWith(staging.canonicalPath + "/"))
-                        val spec = entries.getJSONObject(name)
-                        check(entry.size == spec.getLong("bytes") && entry.size <= 160L * 1024 * 1024)
-                        out.parentFile!!.mkdirs()
-                        val alreadyValid = out.isFile && out.length() == entry.size && shaFile(out) == spec.getString("sha256")
-                        if (alreadyValid) {
-                            val buffer = ByteArray(65536)
-                            var skipped = 0L
-                            while (skipped < entry.size) {
-                                coroutine.ensureActive()
-                                val n = tar.read(buffer, 0, minOf(buffer.size.toLong(), entry.size - skipped).toInt())
-                                if (n < 0) break
-                                skipped += n
-                            }
-                            check(skipped == entry.size)
-                            total += entry.size
-                        } else {
-                            val hash = MessageDigest.getInstance("SHA-256")
-                            out.outputStream().use { stream ->
-                                val buffer = ByteArray(65536); var written = 0L
-                                while (true) {
-                                    coroutine.ensureActive()
-                                    val n = tar.read(buffer); if (n < 0) break
-                                    written += n; total += n
-                                    check(written <= entry.size && total <= unpacked)
-                                    stream.write(buffer, 0, n); hash.update(buffer, 0, n)
-                                }
-                                check(written == entry.size)
-                            }
-                            check(hash.digest().joinToString("") { "%02x".format(it) } == spec.getString("sha256"))
-                            Os.chmod(out.path, if (name in listOf("node", "launcher.sh")) 448 else 384)
-                        }
-                        val fraction = 0.20f + 0.70f * (total.toFloat() / unpacked.toFloat().coerceAtLeast(1f))
-                        report("正在解压 $name（已写 ${total / 1024 / 1024} / ${unpacked / 1024 / 1024} MB）", fraction)
+                report("正在校验并解压 QQ 服务", 0.12f)
+                context.assets.openFd("$asset/runtime.tar.bin").use { fd ->
+                    NativeArchive.extractManifestTar(
+                        fd.parcelFileDescriptor.fd,
+                        fd.startOffset,
+                        fd.declaredLength,
+                        manifest.getString("sha256"),
+                        entries.toString(),
+                        staging.path,
+                        unpacked,
+                    ) { name, written, totalBytes ->
+                        if (written != totalBytes && written - lastProgress < 2L * 1024 * 1024) return@extractManifestTar
+                        lastProgress = written
+                        val fraction = 0.15f + 0.75f * (written.toFloat() / totalBytes.toFloat().coerceAtLeast(1f))
+                        report("正在解压 $name（已写 ${written / 1024 / 1024} / ${totalBytes / 1024 / 1024} MB）", fraction)
                     }
-                } } }
-                check(seen.size == entries.length() && total == unpacked)
+                }
                 DurableFiles.write(File(staging, ".bigfish-runtime.json"), manifest)
                 report("正在切换运行层目录", 0.92f)
                 val previous = File(root, "runtime.previous")
@@ -169,8 +114,9 @@ class BigFishSnowLuma(private val context: Context) {
                 if (target.exists()) DurableFiles.move(target, previous)
                 DurableFiles.move(staging, target)
                 DurableFiles.delete(previous) { coroutine.ensureActive() }
-            } catch (failure: CancellationException) {
-                throw failure
+            } catch (failure: java.io.IOException) {
+                if (staging.exists()) DurableFiles.delete(staging) { coroutine.ensureActive() }
+                throw IllegalStateException("QQ 服务文件未通过校验或写入失败，请检查可用空间后重试", failure)
             }
         }
         report("正在清理旧文件并同步消息通道", 0.95f)
@@ -186,9 +132,11 @@ class BigFishSnowLuma(private val context: Context) {
             catch (failure: Throwable) { atomic.failWrite(stream); throw failure }
         }
         val endpoint = requireNotNull(RuntimeConfiguration(context).read(ServiceId.SNOWLUMA).endpoint)
-        DurableFiles.write(File(state, "manager.json"), JSONObject().put("port", endpoint.port)
-            .put("desktopGeometry", if (fullDesktopEnabled()) "1280x800" else "720x960"))
-        Os.chmod(File(state, "manager.json").path, 384)
+        val manager = File(state, "manager.json")
+        val config = JSONObject().put("port", endpoint.port)
+            .put("desktopGeometry", if (fullDesktopEnabled()) "1280x800" else "720x960")
+        if (DurableFiles.read(manager)?.toString() != config.toString()) DurableFiles.write(manager, config)
+        Os.chmod(manager.path, 384)
         val bridge = syncOneBot()
         val script = context.assets.open("runtime/bigfish_snowluma.py").use { it.readBytes() }
         val launcher = File(root, "launch.py")
@@ -213,7 +161,8 @@ class BigFishSnowLuma(private val context: Context) {
             .filter { it.name.matches(Regex("onebot_[0-9]{5,20}\\.json")) }).distinctBy { it.path }
         val inheritedStatus = DurableFiles.read(File(configDir, "onebot.json"))?.optJSONObject("statusCommand")
         for (file in files) {
-            val document = if (file.isFile) JSONObject(file.readText()) else JSONObject()
+            val document = DurableFiles.read(file) ?: JSONObject()
+            val before = document.toString()
             val networks = document.optJSONObject("networks") ?: JSONObject()
                 .put("httpServers", JSONArray()).put("httpClients", JSONArray()).put("wsServers", JSONArray())
             val clients = networks.optJSONArray("wsClients") ?: JSONArray()
@@ -223,7 +172,8 @@ class BigFishSnowLuma(private val context: Context) {
             networks.put("wsClients", retained); document.put("networks", networks)
             document.put("statusCommand", SnowStatusCommand.configuration(document.optJSONObject("statusCommand"), statusCommandEnabled(),
                 if (document.optString("mode") == "snapshot") null else inheritedStatus))
-            DurableFiles.write(file, document); Os.chmod(file.path, 384)
+            if (before != document.toString()) DurableFiles.write(file, document)
+            Os.chmod(file.path, 384)
         }
         return bridge
     }
@@ -263,7 +213,6 @@ class BigFishSnowLuma(private val context: Context) {
     }.getOrDefault(false)
 
     companion object {
-        const val COMMAND = "exec /usr/bin/python3 /manager/extensions/snowluma/launch.py"
         const val PREPARE_TIMEOUT_MS = 15 * 60 * 1000L
     }
 }

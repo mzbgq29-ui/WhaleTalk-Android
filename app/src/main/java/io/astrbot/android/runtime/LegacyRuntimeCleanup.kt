@@ -42,10 +42,13 @@ internal class LegacyRuntimeCleanup(private val context: Context) {
         }
         val original = DurableFiles.read(File(root, ".astrbot-bootstrap.json"))
         if (original != null) {
+            val before = original.toString()
             original.put("id", "ubuntu24.04.3-astrbot4.29.3-snowluma2.4.2")
             original.put("components", JSONObject(File(root, "var/lib/bigfish/runtime-components.json").readText()))
             original.put("legacyBackendRemoved", true)
-            DurableFiles.write(File(root, ".astrbot-bootstrap.json"), original)
+            if (original.toString() != before) {
+                DurableFiles.write(File(root, ".astrbot-bootstrap.json"), original)
+            }
         }
     }
     companion object {

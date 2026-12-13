@@ -37,6 +37,13 @@ jobs:
             tail -10 "$RUNNER_TEMP/engine-pip.log" | cut -c1-400 | sed 's/^/::error title=Engine dependencies::/'
             exit 1
           }
+      - name: Check first boot with the pinned database and persona manager
+        run: |
+          set -o pipefail
+          python -B tools/bigfish/tests/check_mobile_startup.py "$RUNNER_TEMP/engine" 2>&1 | tee "$RUNNER_TEMP/startup.log" || {
+            tail -18 "$RUNNER_TEMP/startup.log" | cut -c1-400 | sed 's/^/::error title=First launch::/'
+            exit 1
+          }
       - name: Check pinned WebChat, QQ and model boundaries without network calls
         run: |
           set -o pipefail
@@ -82,8 +89,12 @@ jobs:
             native/rust/target/rustfmt.patch
       - name: Check and test Rust core
         run: |
-          cargo clippy --locked --manifest-path native/rust/Cargo.toml --all-targets -- -D warnings
-          cargo test --locked --manifest-path native/rust/Cargo.toml --all-targets
+          set -o pipefail
+          (cargo clippy --locked --manifest-path native/rust/Cargo.toml --all-targets -- -D warnings &&
+           cargo test --locked --manifest-path native/rust/Cargo.toml --all-targets) 2>&1 | tee "$RUNNER_TEMP/rust.log" || {
+            tail -30 "$RUNNER_TEMP/rust.log" | cut -c1-400 | sed 's/^/::error title=Rust checks::/'
+            exit 1
+          }
       - name: Install Android NDK
         run: |
           set -euo pipefail

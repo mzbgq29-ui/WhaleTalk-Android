@@ -72,12 +72,19 @@ internal class BundledCompanionPlugins(private val context: Context) {
         for (id in listOf(CompanionConfiguration.MEMORY, CompanionConfiguration.GROUP)) {
             if (!File(data, "plugins/$id/.bigfish-bundled.json").isFile) continue
             val file = File(data, "config/${id}_config.json")
-            val previous = DurableFiles.read(file) ?: JSONObject()
-            val next = if (id == CompanionConfiguration.MEMORY) CompanionConfiguration.memory(previous, options)
-                else CompanionConfiguration.groupChat(previous, bot, options)
-            DurableFiles.write(file, next)
+            val previous = DurableFiles.read(file)
+            val next = if (id == CompanionConfiguration.MEMORY) CompanionConfiguration.memory(previous ?: JSONObject(), options)
+                else CompanionConfiguration.groupChat(previous ?: JSONObject(), bot, options)
+            if (previous == null || previous.toString() != next.toString()) {
+                DurableFiles.write(file, next)
+            }
         }
-        if (botFile.isFile) DurableFiles.write(botFile, CompanionConfiguration.bot(bot, options))
+        if (botFile.isFile) {
+            val updatedBot = CompanionConfiguration.bot(bot, options)
+            if (updatedBot.toString() != bot.toString()) {
+                DurableFiles.write(botFile, updatedBot)
+            }
+        }
     }
     private fun ZipInputStream.readBytesBounded(expected: Int): ByteArray {
         val bytes = ByteArray(expected)

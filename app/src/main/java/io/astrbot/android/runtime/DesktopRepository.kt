@@ -76,6 +76,11 @@ class DesktopRepository(private val context: Context) {
         require(role in listOf("desktop", "qq", "lan"))
         if (!File(runtime.rootfs, "usr/bin/python3").isFile ||
             !File(directory, "processes").isDirectory && !File(directory, "logs").isDirectory) return
+        // Only desktop had unregistered legacy processes. Missing QQ/LAN records need no guest.
+        if (role != "desktop" || session != null) {
+            val records = File(directory, "processes")
+            if (!records.exists() || records.list()?.none { it.endsWith(".json") } == true) return
+        }
         prepareAssets()
         val command = listOf("/usr/bin/python3", "$GUEST/processes.py", "cleanup", role) +
             (session?.let { listOf("--session", it) } ?: emptyList())

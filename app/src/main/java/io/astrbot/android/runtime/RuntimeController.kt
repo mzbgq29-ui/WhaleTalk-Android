@@ -83,6 +83,15 @@ object RuntimeStore {
     fun endRequest(requestId: String) {
         state.update { it.copy(pendingRequests = it.pendingRequests - requestId) }
     }
+    /** Leave backup enumeration, extensions and storage checks to the final refresh. */
+    suspend fun refreshReadiness(context: Context) = withContext(Dispatchers.IO) {
+        LegacyRuntimeCleanup(context).prepareMetadata()
+        val root = File(context.filesDir, "runtime-data/ubuntu")
+        val installed = File(root, ".astrbot-bootstrap.json").isFile
+        val ready = RuntimeReadiness.complete(root)
+        state.update { it.copy(environmentInstalled = installed, componentsReady = ready) }
+    }
+
     suspend fun refreshInstallation(context: Context) = withContext(Dispatchers.IO) {
         LegacyRuntimeCleanup(context).prepareMetadata()
         val root = File(context.filesDir, "runtime-data/ubuntu")
@@ -173,6 +182,7 @@ class RuntimeController(private val context: Context, private val scope: Corouti
     @Volatile private var activeSnowBridge: QqPlatform.Bridge? = null
     private val oneBotObservation = OneBotObservation(context)
     private val astrbotStartup = AstrBotStartup(context)
+    @Volatile private var initialPersona: PersonaPreset? = null
     private val versionWatcher = VersionInspectionWatcher(context.filesDir)
     private val logRetention = UpstreamLogRetention(context.filesDir)
     private var lastLogRetentionDeferred = 0
@@ -215,15 +225,13 @@ class RuntimeController(private val context: Context, private val scope: Corouti
             activeConnections[id] = connection
             updateState { it.copy(webUis = it.webUis + (id to connection)) }
             val launchNonce = if (id == ServiceId.ASTRBOT) oneBotObservation.prepareLaunch() else null
-            if (launchNonce != null) {
-                astrbotStartup.prepare(launchNonce)
-                astrbotStartup.checkInstance(runtime)
-            }
-            runtime.processBuilder("/bin/sh", "-lc", launchCommand(id, launchNonce)).start()
+            val preset = if (launchNonce != null) initialPersona else null
+            if (launchNonce != null) astrbotStartup.prepare(launchNonce, preset)
+            launchProcess(id, launchNonce, preset != null)
         }, onLog = { RuntimeStore.log(context, id).append(it) }, expectedRestart = { exitCode ->
             id == ServiceId.ASTRBOT && astrbotStartup.consumeRestartRequest(exitCode)
         }, initialHistory = histories.read(id), terminalFailure = { exitCode ->
-            if (id == ServiceId.ASTRBOT && exitCode == 73) AppText.get(R.string.astrbot_instance_busy) else null
+            if (id == ServiceId.ASTRBOT && exitCode == 73) astrbotStartup.blockedMessage() else null
         })
     }
 
@@ -355,6 +363,9 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                 var healthGeneration = -1L
                 val interfaceHealth = InterfaceHealthPolicy()
                 var observedLaunch: String? = null
+                var startedAt = 0L
+                var configured: WebUiConnection? = null
+                var nextConfigRead = 0L
                 var completedAt: Long? = null
                 var completedGeneration: Long? = null
                 var observedNetworkRevision = networkRevision.value
@@ -375,7 +386,7 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                         observedNetworkRevision = netRev
                         completedAt = null
                     }
-                    val wait = HealthPollingPolicy.delayMillis(input, completedGeneration, completedAt, android.os.SystemClock.elapsedRealtime())
+                    val wait = HealthPollingPolicy.delayMillis(input, completedGeneration, completedAt, android.os.SystemClock.elapsedRealtime(), startedAt)
                     if (wait == null) {
                         polling.first { it.first.process == ProcessState.RUNNING }
                         continue
@@ -386,12 +397,17 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                     }
                     val before = supervisor.state.value
                     if (before.process == ProcessState.RUNNING) {
+                        val now = android.os.SystemClock.elapsedRealtime()
                         if (healthGeneration != before.processGeneration) {
                             healthGeneration = before.processGeneration
-                            interfaceHealth.reset(android.os.SystemClock.elapsedRealtime())
+                            startedAt = now
+                            interfaceHealth.reset(now)
                             observedLaunch = null
+                            configured = activeConnections[id]
+                            nextConfigRead = now + 5_000L
                         }
-                        if (id == ServiceId.ASTRBOT) astrbotStartup.launchId()?.let { launch ->
+                        val starting = before.health == HealthState.WAITING
+                        if (id == ServiceId.ASTRBOT && (!starting || observedLaunch == null)) astrbotStartup.launchId()?.let { launch ->
                             if (observedLaunch != null && observedLaunch != launch) {
                                 interfaceHealth.reset(android.os.SystemClock.elapsedRealtime())
                                 event(AppText.get(R.string.ui_astrbot_upstream_restart_detected_checking_local_endpoints_and_versions))
@@ -399,18 +415,29 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                             observedLaunch = launch
                         }
                         var connection = activeConnections[id] ?: configuration.read(id)
-                        val configured = configuration.read(id)
-                        var available = interfaceAvailable(id, connection.endpoint)
-                        // Saving a port does not always move the listener until restart. Follow a changed
-                        // endpoint only after the new real interface answers and the old one has stopped.
-                        if (!available && configured != connection && interfaceAvailable(id, configured.endpoint)) {
-                            connection = configured
-                            activeConnections[id] = configured
-                            interfaceHealth.reset(android.os.SystemClock.elapsedRealtime())
+                        if (!starting || now >= nextConfigRead) {
+                            configured = configuration.read(id)
+                            nextConfigRead = now + 5_000L
+                        }
+                        val saved = configured ?: connection
+                        // Never accept another listener while this launcher is still acquiring the instance lock.
+                        val acquired = id != ServiceId.ASTRBOT || observedLaunch != null
+                        var available = acquired && interfaceAvailable(connection.endpoint)
+                        if (acquired && !available && saved != connection && interfaceAvailable(saved.endpoint)) {
+                            connection = saved
+                            activeConnections[id] = saved
+                            interfaceHealth.reset(now)
                             available = true
                         }
-                        val displayed = if (connection != configured) connection.copy(note = AppText.get(R.string.ui_webui_configuration_changed_restart_this_service_to_apply_it)) else connection
-                        updateState { it.copy(webUis = it.webUis + (id to displayed)) }
+                        val displayed = if (connection != saved) connection.copy(note = AppText.get(R.string.ui_webui_configuration_changed_restart_this_service_to_apply_it)) else connection
+                        if (RuntimeStore.state.value.webUis[id] != displayed) updateState { it.copy(webUis = it.webUis + (id to displayed)) }
+                        val health = interfaceHealth.observe(connection.enabled, available, android.os.SystemClock.elapsedRealtime())
+                        if (starting && health == HealthState.WAITING && before.checkedAtMillis != null) {
+                            // Repeated negative probes shouldn't cause UI work, disk writes or QQ queries.
+                            completedAt = android.os.SystemClock.elapsedRealtime()
+                            completedGeneration = before.processGeneration
+                            continue
+                        }
                         val qq = if (available && id == ServiceId.SNOWLUMA) {
                             if (snowEndpoint != connection.endpoint) {
                                 snowEndpoint = connection.endpoint
@@ -431,9 +458,11 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                                 val current = astrBotSupervisor.state.value
                                 current.process == ProcessState.RUNNING && current.processGeneration == astrBot.processGeneration
                             } ?: OneBotState.UNKNOWN else OneBotState.UNKNOWN
-                        val health = interfaceHealth.observe(connection.enabled, available, android.os.SystemClock.elapsedRealtime())
                         val accepted = supervisor.observe(before.processGeneration, health,
                             qq.state, oneBot, System.currentTimeMillis())
+                        if (accepted && starting && health == HealthState.AVAILABLE) {
+                            runCatching { event("${id.label} 本机接口就绪，进程启动后用时 ${android.os.SystemClock.elapsedRealtime() - startedAt} 毫秒") }
+                        }
                         if (accepted && id == ServiceId.SNOWLUMA) {
                             if (before.qq != qq.state) {
                                 event("qq-state ${before.qq.name} -> ${qq.state.name} (process=${before.process.name}, oneBot=${oneBot.name})")
@@ -551,11 +580,12 @@ class RuntimeController(private val context: Context, private val scope: Corouti
             }
             when (action) {
                 "reconcile" -> {
-                    RuntimeStore.refreshInstallation(context)
+                    RuntimeStore.refreshReadiness(context)
                     if (RuntimeStore.state.value.componentsReady) {
                         val wanted = ServiceId.entries.filter { preferences.getBoolean("desired_${it.name}", false) }
                         if (wanted.isNotEmpty()) {
                             configuration.prepareDefaults()
+                            val waiting = mutableListOf<ServiceId>()
                             for (serviceId in wanted) {
                                 if (supervisors.getValue(serviceId).state.value.desiredRunning) continue
                                 if (serviceId == ServiceId.ASTRBOT && withContext(Dispatchers.IO) { bigFishSetup.deferred() }) {
@@ -569,14 +599,15 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                                 if (serviceId == ServiceId.SNOWLUMA) withTimeout(15_000) {
                                     while ((endpoint != null && runCatching { checkPortFree(endpoint) }.isFailure) ||
                                         runCatching { checkPortFree(LocalEndpoint(5920)) }.isFailure) {
-                                        delay(250)
+                                        delay(100)
                                     }
                                 } else if (endpoint != null && serviceId != ServiceId.ASTRBOT) withTimeout(15_000) {
-                                    while (runCatching { checkPortFree(endpoint) }.isFailure) delay(250)
+                                    while (runCatching { checkPortFree(endpoint) }.isFailure) delay(100)
                                 }
                                 supervisors.getValue(serviceId).start()
-                                if (activeConnections[serviceId]?.let { it.enabled && it.endpoint != null } == true) waitForInterface(serviceId)
+                                if (activeConnections[serviceId]?.let { it.enabled && it.endpoint != null } == true) waiting.add(serviceId)
                             }
+                            waitForInterfaces(waiting)
                         }
                     }
                     ssh.refresh()
@@ -732,19 +763,21 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                     // Installation/configuration can suspend after admission. Revalidate the fault
                     // immediately before destructive work; the guard excludes this command's busy flag.
                     if (restartGuard != null && !restartGuard()) return@withLock
-                    if (ServiceId.SNOWLUMA in ids) { snowluma.stop(); desktopRepository.setQqDesired(false); desktop.stopQq() }
                     if (action == "restart") for (serviceId in ids.reversed()) {
                         if (restartGuard != null && !restartGuard()) return@withLock
                         supervisors.getValue(serviceId).stop()
                     }
+                    val waiting = mutableListOf<ServiceId>()
                     for (serviceId in ids) {
                         if (restartGuard == null) {
                             checkLocalized(preferences.edit().putBoolean("desired_${serviceId.name}", true).commit()) { AppText.get(R.string.ui_unable_to_save_runtime_preferences_check_storage_space) }
                         }
                         updateState { it.copy(phase = AppText.get(R.string.ui_starting_d784e, serviceId.label)) }
                         supervisors.getValue(serviceId).start()
-                        // Keep the operation active until each requested local interface is ready.
-                        if (activeConnections[serviceId]?.let { it.enabled && it.endpoint != null } == true) waitForInterface(serviceId)
+                        if (activeConnections[serviceId]?.let { it.enabled && it.endpoint != null } == true) waiting.add(serviceId)
+                    }
+                    waitForInterfaces(waiting)
+                    for (serviceId in ids) {
                         onRestarted?.invoke(supervisors.getValue(serviceId).state.value.processGeneration)
                     }
                 }
@@ -1212,24 +1245,33 @@ class RuntimeController(private val context: Context, private val scope: Corouti
             }
             restartSnow = bridgeChanged && ServiceId.SNOWLUMA in wanted && activeSnowBridge != QqPlatform.bridge(updated)
             if (restartSnow) snowLuma.stop()
+            val preset = if (firstSetup) withContext(Dispatchers.IO) {
+                PersonaLibrary.read(context).firstOrNull { it.id == "blue-whale" }
+                    ?: error("内置鲸语人设缺失，请重新安装完整包")
+            } else null
             withContext(Dispatchers.IO) {
                 UpgradeSnapshot.save(context.filesDir)
+                if (preset != null && personas.stageFirstLaunch(updated, preset)) initialPersona = preset
                 bigFishSetup.prepare(updated, wanted)
             }
             if (launchAstrBot) {
                 check(preferences.edit().putBoolean("desired_ASTRBOT", true).commit()) { "配置保存失败，请检查剩余空间" }
                 resumeAfterMaintenance(listOf(ServiceId.ASTRBOT), validateStartup = true)
             }
-            if (firstSetup) {
-                val preset = PersonaLibrary.read(context).firstOrNull { it.id == "blue-whale" }
-                    ?: error("内置鲸语人设缺失，请重新安装完整包")
-                changePersona("persona-apply", preset.id)
+            if (preset != null) {
+                if (initialPersona != null) withContext(Dispatchers.IO) { personas.verifyFirstLaunch(preset) }
+                else changePersona("persona-apply", preset.id)
             }
             if (restartSnow) resumeAfterMaintenance(listOf(ServiceId.SNOWLUMA), validateStartup = true)
-            withContext(Dispatchers.IO + NonCancellable) { bigFishSetup.commit() }
-            updateState { it.copy(notice = if (firstSetup) "配置完成，下一步登录 QQ" else "设置已应用") }
+            withContext(Dispatchers.IO + NonCancellable) {
+                if (initialPersona != null) personas.commit()
+                initialPersona = null
+                bigFishSetup.commit()
+            }
+            updateState { it.copy(notice = if (firstSetup) "配置完成，可以试聊了" else "设置已应用") }
         } catch (failure: Throwable) {
             withContext(NonCancellable) {
+                initialPersona = null
                 if (restartSnow) snowLuma.stop()
                 if (launchAstrBot) astrBot.stop()
                 if (personas.hasPendingChange) withContext(Dispatchers.IO) { personas.recover() }
@@ -1304,7 +1346,7 @@ class RuntimeController(private val context: Context, private val scope: Corouti
             desktopRepository.install { phase -> updateState { it.copy(phase = phase) } }
             desktop.refresh()
         }
-        RuntimeStore.refreshInstallation(context)
+        RuntimeStore.refreshReadiness(context)
     }
 
     private fun rememberFailure(action: String, failure: Throwable, message: String) {
@@ -1329,34 +1371,46 @@ class RuntimeController(private val context: Context, private val scope: Corouti
         }.onFailure { event(AppText.get(R.string.ui_historical_log_check_did_not_complete_it_will_retry)) }
     }
 
-    private fun launchCommand(id: ServiceId, nonce: String? = null) = when (id) {
-        ServiceId.ASTRBOT -> "cd /opt/astrbot; export HOME=/persistent/home ASTRBOT_ROOT=/persistent/astrbot; " +
-            "export ASTRBOT_MANAGER_OWNED_SERVICE=1; " +
-            "export ASTRBOT_MANAGER_OBSERVATION_NONCE=${requireNotNull(nonce)}; " +
-            "if test -f /persistent/manager/astrbot-initial-password; then " +
-            "export ASTRBOT_DASHBOARD_INITIAL_PASSWORD=\"\$(cat /persistent/manager/astrbot-initial-password)\"; fi; " +
-            "exec /opt/astrbot-venv/bin/python /manager/launch_astrbot.py --webui-dir /opt/astrbot/astrbot/dashboard/dist"
-        ServiceId.SNOWLUMA -> BigFishSnowLuma.COMMAND
+    private fun launchProcess(id: ServiceId, nonce: String?, firstPersona: Boolean): Process = when (id) {
+        ServiceId.ASTRBOT -> runtime.processBuilderInDir(
+            "/opt/astrbot",
+            "HOME=/persistent/home", "ASTRBOT_ROOT=/persistent/astrbot", "ASTRBOT_MANAGER_OWNED_SERVICE=1",
+            "ASTRBOT_MANAGER_OBSERVATION_NONCE=${requireNotNull(nonce)}", "PYTHONUNBUFFERED=1",
+            "WHALETALK_FIRST_PERSONA=${if (firstPersona) nonce else ""}",
+            "/opt/astrbot-venv/bin/python", "/manager/launch_astrbot.py",
+            "--webui-dir", "/opt/astrbot/astrbot/dashboard/dist",
+        ).start()
+        ServiceId.SNOWLUMA -> runtime.processBuilder(
+            "/usr/bin/python3",
+            "/manager/extensions/snowluma/launch.py",
+        ).start()
     }
 
-    private suspend fun waitForInterface(id: ServiceId, maintenanceCheck: Boolean = false) {
+    private suspend fun waitForInterface(id: ServiceId, maintenanceCheck: Boolean = false) =
+        waitForInterfaces(listOf(id), maintenanceCheck)
+
+    private suspend fun waitForInterfaces(ids: List<ServiceId>, maintenanceCheck: Boolean = false) {
         val started = android.os.SystemClock.elapsedRealtime()
-        withTimeout(if (maintenanceCheck) 120_000 else 300_000) {
-            while (supervisors.getValue(id).state.value.health != HealthState.AVAILABLE ||
-                maintenanceCheck && id == ServiceId.ASTRBOT && astrbotStartup.migration() != "passed") {
-                checkLocalized(supervisors.getValue(id).state.value.desiredRunning) { AppText.get(R.string.ui_service_startup_canceled) }
-                if (maintenanceCheck) checkLocalized(supervisors.getValue(id).state.value.process != ProcessState.CRASHED) { AppText.get(R.string.ui_the_new_program_exited_unexpectedly_after_startup_rolling_back) }
-                if (maintenanceCheck && id == ServiceId.ASTRBOT) checkMigration()
+        withTimeout(if (maintenanceCheck) 120_000L else 300_000L) {
+            StartupReadiness.await(ids.map { supervisors.getValue(it).state }, validate = { status ->
+                checkLocalized(status.desiredRunning) { AppText.get(R.string.ui_service_startup_canceled) }
+                checkLocalized(status.process != ProcessState.CRASHED || (!maintenanceCheck && status.retryPending)) {
+                    if (maintenanceCheck) AppText.get(R.string.ui_the_new_program_exited_unexpectedly_after_startup_rolling_back)
+                    else status.detail.ifBlank { "${status.id.label} 启动失败，请查看运行日志" }
+                }
+                !maintenanceCheck || status.id != ServiceId.ASTRBOT || checkMigration() == "passed"
+            }) { pending ->
                 val elapsed = (android.os.SystemClock.elapsedRealtime() - started) / 1000
-                updateState { it.copy(phase = "正在等待 ${id.label} 后台就绪…已用时 ${elapsed} 秒", progressFraction = null) }
-                delay(500)
+                val names = pending.joinToString("和") { if (it == ServiceId.ASTRBOT) "聊天引擎" else "QQ 服务" }
+                updateState { it.copy(phase = "正在启动$names · $elapsed 秒", progressFraction = null,
+                    progressBytes = null, progressTotalBytes = null, progressStartedAtElapsed = null) }
             }
         }
     }
 
-    private fun checkMigration() {
-        checkLocalized(astrbotStartup.migration() != "failed") { AppText.get(R.string.ui_new_program_data_migration_failed_restoring_the_previous_program) }
-        checkLocalized(astrbotStartup.migration() != "unsupported") { AppText.get(R.string.ui_this_migration_state_cannot_be_verified_yet_use_a) }
+    private fun checkMigration(): String = astrbotStartup.migration().also { status ->
+        checkLocalized(status != "failed") { AppText.get(R.string.ui_new_program_data_migration_failed_restoring_the_previous_program) }
+        checkLocalized(status != "unsupported") { AppText.get(R.string.ui_this_migration_state_cannot_be_verified_yet_use_a) }
     }
 
     suspend fun close() = commands.withLock {
@@ -1374,9 +1428,8 @@ class RuntimeController(private val context: Context, private val scope: Corouti
         if (RuntimeStore.owner === owner) RuntimeStore.owner = null
     }
 
-    private fun interfaceAvailable(id: ServiceId, endpoint: LocalEndpoint?): Boolean = endpoint != null && runCatching {
-        val path = "/"
-        client.newCall(Request.Builder().url(endpoint.origin + path).build()).execute().use {
+    private fun interfaceAvailable(endpoint: LocalEndpoint?): Boolean = endpoint != null && runCatching {
+        client.newCall(Request.Builder().url(endpoint.origin + "/").build()).execute().use {
             it.isSuccessful && it.peekBody(4096).string().contains("<html", ignoreCase = true)
         }
     }.getOrDefault(false)

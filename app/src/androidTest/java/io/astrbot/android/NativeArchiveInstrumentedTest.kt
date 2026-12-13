@@ -26,6 +26,36 @@ import java.util.zip.GZIPOutputStream
 /** These run inside Android and invoke the packaged JNI library, rather than a host substitute. */
 @RunWith(AndroidJUnit4::class)
 class NativeArchiveInstrumentedTest {
+    private fun hash(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(bytes).joinToString("") { "%02x".format(it) }
+
+    @Test fun verifiedAssetRegionIncludesExactlyTheArchiveAndResumesOnlyKnownFiles() = runBlocking<Unit> {
+        sandbox { temporary, root ->
+            val content = "test-data".toByteArray()
+            val bytes = archive { regular("node", content) }
+            val source = File(temporary, "region.bin").apply { writeBytes(byteArrayOf(1) + bytes + byteArrayOf(2)) }
+            val files = org.json.JSONObject().put("node", org.json.JSONObject()
+                .put("sha256", hash(content)).put("bytes", content.size)).toString()
+            ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                val size = content.size.toLong()
+                val length = bytes.size.toLong()
+                NativeArchive.extractVerified(descriptor.fd, 1, length, hash(bytes), root.path, size, false)
+                assertArrayEquals(content, File(root, "node").readBytes())
+                rejected { NativeArchive.extractVerified(descriptor.fd, 1, length, "0".repeat(64), root.path, size, false) }
+                var last = 0L
+                NativeArchive.extractManifestTar(descriptor.fd, 1, length, hash(bytes), files, root.path, size) { name, written, total ->
+                    assertEquals("node", name)
+                    assertEquals(size, total)
+                    last = written
+                }
+                assertEquals(size, last)
+                assertEquals(448, Os.stat(File(root, "node").path).st_mode and 511)
+                File(root, "extra").writeText("stale")
+                rejected { NativeArchive.extractManifestTar(descriptor.fd, 1, length, hash(bytes), files, root.path, size) }
+            }
+        }
+    }
+
     @Test fun boundedDescriptorExtractsContentPermissionsAndTimestamp() = runBlocking<Unit> {
         sandbox { temporary, root ->
             val content = "鲸语\uD83D\uDC33".repeat(40_000).toByteArray()
