@@ -138,6 +138,10 @@ impl AppPaths {
     /// Verifies the complete immutable payload before publishing any executable.
     /// Pending bootstrap sources are deliberately not executable runtimes.
     pub fn prepare_runtime(&self) -> Result<()> {
+        self.prepare_components(true)
+    }
+
+    pub fn prepare_components(&self, include_qq: bool) -> Result<()> {
         let manifest: serde_json::Value = serde_json::from_slice(&read_bounded(
             &self.resources.join("manifest.json"),
             16 * 1024 * 1024,
@@ -162,6 +166,11 @@ impl AppPaths {
             let relative = whaletalk_core::archive::validate_relative_path(name)?;
             if !names.insert(name.to_ascii_lowercase()) {
                 return Err(HostError::message("duplicate runtime entry"));
+            }
+            if !include_qq
+                && (name.starts_with("runtime/qq/") || name.starts_with("runtime/snowluma/"))
+            {
+                continue;
             }
             let source = safe_existing(&self.resources, &self.resources.join(&relative))?;
             let bytes = entry["bytes"]

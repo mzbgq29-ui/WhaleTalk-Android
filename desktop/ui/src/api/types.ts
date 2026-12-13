@@ -27,7 +27,7 @@ export interface ModelConfigRequest {
   owner: string; endpoint: string; model: string; key: string; friends: string; groups: string;
   options: BigFishOptions; customHeaders: [string, string][];
 }
-export interface ConfigDocument { value: JsonObject }
+export interface ConfigDocument { value: JsonObject; revision?: string; pending?: boolean; scope?: string }
 export interface ConfigDiffPreview { files: { name: string; created: boolean; changes: { path: string; before: Json | null; after: Json | null }[] }[] }
 export interface ReplyRuleRequest {
   owner: string; friends: string; groups: string; options: BigFishOptions;
@@ -93,6 +93,7 @@ export interface CommandMap {
   runtime_wake_qq: [undefined, string];
   runtime_health_once: [undefined, RuntimeSnapshot];
   config_read: [undefined, ConfigDocument];
+  config_transaction: [{action:'begin'|'confirm'; base:JsonObject; target:JsonObject},void];
   config_write: [{ document: ConfigDocument }, void];
   config_preview_onebot: [{ document: ConfigDocument }, ConfigDiffPreview];
   config_validate_model: [{ request: ModelConfigRequest }, void];

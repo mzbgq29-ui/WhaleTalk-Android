@@ -58,7 +58,7 @@ class AndroidConnectionObserver(Star):
                 await self.task
 
     async def observe(self):
-        target = Path("/persistent/manager/onebot-observation.json")
+        target = Path(os.environ.get("WHALETALK_MANAGER_DIR", "/persistent/manager")) / "onebot-observation.json"
         while True:
             try:
                 supported = importlib.metadata.version("aiocqhttp") == "1.4.4"
@@ -94,7 +94,8 @@ class AndroidConnectionObserver(Star):
                                              or any(ws not in universal for ws in live_events))
                     adapters.append(entry)
                 value = {"schema": 1, "nonce": self.nonce,
-                         "elapsedMs": int(time.clock_gettime(time.CLOCK_BOOTTIME) * 1000),
+                         "elapsedMs": int((time.monotonic() if os.name == "nt" else time.clock_gettime(time.CLOCK_BOOTTIME)) * 1000),
+                         "updatedMs": int(time.time() * 1000),
                          "adapters": adapters}
                 temporary = target.with_suffix(".tmp")
                 temporary.write_text(json.dumps(value, separators=(",", ":")), encoding="utf-8")

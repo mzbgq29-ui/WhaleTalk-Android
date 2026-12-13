@@ -18,18 +18,18 @@ import { Providers } from './Providers';
 const presets=[['DeepSeek','https://api.deepseek.com/v1','deepseek-chat','https://platform.deepseek.com/'],['阿里云百炼','https://dashscope.aliyuncs.com/compatible-mode/v1','qwen-plus','https://bailian.console.aliyun.com/'],['硅基流动','https://api.siliconflow.cn/v1','deepseek-ai/DeepSeek-V3.2','https://cloud.siliconflow.cn/'],['OpenAI','https://api.openai.com/v1','gpt-4.1-mini','https://platform.openai.com/']];
 export function Model({providers=false}:{providers?:boolean}) {return providers?<Providers/>:<MainModel/>;}
 function MainModel() {
-  const {config,refreshConfig,refresh,run,busy,notify,setPending,pending,runtime,navigate,setReceivedChatReply}=useApp();
-  const [draft,setDraft]=useState<ModelConfigRequest>(defaultModel),[headers,setHeaders]=useState(''),[models,setModels]=useState<string[]>([]),[preview,setPreview]=useState<{document:ConfigDocument;changes:string[];files:string[];input:ModelConfigRequest}|null>(null),[deferred,setDeferred]=useState(false);
+  const {config,refreshConfig,refresh,run,busy,notify,setPending,pending,runtime,navigate}=useApp();
+  const [draft,setDraft]=useState<ModelConfigRequest>(defaultModel),[headers,setHeaders]=useState(''),[models,setModels]=useState<string[]>([]),[preview,setPreview]=useState<{document:ConfigDocument;baseline:ConfigDocument;changes:string[];files:string[];input:ModelConfigRequest}|null>(null),[deferred,setDeferred]=useState(false);
   useEffect(()=>{const saved=readModel(config.value);setDraft({...saved,key:''});setHeaders(saved.customHeaders.map(([k,v])=>`${k}: ${v}`).join('\n'));},[config]);
   const update=(patch:Partial<ModelConfigRequest>)=>setDraft(old=>({...old,...patch}));
   const saved=readModel(config.value);
   const canTest=!!runtime?.astrbot.ready&&!pending;
   const request=()=>{if(draft.endpoint!==saved.endpoint&&!draft.key)throw new Error('更换服务商后请填写对应 API Key');return {...draft,key:draft.key||saved.key,customHeaders:parseHeaders(headers)};};
-  const review=()=>run('预览模型改动',async()=>{const input=request();validateModel(input);await api.config_validate_model(input);const old=readModel(config.value),changes:string[]=[];for(const [key,label] of [['owner','主人 QQ'],['endpoint','API 地址'],['model','模型名称'],['key','API Key（已隐藏）'],['customHeaders','请求头（已隐藏）']] as const)if(JSON.stringify(old[key])!==JSON.stringify(input[key]))changes.push(label);if(old.options.vision!==input.options.vision)changes.push(input.options.vision?'开启云端识图':'关闭云端识图');if(!changes.length)changes.push('重新启用并应用默认聊天模型');const document={value:applyModelFields(config.value,input)},diff=await api.config_preview_onebot(document);setPreview({document,changes,files:diff.files.map(f=>f.name),input});});
+  const review=()=>run('预览模型改动',async()=>{const input=request();validateModel(input);await api.config_validate_model(input);const old=readModel(config.value),changes:string[]=[];for(const [key,label] of [['owner','主人 QQ'],['endpoint','API 地址'],['model','模型名称'],['key','API Key（已隐藏）'],['customHeaders','请求头（已隐藏）']] as const)if(JSON.stringify(old[key])!==JSON.stringify(input[key]))changes.push(label);if(old.options.vision!==input.options.vision)changes.push(input.options.vision?'开启云端识图':'关闭云端识图');if(!changes.length)changes.push('重新启用并应用默认聊天模型');const document={value:applyModelFields(config.value,input)},diff=await api.config_preview_onebot(document);setPreview({document,baseline:config,changes,files:diff.files.map(f=>f.name),input});});
   const confirm=()=>run('保存模型配置',async()=>{
     if(!preview)return;
-    const result=await applyConfigUpdate(baseline=>applyModelFields(baseline,preview.input),{deferred,pending,reloadModel:true});
-    setReceivedChatReply(false);setPending(result.pending);await refreshConfig();await refresh();setPreview(null);setDraft(old=>({...old,key:''}));
+    const result=await applyConfigUpdate(baseline=>applyModelFields(baseline,preview.input),{deferred,pending,reloadModel:true,preview:preview.baseline.value,onPending:setPending});
+    setPending(result.pending);await refreshConfig();await refresh();setPreview(null);setDraft(old=>({...old,key:''}));
     notify(result.pending?'已保存，下次启动生效':result.bridgeRestarted?'模型已应用，QQ 桥接已重新连接':'配置已保存并应用','success');
   });
   return (

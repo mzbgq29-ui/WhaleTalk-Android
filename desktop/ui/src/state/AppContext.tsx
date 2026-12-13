@@ -27,12 +27,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [prefs, updatePrefs] = useState(storedPrefs), [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
   const [receivedChatReply, setReceivedChatReply] = useState(false);
   const [persona, updatePersona] = useState(() => localStorage.getItem('whaletalk-persona-label') ?? '深海鲸鱼娘');
-  const [pending, updatePending] = useState(() => sessionStorage.getItem('whaletalk-pending') === 'true'), [reconnects, setReconnects] = useState(0);
+  const [pending, updatePending] = useState(false), [reconnects, setReconnects] = useState(0);
   const pendingRef = useRef(pending); pendingRef.current = pending;
   const notify = useCallback((message: string, tone: Toast['tone'] = 'info') => { const id = ++toastCounter.current; setToasts(list => [...list.slice(-3), { id, message: redact(message).slice(0, 400), tone }]); }, []);
   const dismiss = useCallback((id: number) => setToasts(list => list.filter(t => t.id !== id)), []);
   const refresh = useCallback(async () => { setRuntime(await api.runtime_snapshot()); }, []);
-  const refreshConfig = useCallback(async () => { setConfig(await api.config_read()); }, []);
+  const refreshConfig = useCallback(async () => {
+    const value=await api.config_read();
+    if(value.pending!==undefined) { pendingRef.current=value.pending;updatePending(value.pending); }
+    setConfig(value);
+  }, []);
   const run = useCallback(async <T,>(label: string, task: () => Promise<T>, success?: string): Promise<T | undefined> => {
     if (busyRef.current) { notify('请等待当前操作完成'); return undefined; }
     busyRef.current = true; setBusy(label);
@@ -83,7 +87,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setWorkspace(next); setSection(sub);
   }, []);
   const setPersona = useCallback((name: string) => { updatePersona(name); localStorage.setItem('whaletalk-persona-label', name); }, []);
-  const setPending = useCallback((value: boolean) => { pendingRef.current = value; updatePending(value); sessionStorage.setItem('whaletalk-pending', String(value)); }, []);
+  const setPending = useCallback((value: boolean) => { pendingRef.current = value; updatePending(value); }, []);
   return <AppContext.Provider value={{ workspace, section, navigate, runtime, config, refresh, refreshConfig, busy, run, notify, toasts, dismiss, prefs, setPrefs, dark, persona, setPersona, receivedChatReply, setReceivedChatReply, pending, setPending, reconnects }}>{children}</AppContext.Provider>;
 }
 export function useApp() { const value = useContext(AppContext); if (!value) throw new Error('AppProvider missing'); return value; }

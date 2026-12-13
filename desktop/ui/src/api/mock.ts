@@ -94,6 +94,7 @@ export async function mockInvoke<K extends keyof CommandMap>(name: K, args: Comm
     case 'runtime_restart': await pause(700); if(a?.service==='ASTRBOT')mockStartBot(config);if(a?.service==='SNOWLUMA')syncedBridge=structuredClone(onebotBridge(config));running = true; publish(); log('manager', `INFO ${String(a?.service)} 已重启`); result = { snapshot: demoSnapshot(), message: '服务已重启' }; break;
     case 'runtime_service_status': result = a?.service === 'ASTRBOT' ? demoSnapshot().astrbot : a?.service === 'SNOWLUMA' ? demoSnapshot().snowluma : { running }; break;
     case 'runtime_wake_qq': await pause(600); prepared = true; running = true; publish(); result = '演示 QQ 已登录 · 208866001'; break;
+    case 'config_transaction': break;
     case 'config_read': result = { value: structuredClone(config) }; break;
     case 'config_write': saveConfig((args as CommandMap['config_write'][0]).document.value); log('manager', 'INFO 设置已保存'); break;
     case 'config_validate_model': validateModel((args as CommandMap['config_validate_model'][0]).request); await pause(650); break;

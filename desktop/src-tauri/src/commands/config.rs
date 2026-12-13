@@ -1,10 +1,10 @@
 use super::{safe_error, validate_identifier};
+use crate::config_journal as journal;
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;
 use whaletalk_core::config_sync::{preview_onebot_sync, ConfigDiffPreview};
-use whaletalk_core::files::atomic_write;
 use whaletalk_core::rules::{
     BigFishInput, BigFishSetup, ReplyRuleInput, ReplyRulePreview, ReplyRuleResult,
 };
@@ -12,6 +12,12 @@ use whaletalk_core::rules::{
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConfigDocument {
     pub value: Value,
+    #[serde(default)]
+    pub revision: Option<String>,
+    #[serde(default)]
+    pub pending: bool,
+    #[serde(default)]
+    pub scope: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -37,34 +43,62 @@ impl std::fmt::Debug for ModelConfigRequest {
     }
 }
 
-fn config_path(state: &AppState) -> std::path::PathBuf {
-    state
-        .paths
-        .persistent("astrbot")
-        .join("data/cmd_config.json")
-}
-
 #[tauri::command]
 pub fn config_read(state: State<'_, AppState>) -> Result<ConfigDocument, String> {
-    let path = config_path(&state);
-    let value = if path.try_exists().map_err(safe_error)? {
-        crate::prefs::read_json(&path).map_err(safe_error)?
-    } else {
-        Value::Object(serde_json::Map::new())
-    };
-    Ok(ConfigDocument { value })
+    let value = journal::disk(&state.paths).map_err(safe_error)?;
+    let scope = whaletalk_core::files::sha256_bytes(state.paths.root.to_string_lossy().as_bytes());
+    Ok(ConfigDocument {
+        revision: Some(journal::revision(&value)),
+        pending: journal::pending(&state.paths).map_err(safe_error)?,
+        scope,
+        value,
+    })
 }
 
 #[tauri::command]
-pub fn config_write(document: ConfigDocument, state: State<'_, AppState>) -> Result<(), String> {
-    if !document.value.is_object() {
-        return Err("配置必须是 JSON 对象".into());
+pub async fn config_write(
+    document: ConfigDocument,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let _guard = state.mutations.lock().await;
+    let _lifecycle = state.supervisor.config_guard().await;
+    let current = journal::disk(&state.paths).map_err(safe_error)?;
+    if document.revision.as_deref() != Some(journal::revision(&current).as_str()) {
+        return Err("配置已变化，请重新预览".into());
     }
-    let bytes = serde_json::to_vec_pretty(&document.value).map_err(safe_error)?;
-    if bytes.len() > 16 * 1024 * 1024 {
-        return Err("配置文件超过 16 MiB 限制".into());
+    journal::begin(&state.paths, &current, &document.value, true).map_err(safe_error)?;
+    journal::recover_stopped(&state.paths).map_err(safe_error)
+}
+
+#[tauri::command]
+pub async fn config_transaction(
+    action: String,
+    base: Value,
+    target: Value,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let _guard = state.mutations.lock().await;
+    let _lifecycle = state.supervisor.config_guard().await;
+    match action.as_str() {
+        "begin" => journal::begin(&state.paths, &base, &target, false).map_err(safe_error),
+        "confirm" => {
+            if !journal::pending(&state.paths).map_err(safe_error)? {
+                return Ok(());
+            }
+            let live = state
+                .api
+                .bot_request("GET", "/api/v1/config-profiles/default", None)
+                .await
+                .map_err(safe_error)?;
+            state
+                .supervisor
+                .astrbot()
+                .sync_workbench_owner()
+                .map_err(safe_error)?;
+            journal::finish(&state.paths, &live["config"]).map_err(safe_error)
+        }
+        _ => Err("不支持的设置操作".into()),
     }
-    atomic_write(&config_path(&state), &bytes).map_err(safe_error)
 }
 
 #[tauri::command]
@@ -73,7 +107,9 @@ pub fn config_preview_onebot(
     state: State<'_, AppState>,
 ) -> Result<ConfigDiffPreview, String> {
     if whaletalk_core::config_sync::extract_onebot_bridge(&document.value)
-        .map_err(safe_error)?.is_none() {
+        .map_err(safe_error)?
+        .is_none()
+    {
         return Ok(ConfigDiffPreview::default());
     }
     let target = state.paths.persistent("snowluma").join("config");

@@ -47,6 +47,7 @@ function fixture(base={},settings={}) {
     return result;
   };
   const host={
+    config_transaction: async()=>{},
     runtime_snapshot:async()=>{history.push({path:'runtime_snapshot'});return {astrbot:{running:state.running},snowluma:{running:state.snowRunning}};},
     config_read:async()=>{history.push({path:'config_read'});return {value:structuredClone(disk)};},
     config_write:async doc=>{history.push({path:'config_write'});disk=structuredClone(doc.value);},
@@ -225,3 +226,10 @@ const bound=updates.applyModelFields({...localChat,admins_id:['astrbot']},input)
 equal(bound.admins_id,[input.owner,'astrbot']);assert(bridgeOf(bound).enable);
 assert.throws(()=>updates.applyModelFields(bound,localInput),/解除原绑定/u);
 assert.throws(()=>config.validateModel({...localInput,owner:'bad'}));
+
+const edited=fixture(changed);
+await assert.rejects(()=>applyConfigUpdate(patch,{...options,preview:original},edited.host),/重新预览/u);
+assert(!edited.history.some(c=>c.method && c.method!=='GET'));
+const otherEdit=fixture(latestRules);
+await applyConfigUpdate(patch,{...options,preview:original},otherEdit.host);
+equal(otherEdit.disk().platform_settings,latestRules.platform_settings);

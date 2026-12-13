@@ -31,6 +31,8 @@ MAX_UNPACKED_BYTES = 12 * 1024 ** 3
 REQUIRED_SOURCES = {"python", "astrbot", "dashboard", "wheels", "snowluma", "qq"}
 SHARED_ASSETS = {
     "shared/tavern-library.json": "app/src/main/assets/bigfish/tavern-library.json",
+    "shared/observer/main.py": "app/src/main/assets/observer/main.py",
+    "shared/observer/metadata.yaml": "app/src/main/assets/observer/metadata.yaml",
     "shared/persona-library.json": "app/src/main/assets/bigfish/persona-library.json",
     "shared/config-labels.json": "app/src/main/assets/bigfish/config-labels.json",
     "shared/bundled-plugins.zip": "app/src/main/assets/bigfish/bundled-plugins.zip",
@@ -386,6 +388,7 @@ def prepare_companion_sources(staging):
         identifier = safe_relative(plugin["id"])
         if len(identifier.parts) != 1 or not (seed / "plugins" / plugin["id"] / "metadata.yaml").is_file():
             raise ValueError("Shared companion plugin source is incomplete")
+    shutil.copytree(shared / "observer", seed / "plugins/astrbot_plugin_android_observer")
     shutil.copytree(shared / "workbench", seed / "plugins/astrbot_plugin_whaletalk_workbench")
 
 

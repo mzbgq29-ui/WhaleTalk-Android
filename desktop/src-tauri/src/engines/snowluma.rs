@@ -118,7 +118,9 @@ impl SnowLumaEngine {
             .join("data/cmd_config.json");
         let config_dir = self.state_dir().join("config");
         let prefs = DesktopPrefs::load(&self.paths)?;
-        if cmd.try_exists()? {
+        if cmd.try_exists()?
+            && whaletalk_core::config_sync::extract_onebot_bridge(&read_json(&cmd)?)?.is_some()
+        {
             sync_onebot(&cmd, &config_dir, prefs.status_command_enabled)?;
         }
         write_json(
@@ -253,7 +255,7 @@ impl SnowLumaEngine {
 
     pub async fn stop(&self) -> Result<()> {
         self.processes.stop(ServiceId::SnowLuma).await?;
-        self.processes.stop(ServiceId::Qq).await.ok();
+        // The QQ process is owned separately. Bridge recovery must not log it out.
         self.events
             .emit("runtime:snowluma", json!({"running": false}));
         Ok(())
@@ -265,6 +267,9 @@ impl SnowLumaEngine {
     }
 
     pub async fn launch_qq(&self) -> Result<()> {
+        if self.processes.is_running(ServiceId::Qq).await {
+            return Ok(());
+        }
         let (verified, pinned) = self.verified_qq()?;
         let prefs = DesktopPrefs::load(&self.paths)?;
         self.apply_version_lock()?;

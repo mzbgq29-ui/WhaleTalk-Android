@@ -38,6 +38,7 @@ export const api = {
   runtime_restart: (service: CommandMap['runtime_restart'][0]['service']) => command('runtime_restart', { service }),
   runtime_service_status: (service: CommandMap['runtime_service_status'][0]['service']) => command('runtime_service_status', { service }),
   runtime_wake_qq: () => command('runtime_wake_qq'), runtime_health_once: () => command('runtime_health_once'),
+  config_transaction: (action:'begin'|'confirm',base:CommandMap['config_transaction'][0]['base']={},target:CommandMap['config_transaction'][0]['target']={}) => command('config_transaction',{action,base,target}),
   config_read: () => command('config_read'), config_write: (document: CommandMap['config_write'][0]['document']) => command('config_write', { document }),
   config_preview_onebot: (document: CommandMap['config_preview_onebot'][0]['document']) => command('config_preview_onebot', { document }),
   config_validate_model: (request: CommandMap['config_validate_model'][0]['request']) => command('config_validate_model', { request }),

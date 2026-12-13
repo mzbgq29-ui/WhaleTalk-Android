@@ -22,8 +22,8 @@ export function Home() {
   const modelReady = hasConfiguredChatModel(config.value);
   const running = !!r?.astrbot.running;
   const astrbotReady = !!r?.astrbot.ready;
-  const prepared = !!r?.astrbot.prepared && !!r?.snowluma.prepared;
-  const online = r?.snowluma.qq === 'ONLINE';
+  const prepared = !!r?.astrbot.prepared;
+  const online = astrbotReady && r?.snowluma.running && r.snowluma.qq === 'ONLINE' && r.services.some(s=>s.id==='SNOWLUMA' && s.oneBot==='CONNECTED');
   const [stats, setStats] = useState<Json>(null);
   const [details, setDetails] = useState<Record<string, Json>>({});
   const [checked, setChecked] = useState(false);
@@ -37,9 +37,14 @@ export function Home() {
     return () => { disposed = true; clearInterval(timer); };
   }, [running]);
 
-  const start = () => run('启动运行服务', async () => { await api.runtime_start(); setPending(false); await refresh(); }, '运行服务已启动');
+  const confirmStart = async () => {
+    await api.config_transaction('confirm');
+    await refreshConfig();
+    setPending(false);
+  };
+  const start = () => run('启动运行服务', async () => { await api.runtime_start(); await confirmStart(); await refresh(); }, '运行服务已启动');
   const stop = () => run('停止运行服务', async () => { await api.runtime_stop(); await refresh(); }, '运行服务已停止');
-  const restart = () => run('重启运行服务', async () => { await api.runtime_stop(); await api.runtime_start(); setPending(false); await refresh(); }, '运行服务已重启');
+  const restart = () => run('重启运行服务', async () => { await api.runtime_stop(); await api.runtime_start(); await confirmStart(); await refresh(); }, '运行服务已重启');
   const restartService = (service: ServiceId, openChat = false) => run(openChat ? '启动本机对话' : '重启组件', async () => {
     await api.runtime_restart(service);
     if (service === 'ASTRBOT') {
@@ -51,7 +56,7 @@ export function Home() {
           const onebot = await api.config_preview_onebot(latest);
           if (onebot.files.length > 0) await api.runtime_restart('SNOWLUMA');
         }
-        setPending(false);
+        await confirmStart();
       }
     }
     await refresh();
@@ -73,8 +78,9 @@ export function Home() {
       return;
     }
     void run('启动 QQ 服务', async () => {
+      if(!model.owner) throw new Error('请先在云端模型中绑定主人 QQ');
       await api.runtime_start();
-      setPending(false);
+      await confirmStart();
       await refresh();
       navigate('settings', 'qq');
     }, '已启动 QQ 服务，请在托管窗口登录');

@@ -30,7 +30,7 @@ function ProviderEditor({initial,onClose,reload}:{initial:JsonObject;onClose:()=
   if(saveToDisk){
    const latest=await api.config_read(),values=array(latest.value.provider).map(object);
    if(!existing&&values.some(p=>p.id===next.id))throw new Error(`模型 ID ${string(next.id)} 已存在，请使用其他 ID`);
-   await api.config_write({value:{...latest.value,provider:[...values.filter(p=>p.id!==next.id),next]}});
+   await api.config_write({revision:latest.revision,value:{...latest.value,provider:[...values.filter(p=>p.id!==next.id),next]}});
    setPending(true);
   }else{
    if(pending)throw new Error('有待生效的配置，请先启动或重启服务应用改动，或选择下次启动生效');

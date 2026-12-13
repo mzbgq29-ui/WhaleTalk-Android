@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 pub mod commands;
+mod config_journal;
 pub mod credentials;
 pub mod diagnostics;
 pub mod engines;
@@ -50,6 +51,7 @@ pub fn build() -> Result<tauri::Builder<tauri::Wry>> {
             commands::runtime_wake_qq,
             commands::runtime_health_once,
             commands::config_read,
+            commands::config_transaction,
             commands::config_write,
             commands::config_preview_onebot,
             commands::config_validate_model,

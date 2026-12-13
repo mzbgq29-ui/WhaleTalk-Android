@@ -159,7 +159,7 @@ impl AstrBotEngine {
         Ok(status)
     }
 
-    fn sync_workbench_owner(&self) -> Result<()> {
+    pub(crate) fn sync_workbench_owner(&self) -> Result<()> {
         let config = read_json(&self.config_path())?;
         let owner = config["admins_id"]
             .as_array()
@@ -195,6 +195,7 @@ impl AstrBotEngine {
         let target = self.paths.persistent("astrbot").join("data/plugins");
         ensure_real_directory(&target)?;
         for plugin in [
+            "astrbot_plugin_android_observer",
             "astrbot_plugin_memory_companion",
             "astrbot_plugin_group_chat_plus",
             "astrbot_plugin_whaletalk_workbench",
