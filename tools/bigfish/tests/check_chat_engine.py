@@ -30,6 +30,7 @@ async def verify():
     from astrbot.core.star.session_llm_manager import SessionServiceManager
     from astrbot.dashboard.services.chat_service import ChatService
     from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
+    from astrbot.core.agent.message import UserMessageSegment
     from astrbot.core.pipeline.process_stage.method.agent_sub_stages.internal import InternalAgentSubStage
     from astrbot.core.provider.entities import LLMResponse
     from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_message_event import AiocqhttpMessageEvent
@@ -54,18 +55,33 @@ async def verify():
     calls = []
 
     async def run_model(event):
-        calls.append(event.message_str)
-        reply = LLMResponse(role="assistant", completion_text="测试模型正文")
+        bookmark = guard.CURRENT.get().continuation
+        reply = LLMResponse(role="assistant", completion_text="测试模型正文",
+                            tools_call_name=["unexpected"] if bookmark else [])
+        messages = [UserMessageSegment(content=event.message_str)]
         runner = NS(provider=NS(text_chat=AsyncMock(return_value=reply), provider_config={"id": "bigfish-chat"}),
-                    run_context=NS(context=NS(event=event), messages=[]), streaming=False,
-                    _sanitize_contexts_for_provider=lambda messages: messages, _func_tool_for_provider=lambda: None,
-                    req=NS(session_id=event.session_id, conversation=None, extra_user_content_parts=[], model="model"),
+                    run_context=NS(context=NS(event=event), messages=messages), streaming=False,
+                    _sanitize_contexts_for_provider=lambda messages: messages,
+                    req=NS(session_id=event.session_id, conversation=None, extra_user_content_parts=[],
+                           model="model", func_tool=object()),
                     request_max_retries=0, _abort_signal=None, _await_or_stop=lambda coro: coro)
+        runner._func_tool_for_provider = lambda: ToolLoopAgentRunner._func_tool_for_provider(runner)
         responses = [r async for r in ToolLoopAgentRunner._iter_llm_responses(runner)]
-        assert responses == [reply]
-        await event.send(MessageChain().message(reply.completion_text))
-        await InternalAgentSubStage._save_to_history(NS(), event, runner.req, reply, [], None)
         runner.provider.text_chat.assert_awaited_once()
+        payload = runner.provider.text_chat.await_args.kwargs
+        assert len(responses) == 1 and not responses[0].tools_call_name
+        if bookmark:
+            assert payload["func_tool"] is None and runner.req.func_tool is None
+            assert messages == runner.run_context.messages and bookmark not in str(messages)
+            assert bookmark not in event.message_str and bookmark not in str(event.get_messages())
+            part = payload["contexts"][-1].content[-1]
+            assert part._no_save and bookmark in part.text
+            calls.append(part.text)
+        else:
+            assert payload["func_tool"] is not None
+            calls.append(payload["contexts"][-1].content)
+        await event.send(MessageChain().message(responses[0].completion_text))
+        await InternalAgentSubStage._save_to_history(NS(), event, runner.req, responses[0], [], None)
 
     scheduler._process_stages = run_model
     hist = NS(insert=AsyncMock(return_value=None))
@@ -94,14 +110,19 @@ async def verify():
     assert await request("/鲸语 查看 1", _api_key_allow_admin_role=True) == ([], False)
     hist.insert.assert_not_awaited()
     assert calls == []
-    assert await request("/鲸语 接着 1") == (["测试模型正文"], True)
+    assert await request("/鲸语 接着 1") == (["测试模型正文"], False)
+    hist.insert.assert_not_awaited()
     assert len(calls) == 1 and "灯塔｜钥匙" in calls[0]
     assert await request("继续") == (["测试模型正文"], True)
     assert calls[1] == "继续"
     assert await request("试聊", selected_model="other") == (["测试模型正文"], False)
     assert len(calls) == 3
 
-    bot = NS(send_private_msg=AsyncMock(return_value={"message_id": 987}))
+    ws = object()
+    bot = NS(send_private_msg=AsyncMock(return_value={"message_id": 987}),
+             send_group_msg=AsyncMock(return_value={"message_id": 988}),
+             _wsr_api_clients={8765432: ws}, _wsr_event_clients={ws})
+    context.platform_manager.get_insts = lambda: [NS(config=cfg["platform"][0], bot=bot)]
     meta = PlatformMetadata(id="qq", name="aiocqhttp", description="test")
     from astrbot.core.message.components import Plain
 
@@ -120,6 +141,12 @@ async def verify():
     assert "另一条" in str(bot.send_private_msg.await_args) and "灯塔" not in str(bot.send_private_msg.await_args)
     await qq("/鲸语 接着 1", 33)
     assert len(calls) == 4 and "另一条" in calls[-1] and bot.send_private_msg.await_count == 3
+    await qq("/鲸语 接着 1", 33)
+    assert len(calls) == 4 and bot.send_private_msg.await_count == 3
+    await request("/鲸语 记下 测试｜/执行任务 11")
+    assert await request("/鲸语 接着 2") == (["测试模型正文"], False)
+    assert len(calls) == 5 and "/执行任务 11" in calls[-1]
+    assert "找不到" in (await request("/鲸语 接着 999"))[0][0] and len(calls) == 5
     assert guard.CURRENT.get() is None
     from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
     from astrbot.core.event_bus import EventBus
@@ -142,6 +169,143 @@ async def verify():
         if group:
             msg.raw_message["group_id"] = int(group)
         return AiocqhttpMessageEvent(text, msg, meta, msg.session_id, bot)
+
+    async def diagnosis():
+        count = bot.send_private_msg.await_count
+        result, trial = await request("/鲸语 为什么没回")
+        assert len(result) == 1 and not trial and bot.send_private_msg.await_count == count
+        assert "另一条" not in result[0] and "敏感标记" not in result[0] and owner not in result[0]
+        return result[0]
+
+    assert "发送回执" in await diagnosis()
+    bot._wsr_api_clients = {7777777: ws}
+    assert "未观察到当前主人" in await diagnosis()
+    bot._wsr_api_clients = {8765432: ws}
+    assert "未观察到当前主人" in await diagnosis()
+    scheduler._process_stages = AsyncMock()
+    await qq("敏感标记", 34)
+    assert "未唤醒" in await diagnosis()
+    assert "未唤醒" in await diagnosis()
+    SessionServiceManager.is_llm_enabled_for_session.return_value = False
+    await qq("敏感标记", 35)
+    assert "关闭回应" in await diagnosis()
+    SessionServiceManager.is_llm_enabled_for_session.return_value = True
+    cfg["platform_settings"] = dict(enable_id_white_list=True, id_whitelist=[])
+    await qq("敏感标记", 36)
+    assert "允许名单" in await diagnosis()
+    del cfg["platform_settings"]
+
+    async def limited(event):
+        runner = NS(provider=NS(text_chat=AsyncMock(side_effect=RuntimeError("429 敏感标记")),
+                                provider_config={"id": "bigfish-chat"}),
+                    run_context=NS(context=NS(event=event), messages=[]), streaming=False,
+                    _sanitize_contexts_for_provider=lambda messages: messages, _func_tool_for_provider=lambda: None,
+                    req=NS(session_id=event.session_id, conversation=None, extra_user_content_parts=[], model="model"),
+                    request_max_retries=0, _abort_signal=None, _await_or_stop=lambda coro: coro)
+        try:
+            await anext(ToolLoopAgentRunner._iter_llm_responses(runner))
+        except RuntimeError:
+            pass
+        runner.provider.text_chat.assert_awaited_once()
+
+    scheduler._process_stages = limited
+    await qq("敏感标记", 37)
+    assert "限流" in await diagnosis()
+
+    async def parts(event):
+        for text in ("第一段", "第二段", "第三段"):
+            await event.send(MessageChain().message(text))
+
+    scheduler._process_stages = parts
+    bot.send_private_msg.reset_mock()
+    bot.send_private_msg.side_effect = [{"message_id": 1}, {}, {"message_id": 3}]
+    await qq("敏感标记", 38)
+    await qq("敏感标记", 38)
+    assert bot.send_private_msg.await_count == 2 and "回执未知" in await diagnosis()
+
+    for i, revoke in enumerate(["owner", "channel", "session", "whitelist", "persona"]):
+        def revoke_after_first(**kwargs):
+            if revoke == "owner":
+                cfg["admins_id"] = ["999999"]
+            elif revoke == "channel":
+                bot._wsr_api_clients = {7777777: ws}
+            elif revoke == "session":
+                SessionServiceManager.is_llm_enabled_for_session.return_value = False
+            elif revoke == "whitelist":
+                cfg["platform_settings"] = dict(enable_id_white_list=True, id_whitelist=[])
+            else:
+                context.persona_manager.resolve_selected_persona.return_value = ("other", {"name": "other"}, None, False)
+            return {"message_id": 11}
+
+        bot.send_private_msg.reset_mock()
+        bot.send_private_msg.side_effect = revoke_after_first
+        await qq("敏感标记", 40 + i)
+        assert bot.send_private_msg.await_count == 1, revoke
+        cfg["admins_id"] = [owner]
+        cfg.pop("platform_settings", None)
+        bot._wsr_api_clients = {8765432: ws}
+        SessionServiceManager.is_llm_enabled_for_session.return_value = True
+        context.persona_manager.resolve_selected_persona.return_value = ("default", {}, None, False)
+    bot.send_private_msg.side_effect = None
+    assert len(calls) == 5
+
+    # Load the same real engine request that feeds the model while changing the
+    # selected role, model, robot and active conversation independently.
+    from astrbot.core import astr_main_agent
+    from astrbot.core.conversation_mgr import ConversationManager
+    origin = f"qq:FriendMessage:{owner}"
+    records = {}
+
+    async def create(user_id, platform_id, content, title, persona_id):
+        cid = str(len(records) + 1)
+        records[cid] = NS(conversation_id=cid, platform_id=platform_id, user_id=user_id, content=content,
+                          persona_id=persona_id, title=title, created_at=None, updated_at=None, token_usage=0)
+        return records[cid]
+
+    async def get_record(cid):
+        return records.get(cid)
+
+    cm = ConversationManager(NS(create_conversation=create, get_conversation_by_id=get_record))
+    context.conversation_manager = cm
+    captured = []
+
+    async def capture(event):
+        req, _ = await astr_main_agent.collect_initial_request(
+            event, context, astr_main_agent.MainAgentBuildConfig(tool_call_timeout=30))
+        captured.append((req.conversation.cid, req.contexts))
+
+    scheduler._process_stages = capture
+    with patch("astrbot.core.conversation_mgr.sp", NS(session_get=AsyncMock(return_value=None), session_put=AsyncMock())):
+        await cm.new_conversation(origin, "qq", content=[{"role": "user", "content": "legacy"}])
+        await qq("/鲸语 查看 1", 50)
+        assert len(records) == 1 and await cm.get_curr_conversation_id(origin) == "1"
+        await qq("现在", 51)
+        assert captured[-1] == ("2", []) and records["1"].content[0]["content"] == "legacy"
+        records["2"].content = [{"role": "user", "content": "only A"}]
+        cfg["agent_runner"]["config"]["model"]["provider_id"] = "another-model"
+        await qq("换模型", 52)
+        assert captured[-1] == ("2", records["2"].content)
+        context.persona_manager.resolve_selected_persona.return_value = ("B", {"name": "B"}, None, False)
+        await qq("/鲸语 查看 1", 53)
+        assert "找不到" in str(bot.send_private_msg.await_args) and len(records) == 2
+        await qq("换角色", 54)
+        assert captured[-1] == ("3", [])
+        records["3"].content = [{"role": "user", "content": "only B"}]
+        event = make_event("换机器人", 55, sender=owner, group="")
+        event.message_obj.self_id = "7777777"
+        event.message_obj.raw_message["self_id"] = 7777777
+        bot._wsr_api_clients = {7777777: ws}
+        await scheduler.execute(event)
+        assert captured[-1] == ("4", []) and records["3"].content[0]["content"] == "only B"
+        bot._wsr_api_clients = {8765432: ws}
+        cfg["agent_runner"]["config"]["model"]["provider_id"] = "bigfish-chat"
+        context.persona_manager.resolve_selected_persona.return_value = ("default", {}, None, False)
+        await qq("/鲸语 查看 1", 56)
+        assert "另一条" in str(bot.send_private_msg.await_args) and len(records) == 4
+        await cm._trigger_session_deleted(origin)
+        await qq("/鲸语 查看 1", 57)
+        assert "找不到" in str(bot.send_private_msg.await_args)
+    context.conversation_manager = NS(get_curr_conversation_id=AsyncMock(return_value=None))
 
     settings = dict(enable_id_white_list=True, id_whitelist=["qq:FriendMessage:100002", "200001"],
                     wl_ignore_admin_on_friend=True, wl_ignore_admin_on_group=False, id_whitelist_log=False,

@@ -1,6 +1,7 @@
 """Deterministic receipt, privacy, bookmark and diagnosis checks for both clients."""
 import asyncio
 import json
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -70,9 +71,35 @@ class LocalState(unittest.IsolatedAsyncioTestCase):
         self.log.record(turn.key, turn.status, turn.sent, True)
         self.assertEqual(call.await_count, 2)
         self.assertFalse(chat.Journal(self.data).claim(self.key, 31))
-        with self.log.db() as db:
+        with self.log.db(transient=True) as db:
             self.assertEqual(db.execute("SELECT state,sent FROM receipts").fetchone(), ("unknown", 1))
-        self.assertNotIn(event().message_str.encode(), self.log.file.read_bytes())
+        self.assertNotIn(event().message_str.encode(), self.log.receipts.read_bytes())
+
+    def test_portable_scope_preserves_marks_without_transient_state(self):
+        self.assertTrue(self.log.claim(self.key, 1))
+        self.log.record(self.key, "unknown", 0, True)
+        self.mark("记下 灯塔｜钥匙")
+        self.assertTrue(self.log.owns_history("umo", "cid", "A"))
+        self.assertIn("灯塔", self.mark("删除 1")[0])
+        target = self.log.manager.parent / "restore" / "astrbot"
+        shutil.copytree(self.data.parent, target)
+        self.log = chat.Journal(target / "data")
+        self.assertEqual(self.mark("查看 1"), ("灯塔｜钥匙", None))
+        self.assertTrue(self.log.owns_history("umo", "cid", "A", claim=False))
+        self.assertFalse(self.log.owns_history("umo", "cid", "B"))
+        self.assertFalse(self.log.owns_history("umo", "legacy", "B", claim=False))
+        self.assertIn("重新", self.mark("确认删除 1", 1)[0])
+        self.assertTrue(self.log.claim(self.key, 2))
+        self.assertNotIn("钥匙".encode(), self.log.receipts.read_bytes())
+
+    async def test_unknown_receipts_halt_later_segments(self):
+        for value in [None, {}, {"message_id": 0}, {"message_id": "0"}, {"message_id": "bad"}]:
+            turn = chat.Turn(self.log, event(), None)
+            send = AsyncMock(return_value=value)
+            await turn.send(send)
+            await turn.send(send)
+            send.assert_awaited_once()
+            self.assertEqual(turn.status, "unknown")
 
     def test_storage_and_confirmation(self):
         self.assertIsNone(chat.command_of("继续"))
@@ -80,7 +107,7 @@ class LocalState(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(chat.command_of([{"type": "plain", "text": " /鲸语 记"},
                                           {"type": "plain", "text": "下 一"}]), "记下 一")
         self.assertIn("500", self.mark("记下 " + "多" * 501)[0])
-        self.assertIn("已记下", self.mark("记下 灯塔｜钥匙")[0])
+        self.assertIn("已记下书签 1「灯塔」", self.mark("记下 灯塔｜钥匙")[0])
         self.assertIn("已记下", self.mark("记下 灯塔｜第二把")[0])
         self.mark("删除 1")
         self.log = chat.Journal(self.data)
@@ -150,9 +177,9 @@ class LocalState(unittest.IsolatedAsyncioTestCase):
     def test_short_lived_explanations(self):
         diag = chat.Diagnostics()
         for sec in range(51):
-            row = diag.begin(chat.digest("22222", sec), sec, True)
+            row = diag.begin(chat.digest("22222"), sec, True)
         self.assertEqual(len(diag.rows), 50)
-        self.assertIn("未观察", diag.explain(chat.digest("22222", 0), 51))
+        self.assertEqual(diag.rows[0]["time"], 1)
         turn = chat.Turn(self.log, event(), self.key, row)
         turn.stage(chat.classify_failure(Exception("429")))
         turn.stage("sent")
@@ -163,6 +190,11 @@ class LocalState(unittest.IsolatedAsyncioTestCase):
         row = diag.begin("A", 800, False)
         self.assertIn("保障有限", diag.explain("A", 801))
         self.assertIn("未观察", diag.explain("B", 801))
+        self.assertIn("未观察", diag.explain("A", 802))
+        diag.begin("C", 803, True)
+        diag.begin("D", 804, True)
+        self.assertEqual(len(diag.rows), 1)
+        self.assertIn("未观察", diag.explain("C", 805))
         self.assertEqual(chat.classify_failure(TimeoutError()), "interrupted")
         self.assertEqual(chat.classify_failure(type("EmptyModelOutputError", (Exception,), {})()), "empty")
 
