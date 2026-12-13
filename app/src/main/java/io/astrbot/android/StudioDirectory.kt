@@ -41,10 +41,10 @@ private val tools = listOf(
 )
 
 private val aliases = mapOf(
-    APPEARANCE to "字号 字体 大字 主题 颜色 壁纸 动效 夜间模式 深色模式 浅色模式 字大小 放大",
-    MODEL to "模型 API Key 令牌 密钥 请求头 图片 识图 服务商 接口 视觉 主人 绑定主人 大模型",
+    APPEARANCE to "字号 字体大小 大字 主题 颜色 壁纸 动效 夜间模式 深色模式 浅色模式 文字大小 放大 聊天字号",
+    MODEL to "模型 APIKey API地址 令牌 密钥 请求头 图片 识图 服务商 接口 视觉 绑定主人QQ QQ主人 大模型",
     PROVIDERS to "服务商 嵌入 向量 模型管理",
-    QQ to "小号 扫码 二维码 登录画面 机器人QQ 状态指令 #sl 版本锁定 完整桌面 SnowLuma",
+    QQ to "小号 扫码登录 二维码 登录画面 机器人QQ QQ机器人 状态指令 #sl 版本锁定 完整桌面 SnowLuma",
     BACKGROUND to "自动重连 自启动 开机 掉线 断线 后台保活 电池 省电 通知 提醒 恢复",
     ACCESS to "唤醒词 允许名单 白名单 预设 私聊 群聊 好友 谁能聊 @ 引用 试算 对话长度 上下文",
     BACKUP to "备份 导入 导出 恢复 迁移 快照 定时备份",
@@ -67,15 +67,30 @@ private val aliases = mapOf(
 private val index = (common + data + help + advanced + tools.flatMap { it.second } + LICENSES)
     .distinct().associateWith { page ->
         val group = tools.firstOrNull { page in it.second }?.first.orEmpty()
-        (page.title + " " + page.section + " " + group + " " + aliases[page].orEmpty()).replace(" ", "")
+        val section = when (page) {
+            in advanced -> "高级管理"
+            in common -> "常用"
+            in data -> "数据与管理"
+            in help -> "帮助与版本"
+            else -> group
+        }
+        // Keep boundaries between keywords. Adjacent, unrelated aliases must not form a match.
+        listOf(page.title, page.section, section).map { it.filterNot(Char::isWhitespace) } +
+            aliases[page].orEmpty().split(' ')
     }
 
 internal fun directoryMatches(input: String): List<StudioPage> {
     val term = input.filterNot(Char::isWhitespace)
     if (term.isBlank()) return emptyList()
-    return index.filterValues { it.contains(term, ignoreCase = true) }.keys.sortedBy {
-        if (it.title.contains(term, ignoreCase = true)) 0 else 1
-    }
+    return index.filterValues { words -> words.any { it.contains(term, ignoreCase = true) } }
+        .keys.sortedBy { page ->
+            val title = page.title.filterNot(Char::isWhitespace)
+            when {
+                title.equals(term, ignoreCase = true) -> 0
+                title.contains(term, ignoreCase = true) -> 1
+                else -> 2
+            }
+        }
 }
 
 @Composable internal fun StudioDirectory(vm: StudioModel) {
@@ -87,7 +102,7 @@ internal fun directoryMatches(input: String): List<StudioPage> {
     val term = query.filterNot(Char::isWhitespace)
     if (term.isNotEmpty()) {
         val results = remember(term) { directoryMatches(term) }
-        val tutorial = "重看新手引导教程入门".contains(term) || term == "新手教程"
+        val tutorial = listOf("重看新手引导", "新手教程", "入门教程").any { it.contains(term) }
         if (results.isEmpty() && !tutorial) StudioCard {
             Text("没有找到相关功能", style = MaterialTheme.typography.titleMedium)
             Text("试试「模型」「字号」或「重连」。", style = MaterialTheme.typography.bodyMedium)
