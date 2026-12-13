@@ -20,8 +20,13 @@ jobs:
           echo '4ab9e1ec0f336690c6967d517bf042f0956bb0cb888ffe60092eeb7cfbc55953  prior.apk' | sha256sum -c -
           unzip -p prior.apk assets/bootstrap/arm64-v8a/ubuntu.tar.bin > ubuntu.tgz
           echo 'a4897c7d5f3900696096a42673223b9af0175e17c2a6f6da313a31a4277f1533  ubuntu.tgz' | sha256sum -c -
-          docker import ubuntu.tgz mobile-runtime:baseline
-          unzip -jq prior.apk 'assets/runtime/*.py' -d baseline
+      - name: Load pinned root filesystem
+        run: docker import ubuntu.tgz mobile-runtime:baseline
+      - name: Collect only top-level manager scripts
+        run: |
+          set -euo pipefail
+          unzip -q prior.apk 'assets/runtime/*.py' -d extracted
+          cp extracted/assets/runtime/*.py baseline/
           cp app/src/main/assets/runtime/*.py candidate/
           cp app/src/main/assets/personas/catalog.json candidate/
           sha256sum {baseline,candidate}/launch_astrbot.py > results/inputs.txt
