@@ -43,7 +43,6 @@ import org.json.JSONObject
     StudioSwitch("关闭文字唤醒", "使用 @、引用机器人消息或 / 命令。", vm.options.groupMentionOnly, enabled) { vm.options = vm.options.copy(groupMentionOnly = it) }
     StudioSwitch("引用原消息", "回复时附上对应的原消息", vm.options.replyWithQuote, enabled) { vm.options = vm.options.copy(replyWithQuote = it) }
     StudioSwitch("群回复时 @ 对方", "让对方更容易看到回复", vm.options.replyWithMention, enabled) { vm.options = vm.options.copy(replyWithMention = it) }
-    StudioSwitch("图片理解", "需要你选择的云端模型支持视觉", vm.options.vision, enabled) { vm.options = vm.options.copy(vision = it) }
     Text("对话长度", fontWeight = FontWeight.Medium)
     BigFishResourceMode.entries.forEach { mode ->
         LiquidChoice(vm.options.mode == mode, { vm.options = vm.options.copy(mode = mode) }, { Text("${mode.title} · ${mode.turns} 轮上下文") }, enabled = enabled)
@@ -316,7 +315,7 @@ private fun itemText(item: JSONObject): String = listOf("description", "desc", "
             }
         if(page==StudioPage.PLUGINS) LiquidOutlinedButton(onClick={installZip.launch(arrayOf("application/zip","application/octet-stream"))},Modifier.fillMaxWidth(),enabled=!vm.busy){Text("从手机 ZIP 安装插件")}
         if(page==StudioPage.PERSONAS) LiquidOutlinedButton(onClick={importPersona.launch(arrayOf("application/json","image/png","text/plain","application/octet-stream"))},Modifier.fillMaxWidth(),enabled=!vm.busy){Text("导入角色卡 PNG / JSON")}
-        if (page == StudioPage.PLUGINS) StudioTile("发现社区插件", "搜索插件市场，查看作者与简介", { vm.go(StudioPage.PLUGIN_MARKET) })
+        if (page == StudioPage.PLUGINS) StudioTile("发现社区插件", "打开插件市场；不可用时可用 GitHub 地址或手机 ZIP", { vm.go(StudioPage.PLUGIN_MARKET) })
         if (page == StudioPage.KNOWLEDGE) StudioTile("配置嵌入模型", "在模型库添加云端嵌入服务", { vm.go(StudioPage.PROVIDERS) })
     }
     if (failure != null) StudioCard("暂时连接不上", failure) {

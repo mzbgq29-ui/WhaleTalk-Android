@@ -620,7 +620,8 @@
   transition: background 0.13s ease;
 }
 .setup-step:first-of-type { border-top: 0; }
-.setup-step:hover { background: var(--secondary-container); }
+.setup-step .grow { min-width: 0; }
+.setup-step-action { flex: none; white-space: nowrap; }
 .setup-step h3 { font-size: 12.5px; font-weight: 560; }
 .setup-step p { color: var(--on-surface-variant); font-size: 11.5px; margin-top: 2px; }
 .step-number {

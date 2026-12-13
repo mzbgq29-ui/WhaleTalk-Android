@@ -66,8 +66,18 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_PREVIOUS}" ]; then
             PREVIOUS="${INPUT_PREVIOUS}"
           else
-            PREVIOUS="$(gh release list --limit 20 --json tagName,isDraft,isPrerelease | jq -r \
-              --arg rel "${RELEASE_TAG}" '[.[] | select((.isDraft|not) and (.isPrerelease|not) and (.tagName != $rel))][0].tagName // ""' || true)"
+            PREVIOUS=""
+            CANDIDATES="$(gh release list --limit 100 --json tagName,isDraft,isPrerelease | jq -r \
+              --arg rel "${RELEASE_TAG}" '[.[] | select((.isDraft|not) and (.isPrerelease|not) and (.tagName != $rel) and (.tagName | test("^v[0-9]+[.][0-9]+[.][0-9]+$"))) | .tagName] | .[]')"
+            while IFS= read -r CANDIDATE; do
+              [ -n "${CANDIDATE}" ] || continue
+              ASSETS="$(gh release view "${CANDIDATE}" --json assets --jq '[.assets[].name] | join("\n")' || true)"
+              if grep -Eq '^WhaleTalk-Android-[0-9.]+-arm64-v8a[.]zip$' <<< "${ASSETS}" \
+                && grep -Eq '^WhaleTalk-[0-9.]+-SHA256[.]txt$' <<< "${ASSETS}"; then
+                PREVIOUS="${CANDIDATE}"
+                break
+              fi
+            done <<< "${CANDIDATES}"
             if [ -z "${PREVIOUS}" ] || [ "${PREVIOUS}" = "${RELEASE_TAG}" ]; then
               PREVIOUS="${PREVIOUS_FALLBACK_TAG}"
             fi

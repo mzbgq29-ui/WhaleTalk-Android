@@ -35,9 +35,10 @@ import kotlinx.coroutines.*
     val bot = state.services.getValue(ServiceId.ASTRBOT)
     val suggestions = buildList<Pair<String, StudioPage>> {
         if (!state.componentsReady) add("先完成运行环境准备。首次解压时保持前台，并预留足够存储。" to StudioPage.SETUP)
-        if (!vm.configured) add("填写服务商、API Key 和聊天模型，再验证连接并保存。" to StudioPage.MODEL)
+        if (!vm.configured) add("到云端模型填写服务商、API Key 和模型名称，再点「查看改动」与「现在应用」。" to StudioPage.MODEL)
+        if (vm.pendingConfig) add("有配置等待应用，可回到初次设置立即应用。" to StudioPage.SETUP)
         if (bot.process == ProcessState.CRASHED) add("AstrBot 意外退出，请查看运行日志。" to StudioPage.LOGS)
-        if (qq.process == ProcessState.CRASHED) add("QQ 连接服务意外退出，查看日志后可在连接 QQ 页重新启动。" to StudioPage.QQ)
+        if (qq.process == ProcessState.CRASHED) add("QQ 连接服务意外退出，查看日志后可在「QQ 登录」页重新启动。" to StudioPage.QQ)
         if (state.componentsReady && !bot.desiredRunning && !qq.desiredRunning) add("服务已停止，可在运行页启动。" to StudioPage.HOME)
         when (qq.qq) {
             QqState.LOGGED_OUT -> add("QQ 尚未登录。" to StudioPage.QQ)
@@ -49,7 +50,7 @@ import kotlinx.coroutines.*
         if (bot.health == HealthState.UNRESPONSIVE) add("思考引擎没有及时响应，可先查看日志，确认没有维护任务后重新启动。" to StudioPage.LOGS)
     }
     val primary = suggestions.firstOrNull() ?: if (qq.oneBot == OneBotState.CONNECTED) {
-        "消息通道已连通，可以试算允许名单和唤醒规则。" to StudioPage.ACCESS
+        "消息通道已连通。请用主人 QQ 私聊机器人小号。私聊有回复、群聊没有时，可试算群允许名单与唤醒规则。" to StudioPage.ACCESS
     } else {
         "尚未确认消息通道状态，请查看运行详情。" to StudioPage.SERVICES
     }

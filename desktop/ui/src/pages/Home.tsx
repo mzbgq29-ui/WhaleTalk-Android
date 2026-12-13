@@ -21,6 +21,8 @@ export function Home() {
   const model = readModel(config.value);
   const modelReady = hasConfiguredChatModel(config.value);
   const running = !!r?.astrbot.running;
+  const astrbotReady = !!r?.astrbot.ready;
+  const prepared = !!r?.astrbot.prepared && !!r?.snowluma.prepared;
   const online = r?.snowluma.qq === 'ONLINE';
   const [stats, setStats] = useState<Json>(null);
   const [details, setDetails] = useState<Record<string, Json>>({});
@@ -38,20 +40,23 @@ export function Home() {
   const start = () => run('启动运行服务', async () => { await api.runtime_start(); setPending(false); await refresh(); }, '运行服务已启动');
   const stop = () => run('停止运行服务', async () => { await api.runtime_stop(); await refresh(); }, '运行服务已停止');
   const restart = () => run('重启运行服务', async () => { await api.runtime_stop(); await api.runtime_start(); setPending(false); await refresh(); }, '运行服务已重启');
-  const restartService = (service: ServiceId) => run('重启组件', async () => {
+  const restartService = (service: ServiceId, openChat = false) => run(openChat ? '启动本机对话' : '重启组件', async () => {
     await api.runtime_restart(service);
     if (service === 'ASTRBOT') {
       await refreshConfig();
       if (pending) {
-        const latest = await api.config_read();
-        const onebot = await api.config_preview_onebot(latest);
         const current = await api.runtime_snapshot();
-        if (current.snowluma.running && onebot.files.length > 0) await api.runtime_restart('SNOWLUMA');
+        if (current.snowluma.running) {
+          const latest = await api.config_read();
+          const onebot = await api.config_preview_onebot(latest);
+          if (onebot.files.length > 0) await api.runtime_restart('SNOWLUMA');
+        }
         setPending(false);
       }
     }
     await refresh();
-  }, pending && service === 'ASTRBOT' ? '待生效配置已应用' : '组件已重启');
+    if (openChat) navigate('chat');
+  }, pending && service === 'ASTRBOT' ? '待生效配置已应用' : openChat ? '本机对话已就绪' : '组件已重启');
   const prepare = () => run('准备运行层', async () => { await api.runtime_prepare(); await refresh(); }, '运行层已准备完成');
   const health = () => run('检查连接', async () => {
     await api.runtime_health_once();
@@ -61,27 +66,45 @@ export function Home() {
     setChecked(true);
   }, '连接检查完成');
 
+  const openChat = () => astrbotReady && !pending ? navigate('chat') : restartService('ASTRBOT', true);
+  const openQq = () => {
+    if (r?.snowluma.running) {
+      navigate('settings', 'qq');
+      return;
+    }
+    void run('启动 QQ 服务', async () => {
+      await api.runtime_start();
+      setPending(false);
+      await refresh();
+      navigate('settings', 'qq');
+    }, '已启动 QQ 服务，请在托管窗口登录');
+  };
   const steps = [
-    { title: '准备运行层', desc: '校验内置 Python、AstrBot 与 SnowLuma 组件', done: !!r?.astrbot.prepared, action: prepare },
-    { title: '配置云端模型', desc: '填写接口地址、模型名称与主人 QQ', done: modelReady, action: () => navigate('settings', 'model') },
-    { title: '登录托管 QQ', desc: '在独立 QQ 窗口扫码或完成安全验证', done: online, action: () => navigate('settings', 'qq') },
+    { title: '准备运行层', desc: prepared ? '内置组件已就绪。' : '首次使用需要校验并准备随安装包提供的运行环境。', done: prepared,
+      label: prepared ? '重新检查' : '准备环境', enabled: !!r, action: prepare },
+    { title: '保存云端模型', desc: pending ? '配置已保存，启动或重启思考引擎后生效。' : '填写 API 地址、模型名称、API Key 和日常使用的主人 QQ。', done: modelReady,
+      label: modelReady ? '查看模型' : '配置模型', enabled: true, action: () => navigate('settings', 'model') },
+    { title: '试发第一句话', desc: '到本机对话发送「你好」并等鲸语回复。这一步无需登录 QQ。', done: false,
+      label: astrbotReady && !pending ? '打开本机对话' : '启动本机对话', enabled: prepared && modelReady, action: openChat },
+    { title: '接入 QQ（可选）', desc: online ? 'QQ 已在线。请用主人 QQ 给机器人小号发一条私聊。' : '在独立托管窗口登录机器人小号，再用主人 QQ 私聊小号。', done: online,
+      label: r?.snowluma.running ? '打开 QQ 登录' : '启动 QQ 服务', enabled: prepared && modelReady, action: openQq },
   ];
 
   const setup = (
     <LiquidPanel>
       <SectionTitle title="初次设置">
-        <span className="badge blue">{steps.filter(s => s.done).length} / 3</span>
+        <button className="text-button" onClick={() => navigate('home', 'diagnostics')}>遇到问题</button>
       </SectionTitle>
       {steps.map((s, i) => (
         <div className="setup-step" key={s.title}>
-          <span className={`step-number ${s.done ? 'done' : ''}`}>{s.done ? <Check size={14} /> : i + 1}</span>
+          <span className={`step-number ${s.done ? 'done' : ''}`} aria-label={s.done ? '已就绪' : `第 ${i + 1} 步`}>{s.done ? <Check size={14} /> : i + 1}</span>
           <div className="grow">
             <h3>{s.title}</h3>
             <p>{s.desc}</p>
           </div>
-          <button className="icon-button" disabled={!!busy} aria-label={s.title} onClick={() => void s.action()}>
-            <ChevronRight size={15} />
-          </button>
+          <LiquidOutlinedButton className="setup-step-action" small disabled={!!busy || !s.enabled} onClick={() => void s.action()}>
+            {s.label}<ChevronRight size={13} />
+          </LiquidOutlinedButton>
         </div>
       ))}
     </LiquidPanel>
@@ -95,7 +118,7 @@ export function Home() {
           {setup}
           <LiquidPanel>
             <SectionTitle title="运行链路" />
-            <p className="muted">云端模型生成回复，AstrBot 处理人设、记忆和工具，SnowLuma 将消息连接到独立托管 QQ。运行服务后，可以先在本机对话测试，再通过 QQ 验证回复规则。</p>
+            <p className="muted">先在本机对话测试模型。若本机能回复，QQ 私聊仍无回复，再检查托管 QQ 是否在线、运行日志和回复规则。</p>
             <div className="form-actions">
               <LiquidButton small onClick={() => navigate('chat')}>打开对话 <ArrowRight size={13} /></LiquidButton>
               <LiquidOutlinedButton small onClick={() => navigate('rules')}>回复规则</LiquidOutlinedButton>
@@ -139,9 +162,9 @@ export function Home() {
             ))}
           </LiquidPanel>
           {[
-            ['模型没有回复', '核对服务地址、模型名称、密钥额度与连接测试。', '检查模型', () => navigate('settings', 'model')],
+            ['模型没有回复', '先在本机对话试发一句。若没有回复，核对服务地址、模型名称和密钥额度。', '检查模型', () => navigate('settings', 'model')],
             ['QQ 未上线', '唤起独立托管 QQ 完成扫码或安全验证。', 'QQ 登录', () => navigate('settings', 'qq')],
-            ['好友或群聊不回复', '检查允许名单、唤醒方式，并用本地规则试算器重现。', '规则试算', () => navigate('rules')],
+            ['好友或群聊不回复', '用主人 QQ 私聊机器人小号。私聊成功后，再试算群允许名单和唤醒规则。', '规则试算', () => navigate('rules')],
             ['服务或账号异常', '检查脱敏日志；修改过管理密码时，在本机账号重新登录。', '查看日志', () => navigate('logs')],
           ].map(([title, desc, label, click]) => (
             <LiquidPanel key={String(title)}>
@@ -161,13 +184,21 @@ export function Home() {
     );
   }
 
+  if (section === 'setup') {
+    return (
+      <div className="page">
+        <PageHeader title="初次设置" description="先收到第一条本机回复，再按需接入 QQ" />
+        <div className="page-body stack">{setup}</div>
+      </div>
+    );
+  }
+
   const memory = object(object(stats).memory).process;
-  const astrbotReady = !!r?.astrbot.ready;
 
   return (
     <div className="page">
       <PageHeader
-        title={section === 'services' ? '运行详情' : section === 'setup' ? '初次设置' : '服务工作台'}
+        title={section === 'services' ? '运行详情' : '服务工作台'}
         description={online ? 'QQ 在线 · 每 5 秒同步运行状态' : '本机服务、连接链路与资源状态'}
         actions={
           <>
@@ -202,7 +233,7 @@ export function Home() {
                 <h2>{persona || '深海鲸鱼娘'}</h2>
                 <span className={`badge ${online && running ? 'green' : running ? 'blue' : ''}`}>
                   <span className="status-dot" />
-                  {online && running ? '全链路在线' : running ? '引擎运行中' : '待机中'}
+                  {online ? 'QQ 在线' : running ? '引擎运行中' : '待机中'}
                 </span>
               </div>
               <p>
@@ -353,9 +384,7 @@ export function Home() {
           </LiquidPanel>
         ) : null}
 
-        {section === 'setup' ? (
-          setup
-        ) : (
+        {section !== 'services' && (
           <div className="grid-2">
             {setup}
             <LiquidPanel>

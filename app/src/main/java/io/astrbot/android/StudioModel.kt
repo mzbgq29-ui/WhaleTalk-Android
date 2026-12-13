@@ -50,7 +50,7 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         private set
     var pendingConfig by mutableStateOf(false)
         private set
-    private var openQqAfterConfig = false
+    private var returnToSetupAfterConfig = false
     var busy by mutableStateOf(false)
     var task by mutableStateOf("")
     private var displayedError by mutableStateOf<String?>(null)
@@ -126,7 +126,7 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
                     friends, groups, options.copy(wakeWord = wakeWord.trim()), repository.savedHeadersFor(savedEndpoint))
             } else BigFishInput(owner, endpoint, model, key.ifBlank { repository.savedKeyFor(endpoint) },
                 saved?.optString("friends").orEmpty(), saved?.optString("groups").orEmpty(),
-                saved?.let { BigFishConfig.readOptions(it.optJSONObject("options")) } ?: BigFishOptions(),
+                options,
                 BigFishInput.parseHeaders(customHeaders))
             StudioConfigPreview(input, preferencesOnly, saved == null, repository.changedFields(input))
         }
@@ -169,7 +169,7 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         if (deferred) {
             notice = if (verifyModel && skipVerification) "已跳过直连测试并保存，下次启动 AstrBot 时应用" else "已保存，下次启动 AstrBot 时应用"
         } else {
-            openQqAfterConfig = preview.firstSetup
+            returnToSetupAfterConfig = preview.firstSetup
             configRequest = RuntimeService.command(context, "bigfish-configure", updateId = id)
         }
     }
@@ -177,7 +177,7 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
     fun applyPendingConfig() = run("应用待生效设置") {
         check(!RuntimeStore.state.value.busy) { "请等待当前任务完成" }
         val id = withContext(Dispatchers.IO) { BigFishSetupRepository(context).pendingId() } ?: return@run
-        openQqAfterConfig = !configured
+        returnToSetupAfterConfig = !configured
         configRequest = RuntimeService.command(context, "bigfish-configure", updateId = id)
     }
 
@@ -194,10 +194,15 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
             configRequest = null
             if (succeeded) {
                 reload()
-                if (openQqAfterConfig) go(StudioPage.QQ)
-                notice = if (openQqAfterConfig) "配置完成，可以登录 QQ" else "设置已应用"
+                if (returnToSetupAfterConfig) {
+                    go(StudioPage.HOME, true)
+                    go(StudioPage.SETUP)
+                    notice = "模型已保存，可以试用本机对话"
+                } else {
+                    notice = "设置已应用"
+                }
             }
-            openQqAfterConfig = false
+            returnToSetupAfterConfig = false
         } else if (pendingConfig && withContext(Dispatchers.IO) { !BigFishSetupRepository(context).pending }) {
             reload()
         }

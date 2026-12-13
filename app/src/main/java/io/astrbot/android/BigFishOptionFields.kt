@@ -29,7 +29,7 @@ import io.astrbot.android.core.*
     BigFishSwitch("关闭文字唤醒", "群聊使用 @机器人或 / 命令；不对 @全体成员作响应", options.groupMentionOnly, enabled) { onOptions(options.copy(groupMentionOnly = it)) }
     BigFishSwitch("引用原消息回复", "在 QQ 回复中附上原消息引用", options.replyWithQuote, enabled) { onOptions(options.copy(replyWithQuote = it)) }
     BigFishSwitch("回复时 @对方", "由 QQ 消息平台附加提及", options.replyWithMention, enabled) { onOptions(options.copy(replyWithMention = it)) }
-    BigFishSwitch("云端识图", "需填写支持图片的模型；仅验证文本连通性，图片会发送给该服务商。默认关闭", options.vision, enabled) { onOptions(options.copy(vision = it)) }
+    BigFishSwitch("云端识图", "默认关闭。开启后图片会发送给当前云端模型；模型必须支持视觉，可能产生 API 费用。QQ 表情包格式另有差异。", options.vision, enabled) { onOptions(options.copy(vision = it)) }
     Text("语音识别、语音合成保持关闭。这里的设置点击「验证模型并继续」后才会应用。", style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

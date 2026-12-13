@@ -47,6 +47,10 @@ import org.json.JSONObject
             Text(vm.task, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
         }
     }
+    StudioCard("人设和插件有什么区别？", "人设改变聊天风格。插件为机器人增加额外功能。") {
+        StudioTile("寻找或导入人设", "工具 → 人设与插件 → 人设仓库", { vm.go(StudioPage.PERSONA_LIBRARY) })
+        StudioTile("市场打不开？", "回到插件页，可从 GitHub 仓库或手机 ZIP 安装", { vm.go(StudioPage.PLUGINS) })
+    }
     failure?.let { StudioEmpty("暂时无法连接市场", it) }
     if (!loading && failure == null && items.isEmpty()) StudioEmpty("没有找到插件", "换个关键词试试，或稍后再读取市场。")
     items.drop(current * 20).take(20).forEach { item ->
