@@ -101,9 +101,9 @@ import java.util.zip.ZipInputStream
         else -> {
             StudioCard("第一次和她说话") {
                 Text("1. 点「准备环境」，保持鲸语在前台，等到显示「已准备」。")
-                Text("2. 在「主人和模型」填写日常使用的 QQ 号、API 地址、模型名称和 API Key。点「查看改动」再选「现在应用」。")
+                Text("2. 在「配置云端模型」填写 API 地址、模型名称和 API Key。首次只用本机聊天时，主人 QQ 可留空。点「查看改动」再选「现在应用」。")
                 Text("3. 打开本机对话，发送「你好」。收到回复就可以在手机上聊天，暂时不用登录 QQ。")
-                Text("4. 想接收 QQ 消息时，在「QQ 登录」启动服务并登录机器人小号。等消息通道已连通，用主人 QQ 私聊小号。")
+                Text("4. 想接收 QQ 消息时，先保存主人 QQ，再在「QQ 登录」启动服务并登录机器人小号。等消息通道已连通，用主人 QQ 私聊小号。")
                 StudioTile("开始设置", "查看当前进度，继续上次的步骤", { vm.go(StudioPage.SETUP) })
                 StudioTile("为什么没回复？", "检查引擎、模型和 QQ 连接", { vm.go(StudioPage.DIAGNOSTICS) })
             }
@@ -131,6 +131,7 @@ import java.util.zip.ZipInputStream
                         TextButton(onClick = { commandClipboard.setText(AnnotatedString(command)); vm.notice = "已复制 $command，请在 QQ 中自行发送" }) { Text("复制") }
                     }
                 }
+                Text("点击聊天页顶部「最近」切换本机会话。点输入框左侧的更多按钮，可以记下进度、查看书签、查资料或排查私聊。命令填入后需要手动发送。")
                 Text("手机聊天页的会话与 QQ 会话分别保存。", style = MaterialTheme.typography.bodySmall)
             }
             StudioCard("让她留在后台") { StudioTile("后台运行", "电池豁免、通知和重启恢复", { vm.go(StudioPage.BACKGROUND) }) }
@@ -333,6 +334,18 @@ import java.util.zip.ZipInputStream
         if (android.os.Build.VERSION.SDK_INT >= 31) StudioSwitch("跟随壁纸颜色", "用于页面背景和表面。", dynamicColor) { value ->
             dynamicColor = value; preferences.edit().putBoolean("dynamic_color", value).apply()
         }
+    }
+    var chatSize by remember { mutableIntStateOf(preferences.getInt("chat_size", 16)) }
+    StudioCard("聊天字号", "文字会同时跟随系统字号缩放。") {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(14 to "紧凑", 16 to "标准", 18 to "大字").forEach { (size, label) ->
+                LiquidChoice(chatSize == size, {
+                    chatSize = size
+                    preferences.edit().putInt("chat_size", size).apply()
+                }, { Text(label) })
+            }
+        }
+        Text("海风刚好，今天想聊些什么？", style = chatTextStyle(chatSize))
     }
     StudioCard("动效") {
         StudioSwitch("减少动态效果", "关闭底栏回弹、底栏过渡和海面动效。", reduced) { value ->

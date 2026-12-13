@@ -215,8 +215,8 @@
 .side-link {
   position: relative;
   width: 100%;
-  height: 32px;
-  flex: 0 0 32px;
+  height: 36px;
+  flex: 0 0 36px;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -236,16 +236,10 @@
   color: var(--on-surface);
 }
 .side-link.active {
-  color: var(--on-surface);
-  font-weight: 580;
-  background: var(--surface);
-  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
+  color: var(--primary);
+  font-weight: 600;
+  background: var(--primary-container);
 }
-:root[data-theme='dark'] .side-link.active {
-  background: var(--surface-high);
-  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.07);
-}
-.side-link.active > svg { color: var(--primary); }
 
 .nav-badge {
   font-size: 10px;
@@ -517,29 +511,38 @@
 /* ============================================================================
    Home Workbench — Apple System Settings × OrbStack Clean Overview
    ============================================================================ */
-.home-hero-panel {
+:root .liquid-panel.home-hero-panel {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
-  padding: 16px 20px;
-  background: var(--surface-container);
-}
-:root:not([data-theme='dark']) .home-hero-panel {
-  background: #F7F8FA;
+  gap: 18px;
+  padding: 20px 22px;
+  border-color: color-mix(in srgb, var(--primary) 10%, transparent);
+  background:
+    radial-gradient(ellipse 50% 150% at 84% 174%, var(--primary-container) 66%, transparent 67%),
+    radial-gradient(ellipse 60% 140% at 59% 180%, var(--primary-container) 70%, transparent 71%),
+    linear-gradient(112deg, var(--surface-container), var(--primary-container));
 }
 
+.hero-identity > div:last-child,
+.chat-header > div:first-child > div { min-width: 0; }
+.hero-identity h2, .hero-identity p, .chat-header h2 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hero-identity .badge, .chat-header > .row:last-child { flex-shrink: 0; }
 .hero-identity { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .hero-avatar-wrap {
-  width: 44px;
-  height: 44px;
-  border-radius: 11px;
+  width: 50px;
+  height: 50px;
+  border-radius: 17px;
   overflow: hidden;
   border: 1px solid var(--outline-variant);
   flex-shrink: 0;
 }
 .hero-avatar-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.hero-identity h2 { font-size: 15px; font-weight: 620; letter-spacing: -0.015em; }
+.hero-identity h2 { font-size: 17px; font-weight: 620; }
 .hero-identity p { font-size: 12px; color: var(--on-surface-variant); margin-top: 2px; }
 
 /* Restrained Monochrome 3-Step Pipeline */
@@ -607,7 +610,8 @@
   font-variant-numeric: tabular-nums;
 }
 .metric-value span { margin-left: 4px; font-size: 11px; font-weight: 450; color: var(--on-surface-variant); letter-spacing: 0; }
-.metric-note { font-size: 11px; color: var(--outline); }
+.metric-note { font-size: 11.5px; color: var(--on-surface-variant); }
+
 
 .setup-step {
   display: flex;
@@ -843,6 +847,9 @@
 .session-actions .icon-button { width: 22px; height: 22px; border-radius: 5px; }
 .session-item:hover .session-actions, .session-item:focus-within .session-actions { opacity: 1; }
 
+.chat-workspace[hidden] { display: none; }
+.chat-tools { width: auto; max-width: 105px; height: 28px; font-size: 12px; }
+.chat-area > .conversation-search { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .chat-workspace > .page { flex: 1; width: 0; min-width: 0; height: 100%; overflow: auto; }
 .chat-area {
   display: flex;
@@ -922,7 +929,7 @@
 .message-content {
   min-width: 0;
   max-width: calc(100% - 46px);
-  font-size: 13.5px;
+  font-size: 14.5px;
   line-height: 1.8;
   padding: 2px 0;
   background: transparent;
@@ -987,7 +994,7 @@
   padding: 2px 0;
   outline: none;
   box-shadow: none;
-  font-size: 13.5px;
+  font-size: 14.5px;
 }
 .composer-toolbar {
   display: flex;
@@ -996,9 +1003,12 @@
   gap: 10px;
   padding-top: 6px;
 }
-.composer-toolbar .row { gap: 6px; }
+.composer-toolbar .row { gap: 6px; min-width: 0; flex-wrap: wrap; }
 .composer-toolbar .badge {
-  font-size: 11px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
   min-height: 24px;
   padding: 2px 10px;
   cursor: pointer;
@@ -1203,7 +1213,12 @@
   .page > .page-body { margin-left: auto; margin-right: auto; padding-left: 24px; padding-right: 24px; }
 }
 @media (max-width: 1120px) {
-  .home-hero-panel { flex-direction: column; align-items: flex-start; gap: 12px; }
+  :root .liquid-panel.home-hero-panel { padding: 14px 16px; gap: 12px; }
+  .topo-node { padding-inline: 8px; }
+  .topo-link { width: 10px; }
+  .liquid-panel.service-card { padding: 12px 14px; min-height: 114px; }
+  .service-card .row.between { margin-bottom: 6px; }
+  .setup-step { gap: 8px; padding-block: 9px; }
   .page-header p { max-width: 240px; }
   .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .service-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1212,6 +1227,7 @@
   .chat-header small { display: none; }
 }
 @media (max-width: 880px) {
+  :root .liquid-panel.home-hero-panel { flex-direction: column; align-items: flex-start; }
   .desktop-body { padding: 0 6px 6px 0; }
   .sidebar { width: 196px; flex-basis: 196px; }
   .brand { min-width: 150px; flex: 0 0 auto; }

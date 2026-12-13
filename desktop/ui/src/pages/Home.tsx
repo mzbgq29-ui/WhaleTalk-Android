@@ -88,12 +88,12 @@ export function Home() {
   const steps = [
     { title: '准备运行层', desc: prepared ? '内置组件已就绪。' : '首次使用需要校验并准备随安装包提供的运行环境。', done: prepared,
       label: prepared ? '重新检查' : '准备环境', enabled: !!r, action: prepare },
-    { title: '保存云端模型', desc: pending ? '配置已保存，启动或重启思考引擎后生效。' : '填写 API 地址、模型名称、API Key 和日常使用的主人 QQ。', done: modelReady,
+    { title: '保存云端模型', desc: pending ? '配置已保存，启动或重启思考引擎后生效。' : '填写 API 地址、模型名称和 API Key。首次本机聊天可留空主人 QQ。', done: modelReady,
       label: modelReady ? '查看模型' : '配置模型', enabled: true, action: () => navigate('settings', 'model') },
     { title: '试发第一句话', desc: receivedChatReply ? '已收到本机文字回复。可以继续聊天，也可以接入 QQ。' : '到本机对话发送「你好」并等鲸语回复。这一步无需登录 QQ。', done: receivedChatReply,
       label: astrbotReady && !pending ? '打开本机对话' : '启动本机对话', enabled: prepared && modelReady, action: openChat },
     { title: '接入 QQ（可选）', desc: online ? 'QQ 已在线。请用主人 QQ 给机器人小号发一条私聊。' : '在独立托管窗口登录机器人小号，再用主人 QQ 私聊小号。', done: online,
-      label: r?.snowluma.running ? '打开 QQ 登录' : '启动 QQ 服务', enabled: prepared && modelReady, action: openQq },
+      label: !model.owner ? '绑定主人 QQ' : r?.snowluma.running ? '打开 QQ 登录' : '启动 QQ 服务', enabled: prepared && modelReady, action: model.owner ? openQq : () => navigate('settings','model') },
   ];
 
   const setup = (
@@ -257,7 +257,7 @@ export function Home() {
                 </span>
               </div>
               <p>
-                {model.model} · AstrBot v{r?.astrbot.version ?? '—'} · {r?.snowluma.account ? `QQ ${r.snowluma.account}` : '独立托管 QQ 待登录'}
+                {model.model} · AstrBot v{r?.astrbot.version ?? '—'} · {r?.snowluma.account ? `QQ ${r.snowluma.account}` : r?.snowluma.running ? 'QQ 待登录' : 'QQ 可选'}
               </p>
             </div>
           </div>
@@ -307,7 +307,7 @@ export function Home() {
               Icon: Wifi,
               tone: 'indigo',
               title: 'SnowLuma / QQ',
-              value: r?.snowluma.account ? `QQ ${r.snowluma.account}` : '等待登录',
+              value: r?.snowluma.account ? `QQ ${r.snowluma.account}` : r?.snowluma.running ? '等待登录' : '未启用',
               sub: `SnowLuma ${r?.snowluma.version ?? '—'} · OneBot v11`,
               ok: online,
               label: online ? 'QQ 在线' : '未连接',
@@ -328,6 +328,28 @@ export function Home() {
             </LiquidPanel>
           ))}
         </div>
+
+        {section !== 'services' && (
+          <div className="grid-2">
+            {setup}
+            <LiquidPanel>
+              <SectionTitle title="快捷操作">
+                <Activity size={15} className="primary-text" />
+              </SectionTitle>
+              {[
+                { Icon: ShieldCheck, title: '快速排障', desc: '检查模型、引擎与 QQ 链路健康', click: () => navigate('home', 'diagnostics') },
+                { Icon: ScrollText, title: '运行日志', desc: '实时分类日志与脱敏诊断导出', click: () => navigate('logs') },
+                { Icon: KeyRound, title: 'QQ 登录管理', desc: '唤起独立托管 QQ 完成扫码登录', click: () => navigate('settings', 'qq') },
+              ].map(x => (
+                <button className="quick-action" key={x.title} onClick={x.click}>
+                  <x.Icon size={17} />
+                  <span className="grow">{x.title}<small>{x.desc}</small></span>
+                  <ChevronRight size={14} />
+                </button>
+              ))}
+            </LiquidPanel>
+          </div>
+        )}
 
         {/* 4-Column Telemetry Strip */}
         <div className="runtime-metrics grid-4">
@@ -403,28 +425,6 @@ export function Home() {
             </table>
           </LiquidPanel>
         ) : null}
-
-        {section !== 'services' && (
-          <div className="grid-2">
-            {setup}
-            <LiquidPanel>
-              <SectionTitle title="快捷操作">
-                <Activity size={15} className="primary-text" />
-              </SectionTitle>
-              {[
-                { Icon: ShieldCheck, title: '快速排障', desc: '检查模型、引擎与 QQ 链路健康', click: () => navigate('home', 'diagnostics') },
-                { Icon: ScrollText, title: '运行日志', desc: '实时分类日志与脱敏诊断导出', click: () => navigate('logs') },
-                { Icon: KeyRound, title: 'QQ 登录管理', desc: '唤起独立托管 QQ 完成扫码登录', click: () => navigate('settings', 'qq') },
-              ].map(x => (
-                <button className="quick-action" key={x.title} onClick={x.click}>
-                  <x.Icon size={17} />
-                  <span className="grow">{x.title}<small>{x.desc}</small></span>
-                  <ChevronRight size={14} />
-                </button>
-              ))}
-            </LiquidPanel>
-          </div>
-        )}
 
         <div className="row between" style={{ paddingTop: 2 }}>
           <small className="muted">运行层：{r?.astrbot.prepared ? '已校验' : '尚未准备'} · 内置 Python / AstrBot / SnowLuma / 独立 QQ</small>

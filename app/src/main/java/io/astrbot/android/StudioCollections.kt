@@ -50,6 +50,10 @@ import org.json.JSONObject
     Text("语音识别和语音合成保持关闭。", style = MaterialTheme.typography.bodySmall)
 }
 
+@Composable internal fun chatTextStyle(size: Int) = MaterialTheme.typography.bodyLarge.copy(
+    fontSize = size.sp, lineHeight = (size + 9).sp,
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun StudioChat(vm: StudioModel, bottomInset: Dp = 0.dp) {
     val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -57,6 +61,9 @@ import org.json.JSONObject
     val dark = LocalBigFishDark.current
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val chatSize = remember(context) { context.getSharedPreferences("bigfish-ui", 0).getInt("chat_size", 16) }
+    val messageStyle = chatTextStyle(chatSize)
     val readyToEdit = !vm.chatting && !vm.stoppingChat && !vm.switchingChat
     val runtime by RuntimeStore.state.collectAsState()
     LaunchedEffect(runtime.services.getValue(ServiceId.ASTRBOT).ready) {
@@ -163,7 +170,7 @@ import org.json.JSONObject
                                             text = item.text.ifBlank { "回复已结束，未收到文字" },
                                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                             color = if (item.mine) colors.onPrimary else colors.onSurface,
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            style = messageStyle,
                                         )
                                     }
                                 }
@@ -201,6 +208,7 @@ import org.json.JSONObject
                 ChatTools(vm, readyToEdit)
                 TextField(
                     value = vm.chatDraft,
+                    textStyle = messageStyle,
                     onValueChange = { vm.chatDraft = it },
                     modifier = Modifier.weight(1f),
                     enabled = readyToEdit,

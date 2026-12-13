@@ -55,7 +55,7 @@ import org.json.JSONObject
             (query.isBlank() || (item.name+item.description+item.tags.joinToString{tags[it]?:it}).contains(query,true))
     }
     Column(Modifier.fillMaxSize().padding(horizontal=20.dp)) {
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             listOf("酒馆角色","提示词模板").forEach{name->FilterChip(mode==name,{mode=name;category="全部"},{Text(name)})}
         }
         StudioField(query,{query=it.take(100)},if(mode=="酒馆角色")"搜索角色、世界或故事" else "搜索旧模板")
@@ -69,7 +69,7 @@ import org.json.JSONObject
         }
         if(mode=="酒馆角色") {
             Text("${base.size} 张角色卡 · 支持酒馆 V1 / V2 / V3",style=MaterialTheme.typography.bodySmall)
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 TextButton(onClick={import.launch(arrayOf("image/png","application/json","text/plain","application/octet-stream"))},enabled=!vm.busy){Text("导入 PNG / JSON")}
                 TextButton(onClick={runCatching{links.openUri("https://chub.ai/")}.onFailure{vm.error="浏览器暂时无法打开，可继续使用离线角色卡"}}){Text("角色卡站点 ↗")}
             }
@@ -106,7 +106,7 @@ import org.json.JSONObject
                             verticalAlignment = Alignment.CenterVertically) {
                             Surface(shape = CircleShape, color = tint.copy(alpha = 0.11f)) {
                                 Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-                                    Text(item.name.take(1), color = tint, style = MaterialTheme.typography.titleMedium)
+                                    Text(item.name.substring(0, item.name.offsetByCodePoints(0, 1)), color = tint, style = MaterialTheme.typography.titleMedium)
                                 }
                             }
                             TextButton(

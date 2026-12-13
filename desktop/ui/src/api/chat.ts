@@ -29,3 +29,17 @@ export function ownsSession(session:Json, expected:string, creator:string) {
   const info=object(session);
   return !!expected && !!creator && info.creator===creator && info.session_id===expected && info.platform_id==='webchat' && (info.is_group===0 || info.is_group===false);
 }
+
+/** Hiding search must always restore the unfiltered transcript. */
+export function searchMessages<T extends {content:string}>(messages:T[], open:boolean, query:string):T[] {
+  const keyword = open ? query.trim().toLowerCase() : '';
+  return keyword ? messages.filter(m => m.content.toLowerCase().includes(keyword)) : messages;
+}
+
+export function commandDraft(command:string, draft:string) {
+  const takesText = command === '记下' || command === '查资料';
+  if (!takesText && draft.trim()) return null;
+  const prefix = '/鲸语 ' + command;
+  const text = takesText ? prefix + ' ' + draft : command === '接着' ? prefix + ' ' : prefix;
+  return text.length <= 32000 ? text : null;
+}

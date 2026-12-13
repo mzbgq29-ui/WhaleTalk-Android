@@ -43,7 +43,7 @@ function MainModel() {
             <Field label="API 地址" value={draft.endpoint} onChange={endpoint=>{update({endpoint,key:''});setHeaders('');setModels([]);}} hint="填写服务商的 OpenAI 兼容 Base URL。"/>
             <Field label="模型名称" value={draft.model} onChange={model=>update({model})} hint="填写服务商给出的聊天模型 ID。"/>
             <Field label="API Key" secret value={draft.key} onChange={key=>update({key})} placeholder={draft.endpoint===saved.endpoint&&saved.key?'留空沿用此地址已保存的密钥':'填写服务商控制台生成的密钥'}/>
-            <Field label="主人 QQ" value={draft.owner} onChange={owner=>update({owner})} hint="填写日常使用的 QQ 号，机器人小号在托管窗口登录。"/>
+            <Field label="主人 QQ" value={draft.owner} onChange={owner=>update({owner})} hint="首次只用本机对话可留空，已绑定请保留原号码。"/>
           </div>
           <div className="stack tight" style={{marginTop:16}}>
             <LiquidSwitch title="云端识图" description="开启后图片会发送给所选服务商。请使用支持视觉输入的聊天模型，可能产生额外费用。" checked={draft.options.vision} onChange={vision=>update({options:{...draft.options,vision}})}/>

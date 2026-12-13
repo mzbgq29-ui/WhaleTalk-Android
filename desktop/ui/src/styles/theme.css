@@ -5,36 +5,36 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
-  /* Apple HIG × Google Material 3 — Light Neutral Palette */
-  --primary: #007AFF;
-  --primary-hover: #0066D6;
+  /* WhaleTalk · daylight */
+  --primary: #315DB3;
+  --primary-hover: #244D9F;
   --on-primary: #FFFFFF;
-  --primary-container: rgba(0, 122, 255, 0.10);
-  --on-primary-container: #0055B3;
+  --primary-container: rgba(49, 93, 179, 0.10);
+  --on-primary-container: #214795;
 
   --secondary: #3A3A3C;
   --secondary-container: rgba(0, 0, 0, 0.05);
   --tertiary: #1E8E3E;
 
-  /* True Neutral Surface Hierarchy (Apple #F5F5F7 / Google #F8F9FA) */
-  --background: #F2F3F5;
-  --shell-bg: #F3F4F6;
+  /* Light surfaces */
+  --background: #EDF3FC;
+  --shell-bg: #EAF1FB;
   --canvas: #FFFFFF;
-  --on-background: #1D1D1F;
+  --on-background: #162941;
   --surface: #FFFFFF;
-  --on-surface: #1D1D1F;
+  --on-surface: #162941;
 
   --surface-lowest: #FFFFFF;
-  --surface-container: #F7F8FA;
-  --surface-high: #F0F2F5;
-  --surface-highest: #E5E7EB;
-  --surface-variant: #F0F2F5;
-  --on-surface-variant: #6E6E73;
-  --outline: #8E8E93;
+  --surface-container: #F4F7FC;
+  --surface-high: #EBF1FA;
+  --surface-highest: #E0E9F6;
+  --surface-variant: #EBF1FA;
+  --on-surface-variant: #536783;
+  --outline: #72819A;
   --outline-variant: rgba(0, 0, 0, 0.08);
   --outline-strong: rgba(0, 0, 0, 0.14);
 
-  --success: #248A3D;
+  --success: #08765D;
   --success-bg: rgba(52, 199, 89, 0.12);
   --error: #D93025;
   --error-container: rgba(217, 48, 37, 0.09);
@@ -43,9 +43,9 @@
   --glass: #FFFFFF;
   --glass-soft: rgba(255, 255, 255, 0.72);
   --glass-rim: rgba(255, 255, 255, 0.90);
-  --rail-glass: rgba(243, 244, 246, 0.78);
-  --sidebar-glass: rgba(247, 248, 250, 0.85);
-  --titlebar-glass: rgba(243, 244, 246, 0.82);
+  --rail-glass: rgba(234, 241, 251, 0.78);
+  --sidebar-glass: rgba(242, 246, 252, 0.85);
+  --titlebar-glass: rgba(234, 241, 251, 0.82);
 
   /* Apple Layered Hairline Shadows (0.5px edge definition, zero glow) */
   --shadow-hairline: 0 0 0 0.5px rgba(0, 0, 0, 0.07), 0 1px 2px rgba(0, 0, 0, 0.03);
@@ -56,54 +56,54 @@
   --lens-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 2px 6px rgba(0, 0, 0, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.9);
 
   /* Chat Specific — Google Gemini / Apple Messages Tonal Roles */
-  --composer-bg: #F4F6F8;
+  --composer-bg: #F2F6FC;
   --composer-bg-focus: #FFFFFF;
-  --user-bubble-bg: #F0F4F9;
-  --user-bubble-fg: #1D1D1F;
+  --user-bubble-bg: #E5EFFF;
+  --user-bubble-fg: #162941;
 }
 
 :root[data-theme='dark'] {
-  /* Apple macOS (#1C1C1E/#2C2C2E) × Google Gemini (#131314/#1E1F20) — Pure Neutral Graphite */
-  --primary: #0A84FF;
-  --primary-hover: #409CFF;
-  --on-primary: #FFFFFF;
-  --primary-container: rgba(10, 132, 255, 0.16);
+  /* WhaleTalk · deep sea */
+  --primary: #98C1FF;
+  --primary-hover: #AECEFF;
+  --on-primary: #092951;
+  --primary-container: rgba(152, 193, 255, 0.16);
   --on-primary-container: #8AC4FF;
 
   --secondary: #D1D1D6;
   --secondary-container: rgba(255, 255, 255, 0.07);
-  --tertiary: #30D158;
+  --tertiary: #69D7B7;
 
-  /* True Neutral Dark Grays (ZERO navy-blue tint, ZERO neon) */
-  --background: #141416;
-  --shell-bg: #161618;
-  --canvas: #1D1E20;
+  /* Dark surfaces */
+  --background: #0B1322;
+  --shell-bg: #0D1627;
+  --canvas: #101B2E;
   --on-background: #F2F2F7;
-  --surface: #232427;
+  --surface: #16243A;
   --on-surface: #F2F2F7;
 
-  --surface-lowest: #161719;
-  --surface-container: #242528;
-  --surface-high: #2C2D31;
-  --surface-highest: #36373C;
-  --surface-variant: #2A2B2F;
-  --on-surface-variant: #98989D;
-  --outline: #6E6E73;
+  --surface-lowest: #0C172A;
+  --surface-container: #192940;
+  --surface-high: #223551;
+  --surface-highest: #304564;
+  --surface-variant: #243650;
+  --on-surface-variant: #ADBDD4;
+  --outline: #536783;
   --outline-variant: rgba(255, 255, 255, 0.08);
   --outline-strong: rgba(255, 255, 255, 0.15);
 
-  --success: #30D158;
+  --success: #69D7B7;
   --success-bg: rgba(48, 209, 88, 0.14);
   --error: #FF453A;
   --error-container: rgba(255, 69, 58, 0.14);
 
   /* Native Dark Vibrancy */
-  --glass: #232427;
+  --glass: #16243A;
   --glass-soft: rgba(255, 255, 255, 0.05);
   --glass-rim: rgba(255, 255, 255, 0.11);
-  --rail-glass: rgba(22, 22, 24, 0.85);
-  --sidebar-glass: rgba(26, 27, 29, 0.88);
-  --titlebar-glass: rgba(22, 22, 24, 0.86);
+  --rail-glass: rgba(13, 22, 39, 0.85);
+  --sidebar-glass: rgba(19, 31, 50, 0.88);
+  --titlebar-glass: rgba(13, 22, 39, 0.86);
 
   /* Subtle Dark Layered Depth */
   --shadow-hairline: 0 0 0 0.5px rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.22);
@@ -114,9 +114,9 @@
   --lens-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 2px 8px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.10);
 
   /* Chat Specific — Google Gemini Dark Neutral */
-  --composer-bg: #26272B;
-  --composer-bg-focus: #2B2C30;
-  --user-bubble-bg: #2B2D31;
+  --composer-bg: #192940;
+  --composer-bg-focus: #1E304B;
+  --user-bubble-bg: #203B61;
   --user-bubble-fg: #F2F2F7;
 }
 
@@ -168,8 +168,8 @@ input[type='range'] { accent-color: var(--primary); }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 
 h1, h2, h3, h4, p { margin: 0; }
-h1 { font-size: 17px; line-height: 1.3; letter-spacing: -0.02em; font-weight: 600; }
-h2 { font-size: 14px; line-height: 1.4; letter-spacing: -0.015em; font-weight: 600; }
+h1 { font-size: 18px; line-height: 1.4; letter-spacing: 0; font-weight: 600; }
+h2 { font-size: 15px; line-height: 1.45; letter-spacing: 0; font-weight: 600; }
 h3 { font-size: 13px; font-weight: 580; line-height: 1.45; }
 small { font-size: 11px; }
 svg { flex-shrink: 0; }

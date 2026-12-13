@@ -246,7 +246,15 @@ await applyConfigUpdate(patch,{...options,preview:original},otherEdit.host);
 equal(otherEdit.disk().platform_settings,latestRules.platform_settings);
 
 {
-  const {ChatTurn,ownsSession}=module('api/chat.ts',{'./config':config});
+  const {ChatTurn,ownsSession,searchMessages,commandDraft}=module('api/chat.ts',{'./config':config});
+  const conversation=[{content:'灯塔'},{content:'WhaleTalk'}];
+  assert.equal(searchMessages(conversation,true,'无匹配').length,0);
+  assert.equal(searchMessages(conversation,true,' whale ').length,1);
+  assert.equal(searchMessages(conversation,false,'无匹配'),conversation);
+  assert.equal(commandDraft('查资料','灯塔'),'/鲸语 查资料 灯塔');
+  assert.equal(commandDraft('接着',''),'/鲸语 接着 ');
+  assert.equal(commandDraft('书签','未发送的草稿'),null);
+  assert.equal(commandDraft('记下','x'.repeat(32000)),null);
   const mine={session_id:'B',creator:'me',platform_id:'webchat',is_group:0};
   assert(ownsSession(mine,'B','me')); assert(!ownsSession(mine,'B','other'));assert(!ownsSession(mine,'A','me'));
   const turn=new ChatTurn('B','second',true);
