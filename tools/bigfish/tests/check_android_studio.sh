@@ -3,7 +3,7 @@
 # Run only on a disposable GitHub Actions emulator, after the native fixtures.
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
-package=dev.whaletalk.android
+package=dev.bigfish.nativebot.uicheck
 runner="$package.test/androidx.test.runner.AndroidJUnitRunner"
 mkdir -p reports
 adb shell svc power stayon true

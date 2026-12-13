@@ -152,7 +152,7 @@ jobs:
             exit 1
           }
       - name: Build emulator APKs
-        run: bash gradlew :app:assembleBootstrapDebug :app:assembleBootstrapDebugAndroidTest --no-daemon
+        run: bash gradlew :app:assembleBootstrapDebug :app:assembleBootstrapDebugAndroidTest -PverificationSuffix=.uicheck --no-daemon
       - name: Verify packaged Rust native code
         run: python3 tools/build_support/build_rust.py verify-apk --apk app/build/outputs/apk/bootstrap/debug/app-bootstrap-debug.apk
       - name: Check committed Rust formatting
@@ -200,7 +200,7 @@ jobs:
             adb install -r inputs/app/build/outputs/apk/bootstrap/debug/app-bootstrap-debug.apk
             adb install -r inputs/app/build/outputs/apk/androidTest/bootstrap/debug/app-bootstrap-debug-androidTest.apk
             mkdir -p reports
-            adb shell am instrument -w -r -e class io.astrbot.android.NativeCoreInstrumentedTest,io.astrbot.android.NativeArchiveInstrumentedTest,io.astrbot.android.NativeArchiveScanTest,io.astrbot.android.NativeImageInstrumentedTest,io.astrbot.android.NativeFilesInstrumentedTest,io.astrbot.android.SnowPortableBackupTest,io.astrbot.android.SharedBackupArchiveTest,io.astrbot.android.BackupRecoveryInstrumentedTest dev.whaletalk.android.test/androidx.test.runner.AndroidJUnitRunner | tee reports/native-android-tests.txt
+            adb shell am instrument -w -r -e class io.astrbot.android.NativeCoreInstrumentedTest,io.astrbot.android.NativeArchiveInstrumentedTest,io.astrbot.android.NativeArchiveScanTest,io.astrbot.android.NativeImageInstrumentedTest,io.astrbot.android.NativeFilesInstrumentedTest,io.astrbot.android.SnowPortableBackupTest,io.astrbot.android.SharedBackupArchiveTest,io.astrbot.android.BackupRecoveryInstrumentedTest,io.astrbot.android.BigFishPersistenceTest dev.bigfish.nativebot.uicheck.test/androidx.test.runner.AndroidJUnitRunner | tee reports/native-android-tests.txt
             test -n "$(sed -n '/^OK ([1-9][0-9]* tests*)/p' reports/native-android-tests.txt)"
             ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|shortMsg=' reports/native-android-tests.txt
             bash tools/bigfish/tests/check_android_studio.sh
