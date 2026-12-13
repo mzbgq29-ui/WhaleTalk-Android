@@ -164,6 +164,16 @@ class LaunchTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
         bridge = (ROOT / "desktop/runtime/launch_astrbot_win.py").resolve()
+        # This fixture has no agent or dashboard. A missing guard must fail closed.
+        missing = subprocess.run([sys.executable, str(bridge)], env={**os.environ, **self.environment, "PYTHONUTF8":"1"},
+                                 encoding="utf-8", errors="replace", capture_output=True, check=False)
+        self.assertNotEqual(missing.returncode, 0)
+        patches = self.root / "fixture-patches"
+        patches.mkdir()
+        for name in ("managed_restart.py", "log_limits.py", "whaletalk_runtime_patches.py"):
+            (patches / name).write_bytes((self.patches / name).read_bytes())
+        (patches / "whaletalk_chat.py").write_text("def install(version): return 'installed'", encoding="utf-8")
+        self.environment["WHALETALK_PATCHES_DIR"] = str(patches)
         result = subprocess.run([sys.executable, str(bridge), "--test-option", "鲸语"],
                                 env={**os.environ, **self.environment, "PYTHONUTF8": "1"}, text=True,
                                 encoding="utf-8", errors="replace", capture_output=True, check=False)
@@ -173,7 +183,7 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(state["version"], "4.29.3")
         self.assertEqual(state["logPolicy"], "bounded")
         self.assertEqual(state["restartPolicy"], "managed")
-        self.assertEqual(set(state["runtimePatches"]), {"aiocqhttpWsGuard", "segmentedReplyGuard", "groupIdentityGuard"})
+        self.assertEqual(set(state["runtimePatches"]), {"aiocqhttpWsGuard", "segmentedReplyGuard", "groupIdentityGuard", "chatGuard"})
         argv = json.loads((self.paths.manager / "restart-argv.json").read_text(encoding="utf-8"))
         self.assertEqual(argv[1:], [str(bridge), "--test-option", "鲸语"])
 

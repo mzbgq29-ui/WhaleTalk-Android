@@ -37,6 +37,8 @@ jobs:
   windows-desktop:
     runs-on: windows-latest
     timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'
     defaults:
       run:
         shell: pwsh
@@ -153,7 +155,7 @@ jobs:
           $code = $LASTEXITCODE
           $out | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) {
-            $out | Where-Object { $_ -match '(FAIL|ERROR|Error:|line [0-9]+)' } | Select-Object -First 16 | ForEach-Object { Write-Host "::error title=Windows tests::$($_.ToString().Substring(0,[Math]::Min(600,$_.ToString().Length)))" }
+            $out | Where-Object { $_ -match '(^FAIL|^ERROR|Error:|line [0-9]+|\.\.\. FAIL|\.\.\. ERROR)' } | Select-Object -First 16 | ForEach-Object { Write-Host "::error title=Windows tests::$($_.ToString().Substring(0,[Math]::Min(600,$_.ToString().Length)))" }
             exit $code
           }
           python -m unittest discover -s desktop/src-tauri/tests -v

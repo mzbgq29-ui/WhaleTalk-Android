@@ -125,7 +125,8 @@ async def verify():
 
 
 if __name__ == "__main__":
-    sys.path[:0] = [str(Path(sys.argv[1]).resolve()), str(ROOT / "app/src/main/assets/runtime")]
+    patches = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else ROOT / "app/src/main/assets/runtime"
+    sys.path[:0] = [str(Path(sys.argv[1]).resolve()), str(patches)]
     with tempfile.TemporaryDirectory() as folder, patch.object(socket.socket, "connect", side_effect=AssertionError("outbound connection")):
         os.environ["ASTRBOT_ROOT"] = str(Path(folder) / "astrbot")
         asyncio.run(asyncio.wait_for(verify(), timeout=60))

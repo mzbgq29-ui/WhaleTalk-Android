@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
@@ -119,7 +120,7 @@ class LocalState(unittest.IsolatedAsyncioTestCase):
             db.execute("PRAGMA user_version=2")
         with self.assertRaises(ValueError):
             chat.Journal(self.data).bookmark("umo", "id", "记下 一", 0)
-        with sqlite3.connect(self.log.file) as db:
+        with closing(sqlite3.connect(self.log.file)) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
 
     def test_origin_checks(self):
