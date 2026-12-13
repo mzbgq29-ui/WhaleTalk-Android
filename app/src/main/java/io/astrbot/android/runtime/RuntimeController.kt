@@ -206,7 +206,10 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                 }
                 checkPortFree(LocalEndpoint(5920))
             }
-            if (id == ServiceId.ASTRBOT) BundledCompanionPlugins(context).prepare { phase -> updateState { it.copy(phase = phase) } }
+            if (id == ServiceId.ASTRBOT) {
+                withContext(Dispatchers.IO) { UpgradeSnapshot.save(context.filesDir) }
+                BundledCompanionPlugins(context).prepare { phase -> updateState { it.copy(phase = phase) } }
+            }
             val connection = configuration.read(id)
             if (id != ServiceId.ASTRBOT) connection.endpoint?.let { checkPortFree(it) }
             activeConnections[id] = connection
@@ -1209,7 +1212,10 @@ class RuntimeController(private val context: Context, private val scope: Corouti
             }
             restartSnow = bridgeChanged && ServiceId.SNOWLUMA in wanted && activeSnowBridge != QqPlatform.bridge(updated)
             if (restartSnow) snowLuma.stop()
-            withContext(Dispatchers.IO) { bigFishSetup.prepare(updated, wanted) }
+            withContext(Dispatchers.IO) {
+                UpgradeSnapshot.save(context.filesDir)
+                bigFishSetup.prepare(updated, wanted)
+            }
             if (launchAstrBot) {
                 check(preferences.edit().putBoolean("desired_ASTRBOT", true).commit()) { "配置保存失败，请检查剩余空间" }
                 resumeAfterMaintenance(listOf(ServiceId.ASTRBOT), validateStartup = true)

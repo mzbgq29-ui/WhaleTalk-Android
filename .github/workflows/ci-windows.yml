@@ -42,6 +42,14 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Load a verified previous observer for both upgrade layouts
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'observer-1.9.10.py'
+          python -c "import pathlib,subprocess,sys; pathlib.Path(sys.argv[1]).write_bytes(subprocess.check_output(['git','show','3714cd72731158c5070384bcaf1b43e96926a88d:app/src/main/assets/observer/main.py']))" $fixture
+          if ( (Get-FileHash $fixture).Hash -ne '40fff4a2a537ef799c68217f8d6955426ea9c8282e76987cfae47ca5cc3f23c4' ) { throw 'Unexpected observer fixture' }
+          "WHALETALK_OBSERVER_1910=$fixture" >> $env:GITHUB_ENV
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'

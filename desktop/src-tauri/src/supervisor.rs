@@ -83,8 +83,10 @@ impl Supervisor {
 
     async fn prepare_inner(&self, qq: bool) -> Result<()> {
         let paths = self.paths.clone();
-        tokio::task::spawn_blocking(move || paths.prepare_components(qq)).await??;
-        if !self.processes.is_running(ServiceId::AstrBot).await {
+        let engine = !self.processes.is_running(ServiceId::AstrBot).await;
+        tokio::task::spawn_blocking(move || paths.prepare_selected(engine, qq)).await??;
+        if engine {
+            crate::config_journal::backup_upgrade(&self.paths)?;
             crate::config_journal::recover_stopped(&self.paths)?;
             self.astrbot.prepare().await?;
         }

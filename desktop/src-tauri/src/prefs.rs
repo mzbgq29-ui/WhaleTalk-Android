@@ -140,12 +140,21 @@ impl DesktopPrefs {
                         config[section][option] = json!(false);
                     }
                 }
-                // Match the offline companion defaults without adding extra cloud services.
-                config["retrieval"] = json!({
-                    "embedding_enabled": false, "embedding_provider_id": "",
-                    "mode": "basic", "rerank_provider_id": ""
-                });
-                config["source_semantic"] = json!({"enabled": false, "provider_id": ""});
+                // Fill missing local defaults without clearing an explicit user selection on upgrade.
+                for (section, key, default) in [
+                    ("retrieval", "embedding_provider_id", ""),
+                    ("retrieval", "mode", "basic"),
+                    ("retrieval", "rerank_provider_id", ""),
+                    ("source_semantic", "provider_id", ""),
+                ] {
+                    if config[section][key].is_null() {
+                        config[section][key] = json!(default);
+                    }
+                }
+                if !self.companion_memory_enabled {
+                    config["retrieval"]["embedding_enabled"] = json!(false);
+                    config["source_semantic"]["enabled"] = json!(false);
+                }
             }
             GROUP_PLUGIN => {
                 config["enable_group_chat"] = json!(self.companion_group_chat_enabled);
@@ -288,6 +297,26 @@ mod tests {
         assert_eq!(memory["memory_summary"]["enabled"], false);
     }
 
+    #[test]
+    fn upgrades_keep_explicit_memory_preferences_and_bound_automatic_summaries() {
+        let old = json!({"retrieval":{"embedding_provider_id":"chosen","embedding_enabled":true,"mode":"custom"},
+            "memory_summary":{"enabled":true,"max_calls_per_session_hour":24}});
+        let cfg = DesktopPrefs::default()
+            .plugin_config(MEMORY_PLUGIN, old.clone(), &json!({}))
+            .unwrap();
+        assert_eq!(cfg["retrieval"]["mode"], "custom");
+        assert_eq!(cfg["retrieval"]["embedding_provider_id"], "chosen");
+        assert_eq!(cfg["memory_summary"]["enabled"], true);
+        assert_eq!(cfg["memory_summary"]["max_calls_per_session_hour"], 4);
+        let off = DesktopPrefs {
+            companion_memory_enabled: false,
+            ..Default::default()
+        }
+        .plugin_config(MEMORY_PLUGIN, old, &json!({}))
+        .unwrap();
+        assert_eq!(off["retrieval"]["embedding_enabled"], false);
+        assert_eq!(off["memory_summary"]["enabled"], false);
+    }
     #[test]
     fn group_chat_never_treats_empty_allowlist_as_all_groups() {
         let prefs = DesktopPrefs {

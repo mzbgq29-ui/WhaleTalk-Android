@@ -152,12 +152,76 @@ pub fn begin(paths: &AppPaths, base: &Value, next: &Value, offline: bool) -> Res
     // A full projection is only held in the private manager directory, never in logs or backups.
     write_json(&existing, &record)
 }
+/// Preserve just the files changed by engine preparation, outside the portable/shared export tree.
+pub fn backup_upgrade(paths: &AppPaths) -> Result<()> {
+    use whaletalk_core::files::{atomic_write, sha256_bytes, sha256_file, StagingDirectory};
+    let destination = paths.manager().join("before-2.0");
+    crate::paths::validate_absolute(&destination)?;
+    if destination.try_exists()? {
+        let manifest = read_json(&destination.join("manifest.json"))?;
+        if manifest["schema"] != 1 {
+            return Err(HostError::message("升级备份标识异常，已保留现有数据"));
+        }
+        return Ok(());
+    }
+    let sources = [
+        config(paths),
+        paths
+            .persistent("astrbot")
+            .join("data/config/astrbot_plugin_memory_companion_config.json"),
+        paths
+            .persistent("astrbot")
+            .join("data/config/astrbot_plugin_group_chat_plus_config.json"),
+        paths.persistent("manager").join("bigfish-setup.json"),
+    ];
+    let mut data = Vec::new();
+    for file in sources {
+        if file.try_exists()? {
+            data.push((
+                file.file_name().unwrap().to_owned(),
+                crate::paths::read_bounded(&file, 16 * 1024 * 1024)?,
+            ));
+        }
+    }
+    paths.require_space(data.iter().map(|(_, v)| v.len() as u64).sum())?;
+    let stage = StagingDirectory::new_for(&destination)?;
+    let mut manifest = json!({"schema":1,"files":{}});
+    for (name, bytes) in data {
+        let file = stage.path().join(&name);
+        atomic_write(&file, &bytes)?;
+        let digest = sha256_bytes(&bytes);
+        if sha256_file(&file)? != digest {
+            return Err(HostError::message("升级前的配置备份校验失败"));
+        }
+        manifest["files"][name.to_string_lossy().as_ref()] = json!(digest);
+    }
+    write_json(&stage.path().join("manifest.json"), &manifest)?;
+    stage.commit(&destination)?;
+    Ok(())
+}
+
 pub fn recover_stopped(paths: &AppPaths) -> Result<()> {
     if !pending(paths)? {
         return Ok(());
     }
     let current = disk(paths)?;
-    let merged = target(&read_json(&file(paths))?, &current)?;
+    let record = read_json(&file(paths))?;
+    let merged = match target(&record, &current) {
+        Ok(value) => value,
+        Err(error)
+            if record["schema"] == 1
+                && record["base"].is_object()
+                && record["target"].is_object() =>
+        {
+            // Preserve both sides privately and report the conflict once. A fresh preview can then proceed.
+            let archive = paths
+                .manager()
+                .join(format!("config-conflict-{}.json", uuid::Uuid::new_v4()));
+            std::fs::rename(file(paths), archive)?;
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
     if merged != current {
         write_json(&config(paths), &merged)?;
     }
@@ -178,6 +242,21 @@ pub fn finish(paths: &AppPaths, live: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn configuration_snapshot_survives_a_second_prepare() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::for_testing(root.path().into());
+        paths.initialize().unwrap();
+        write_json(&config(&paths), &json!({"custom":"original"})).unwrap();
+        backup_upgrade(&paths).unwrap();
+        write_json(&config(&paths), &json!({"custom":"new"})).unwrap();
+        backup_upgrade(&paths).unwrap();
+        assert_eq!(
+            read_json(&paths.manager().join("before-2.0/cmd_config.json")).unwrap()["custom"],
+            "original"
+        );
+        assert_eq!(disk(&paths).unwrap()["custom"], "new");
+    }
     #[test]
     fn interrupted_stages_merge_unrelated_edits_and_reject_conflicts() {
         let root = tempfile::tempdir().unwrap();
@@ -212,5 +291,11 @@ mod tests {
         write_json(&config(&paths), &other).unwrap();
         assert!(recover_stopped(&paths).is_err());
         assert_eq!(disk(&paths).unwrap(), other);
+        assert!(!pending(&paths).unwrap());
+        recover_stopped(&paths).unwrap();
+        assert_eq!(disk(&paths).unwrap(), other);
+        begin(&paths, &other, &next, true).unwrap();
+        recover_stopped(&paths).unwrap();
+        finish(&paths, &next).unwrap();
     }
 }

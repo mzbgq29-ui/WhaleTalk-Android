@@ -5,6 +5,8 @@ import org.junit.Test
 
 class GitHubReleaseUpdatesTest {
     @Test fun comparesDottedVersions() {
+        assertTrue(GitHubReleaseUpdates.isNewer("v2.0.0", 100913L, "1.9.10", 100912L))
+        assertTrue(GitHubReleaseUpdates.isNewer("v2.0.0", null, "1.9.10", 100912L))
         assertTrue(GitHubReleaseUpdates.compareVersionNames("1.5.0", "1.4.0") > 0)
         assertTrue(GitHubReleaseUpdates.compareVersionNames("1.4.0", "1.5.0") < 0)
         assertEquals(0, GitHubReleaseUpdates.compareVersionNames("v1.5.0", "1.5.0"))

@@ -9,6 +9,7 @@ import io.astrbot.android.core.SharedBackupPolicy
 import io.astrbot.android.runtime.BackupRepository
 import io.astrbot.android.runtime.DurableFiles
 import io.astrbot.android.runtime.RuntimeVersions
+import io.astrbot.android.runtime.UpgradeSnapshot
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -26,6 +27,29 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class BackupRecoveryInstrumentedTest {
     private val versions = RuntimeVersions(mapOf("AstrBot" to "fixture"), "backup-recovery-fixture")
+
+    @Test fun upgradeKeepsOriginalFilesAndRecoversFromInterruptedStaging() = runBlocking {
+        withFixture { files ->
+            val config = File(files, "persistent/astrbot/data/cmd_config.json")
+            config.parentFile!!.mkdirs()
+            config.writeText("""{"owner":"old","version":"1.9.10"}""")
+            val untouched = listOf("data_v4.db", "plugin_data/memory.db", "knowledge_base/index", "plugins/custom/main.py",
+                "plugin_data/astrbot_plugin_whaletalk_workbench/tasks.json").map { path ->
+                File(config.parentFile, path).apply { parentFile!!.mkdirs(); writeText("原始数据") }
+            }
+            assertTrue(runCatching { UpgradeSnapshot.save(files, 0L) }.isFailure)
+            assertFalse(File(files, "manager/before-2.0").exists())
+            File(files, "manager/before-2.0.staging").apply { mkdirs(); File(this, "partial").writeText("pending") }
+            UpgradeSnapshot.save(files)
+            val saved = File(files, "manager/before-2.0/cmd_config.json")
+            assertEquals(config.readText(), saved.readText())
+            config.writeText("{}")
+            UpgradeSnapshot.save(files)
+            assertEquals("old", JSONObject(saved.readText()).getString("owner"))
+            assertEquals("{}", config.readText())
+            untouched.forEach { assertEquals("原始数据", it.readText()) }
+        }
+    }
 
     @Test fun recoveryReplaysEveryRestoreAndRollbackRenameBoundary() = runBlocking {
         val images = listOf("prepared-before-switch", "prepared-old-moved", "prepared-new-moved", "switched",

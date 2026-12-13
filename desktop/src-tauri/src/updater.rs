@@ -61,6 +61,7 @@ mod tests {
     use super::*;
     #[test]
     fn compares_versions_safely() {
+        assert_eq!(version_cmp("v2.0.0", "1.9.10"), Ordering::Greater);
         assert_eq!(version_cmp("v1.10.0", "1.9.7"), Ordering::Greater);
         assert_eq!(version_cmp("1.9.7", "v1.9.7"), Ordering::Equal);
         assert_eq!(version_cmp("garbage", "0.0.0"), Ordering::Equal);

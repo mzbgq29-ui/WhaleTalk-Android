@@ -142,6 +142,10 @@ impl AppPaths {
     }
 
     pub fn prepare_components(&self, include_qq: bool) -> Result<()> {
+        self.prepare_selected(true, include_qq)
+    }
+
+    pub(crate) fn prepare_selected(&self, engine: bool, include_qq: bool) -> Result<()> {
         let manifest: serde_json::Value = serde_json::from_slice(&read_bounded(
             &self.resources.join("manifest.json"),
             16 * 1024 * 1024,
@@ -149,6 +153,8 @@ impl AppPaths {
         if manifest["schemaVersion"] != 1
             || manifest["platform"] != "windows-x86_64"
             || manifest["runtimeReady"] != true
+            || manifest["version"] != env!("CARGO_PKG_VERSION")
+            || manifest["astrbotVersion"] != "4.29.3"
         {
             return Err(HostError::NotReady(
                 "运行层是 bootstrap 包；需先提供已校验的完整 Windows 运行层".into(),
@@ -167,9 +173,8 @@ impl AppPaths {
             if !names.insert(name.to_ascii_lowercase()) {
                 return Err(HostError::message("duplicate runtime entry"));
             }
-            if !include_qq
-                && (name.starts_with("runtime/qq/") || name.starts_with("runtime/snowluma/"))
-            {
+            let qq = name.starts_with("runtime/qq/") || name.starts_with("runtime/snowluma/");
+            if (qq && !include_qq) || (!qq && !engine) {
                 continue;
             }
             let source = safe_existing(&self.resources, &self.resources.join(&relative))?;
@@ -185,14 +190,24 @@ impl AppPaths {
                 )));
             }
             if name.starts_with("runtime/") {
-                files.push((source, self.root.join(relative), bytes, digest.to_owned()));
+                let target = self.root.join(relative);
+                validate_absolute(&target)?;
+                if target.is_file()
+                    && fs::metadata(&target)?.len() == bytes
+                    && sha256_file(&target)? == digest
+                {
+                    continue;
+                }
+                files.push((source, target, bytes, digest.to_owned()));
             }
         }
+        // Only the replaceable runtime cache is touched here. No services start until all hashes match.
+        let needed = files
+            .iter()
+            .fold(0u64, |sum, (_, _, bytes, _)| sum.saturating_add(*bytes));
+        self.require_space(needed)?;
         self.initialize()?;
         for (source, target, bytes, digest) in files {
-            if target.is_file() && sha256_file(&target)? == digest {
-                continue;
-            }
             whaletalk_core::files::atomic_write_with(&target, |out| {
                 let mut input = whaletalk_core::files::open_regular(&source)?;
                 let (_, actual) = whaletalk_core::files::hash_copy(
@@ -210,6 +225,48 @@ impl AppPaths {
             })?;
         }
         Ok(())
+    }
+}
+
+fn space_check(available: u64, payload: u64) -> Result<()> {
+    if available.saturating_sub(64 * 1024 * 1024) < payload || available < 64 * 1024 * 1024 {
+        return Err(HostError::message(
+            "空间不足，已保留原有文件。请先腾出空间再试",
+        ));
+    }
+    Ok(())
+}
+
+impl AppPaths {
+    pub(crate) fn require_space(&self, payload: u64) -> Result<()> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+            let parent = self
+                .root
+                .ancestors()
+                .find(|dir| dir.is_dir())
+                .ok_or_else(|| HostError::InvalidPath(self.root.clone()))?;
+            let mut path: Vec<u16> = parent.as_os_str().encode_wide().collect();
+            path.push(0);
+            let mut available = 0;
+            // SAFETY: path is an existing NUL-terminated directory. The optional outputs may be null.
+            if unsafe {
+                GetDiskFreeSpaceExW(
+                    path.as_ptr(),
+                    &mut available,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            } == 0
+            {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            space_check(available, payload)
+        }
+        #[cfg(not(windows))]
+        space_check(u64::MAX, payload)
     }
 }
 
@@ -283,6 +340,13 @@ mod tests {
         assert!(safe_existing(&paths.root, dir.path().parent().unwrap()).is_err());
         assert!(validate_absolute(&paths.root.join("../escape")).is_err());
         assert!(read_bounded(&paths.logs().join("manager.log"), 2).is_err());
+    }
+    #[test]
+    fn space_is_checked_before_activation() {
+        assert!(space_check(64 * 1024 * 1024, 1).is_err());
+        assert!(space_check(0, 0).is_err());
+        assert!(space_check(u64::MAX, u64::MAX).is_err());
+        assert!(space_check(64 * 1024 * 1024 + 1, 1).is_ok());
     }
     #[test]
     fn bootstrap_runtime_never_becomes_executable() {

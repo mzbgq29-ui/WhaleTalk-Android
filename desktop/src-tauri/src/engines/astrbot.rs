@@ -121,6 +121,7 @@ impl AstrBotEngine {
             "shared/bundled-plugins.zip",
             "shared/workbench/main.py",
             "manager/launch_astrbot_win.py",
+            "manager/patches/whaletalk_chat.py",
         ] {
             if !self.paths.resources.join(relative).is_file() {
                 return Err(HostError::message(format!(
@@ -202,7 +203,19 @@ impl AstrBotEngine {
         ] {
             let destination = target.join(plugin);
             validate_absolute(&destination)?;
-            if destination.try_exists()? || !source.join(plugin).is_dir() {
+            if destination.try_exists()? {
+                if plugin == "astrbot_plugin_android_observer"
+                    && !upgrade_observer(&self.paths, &source.join(plugin), &destination)?
+                {
+                    self.events.emit(
+                        "runtime:log",
+                        json!({"service":"ASTRBOT", "stream":"stderr",
+                        "text":"连接观察插件已经修改，保留现有文件。消息通道状态可能未知。"}),
+                    );
+                }
+                continue;
+            }
+            if !source.join(plugin).is_dir() {
                 continue;
             }
             let stage = StagingDirectory::new_for(&destination)?;
@@ -364,6 +377,44 @@ impl AstrBotEngine {
     }
 }
 
+// Only main.py changed between the 1.9.10 and 2.0 bundled observer. Keep all other files in place.
+fn upgrade_observer(paths: &AppPaths, source: &Path, destination: &Path) -> Result<bool> {
+    const PREVIOUS: &str = "40fff4a2a537ef799c68217f8d6955426ea9c8282e76987cfae47ca5cc3f23c4";
+    const META: &str = "f8717b23433eeab3d5119543ba21fc94334172ae10f7b3bf43c5f027c2a6a30d";
+    use whaletalk_core::files::{sha256_bytes, sha256_file};
+    let entry = destination.join("main.py");
+    let meta = destination.join("metadata.yaml");
+    validate_absolute(&entry)?;
+    validate_absolute(&meta)?;
+    if !entry.is_file() || !meta.is_file() || sha256_file(&meta)? != META {
+        return Ok(false);
+    }
+    let actual = sha256_file(&entry)?;
+    let next = crate::paths::read_bounded(&source.join("main.py"), 256 * 1024)?;
+    let wanted = sha256_bytes(&next);
+    if actual == wanted {
+        return Ok(true);
+    }
+    if actual != PREVIOUS {
+        return Ok(false);
+    }
+    paths.require_space(next.len() as u64 + fs::metadata(&entry)?.len())?;
+    let backup = paths.manager().join("upgrade-2.0-observer.py.bak");
+    validate_absolute(&backup)?;
+    if !backup.try_exists()? {
+        atomic_write(&backup, &crate::paths::read_bounded(&entry, 256 * 1024)?)?;
+    }
+    if sha256_file(&backup)? != PREVIOUS || sha256_file(&entry)? != PREVIOUS {
+        return Ok(false);
+    }
+    atomic_write(&entry, &next)?;
+    if sha256_file(&entry)? != wanted {
+        atomic_write(&entry, &crate::paths::read_bounded(&backup, 256 * 1024)?)?;
+        return Err(HostError::message("连接观察插件更新校验失败，已恢复旧版"));
+    }
+    Ok(true)
+}
+
 fn copy_plugin(source: &Path, target: &Path) -> Result<()> {
     validate_absolute(source)?;
     for entry in fs::read_dir(source)? {
@@ -438,6 +489,48 @@ fn adapt_workbench(directory: &Path, paths: &AppPaths) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn preserve_modified_observer_in_both_windows_layouts() {
+        for portable in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let dir = temp.path();
+            if portable {
+                fs::write(dir.join("portable.flag"), []).unwrap();
+            }
+            let paths = AppPaths::resolve(
+                &dir.join("WhaleTalk.exe"),
+                dir.to_owned(),
+                Some(dir.join("local")),
+            )
+            .unwrap();
+            paths.initialize().unwrap();
+            let target = paths
+                .persistent("astrbot")
+                .join("data/plugins/astrbot_plugin_android_observer");
+            ensure_real_directory(&target).unwrap();
+            fs::write(target.join("main.py"), b"user changes").unwrap();
+            fs::write(
+                target.join("metadata.yaml"),
+                include_bytes!("../../../../app/src/main/assets/observer/metadata.yaml"),
+            )
+            .unwrap();
+            fs::write(dir.join("main.py"), b"bundled").unwrap();
+            assert!(!upgrade_observer(&paths, dir, &target).unwrap());
+            assert_eq!(fs::read(target.join("main.py")).unwrap(), b"user changes");
+            // The cloud checkout supplies the fixture directly from the 1.9.10 commit.
+            if let Some(previous) = std::env::var_os("WHALETALK_OBSERVER_1910") {
+                fs::copy(previous, target.join("main.py")).unwrap();
+                for _ in 0..2 {
+                    assert!(upgrade_observer(&paths, dir, &target).unwrap());
+                }
+                assert_eq!(fs::read(target.join("main.py")).unwrap(), b"bundled");
+                assert!(paths
+                    .manager()
+                    .join("upgrade-2.0-observer.py.bak")
+                    .is_file());
+            }
+        }
+    }
     #[test]
     fn observation_requires_exact_nonce_and_successful_migration() {
         let observation = AstrBotObservation {
