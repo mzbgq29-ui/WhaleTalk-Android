@@ -91,10 +91,11 @@ private const val CURRENT = "guide_step"
                     Spacer(Modifier.weight(1f).height(5.dp).background(if (index <= step) colors.primary else colors.outlineVariant, CircleShape))
                 }
             }
+            val compact = LocalBigFishCompact.current
             key(step) {
                 Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp, Alignment.CenterVertically),
                 ) {
                     val title = when (step) {
                         0 -> "欢迎来到鲸语"
@@ -102,28 +103,28 @@ private const val CURRENT = "guide_step"
                         2 -> "试着打个招呼"
                         else -> "想在 QQ 上聊？"
                     }
-                    if (step == 0) {
-                        Box(Modifier.fillMaxWidth().height(if (LocalBigFishCompact.current) 126.dp else 190.dp)
+                    if (step == 0 && !compact) {
+                        Box(Modifier.fillMaxWidth().height(134.dp)
                             .clip(MaterialTheme.shapes.extraLarge), contentAlignment = Alignment.Center) {
                             StudioSea(Modifier.matchParentSize())
-                            StudioMascot(Modifier.size(if (LocalBigFishCompact.current) 96.dp else 138.dp))
+                            StudioMascot(Modifier.size(106.dp))
                         }
                     }
                     Text(title, Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
-                        style = MaterialTheme.typography.headlineMedium)
+                        style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium)
                     Text(when (step) {
-                        0 -> "在手机上运行自己的聊天机器人。先在这里聊起来，之后再决定要不要接入 QQ。"
-                        1 -> "在「初次设置」准备好环境，再打开「云端模型」。从模型服务商那里找到这三项。"
-                        2 -> "平时从「运行」启动机器人，点「聊天」发消息。现在先用离线示例练习一次。"
-                        else -> "这一步完全可选。接入时要用到两个不同的 QQ 号。"
+                        0 -> "在手机上运行你的聊天机器人。先在应用里聊天，之后再按需接入 QQ。"
+                        1 -> "准备好运行环境后，打开「云端模型」，填写服务商提供的三项信息。"
+                        2 -> "平时从「运行」启动机器人，点「聊天」发消息。现在来试一次。"
+                        else -> "接入 QQ 是可选的，需要两个不同的账号。"
                     }, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
                     when (step) {
                         0 -> StudioCard {
                             if (vm.configured || vm.pendingConfig) {
                                 GuideItem(R.drawable.ic_backup, "已有设置会保留", "看完引导就能回到运行页。")
-                            } else GuideItem(R.drawable.ic_home, "首次准备", "建议预留 6 GB 空间，解压时保持应用在前台。")
+                            } else GuideItem(R.drawable.ic_home, "首次准备", "预留 6 GB 空间，解压时保持应用在前台。")
                             StudioInsetDivider(46.dp)
-                            GuideItem(R.drawable.ic_settings, "设置里可以搜索", "输入「字号」「密钥」就能找到对应功能。")
+                            GuideItem(R.drawable.ic_settings, "设置里可以搜索", "试试搜「字号」或「密钥」。")
                         }
                         1 -> {
                             StudioCard {

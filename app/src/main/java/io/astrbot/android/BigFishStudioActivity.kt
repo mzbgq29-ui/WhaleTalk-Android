@@ -307,8 +307,11 @@ open class BigFishStudioActivity : ComponentActivity() {
                     else if (vm.page == StudioPage.PERSONA_LIBRARY) StudioPersonaLibrary(vm, dockInset)
                     else if (vm.page == StudioPage.ME || vm.page == StudioPage.TOOLS) {
                         directoryState.SaveableStateProvider(vm.page.name) {
-                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp).padding(top = 4.dp, bottom = dockInset + 24.dp),
+                            // Exclude the floating dock from the scroll viewport so focus and
+                            // accessibility scrolling never place a setting behind a tab.
+                            Column(Modifier.fillMaxSize().padding(bottom = dockInset)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {

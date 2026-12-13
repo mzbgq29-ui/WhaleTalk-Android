@@ -3,6 +3,7 @@
 package io.astrbot.android
 
 import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -17,7 +18,12 @@ class StudioOnboardingTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val prefs get() = instrumentation.targetContext.getSharedPreferences("bigfish-ui", 0)
     private fun visible(text: String) {
-        rule.waitUntil(15_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        try {
+            rule.waitUntil(15_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        } catch (timeout: ComposeTimeoutException) {
+            screen("timeout")
+            throw AssertionError("Missing text: $text", timeout)
+        }
     }
     private fun press(text: String) {
         visible(text)
@@ -29,7 +35,8 @@ class StudioOnboardingTest {
         rule.waitForIdle()
         instrumentation.waitForIdleSync()
         val folder = File(instrumentation.targetContext.filesDir, "ui-preview").apply { mkdirs() }
-        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        // Capture the frame drawn by Compose, not the previously presented display buffer.
+        val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
         try {
             File(folder, "$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         } finally { bitmap.recycle() }
@@ -74,6 +81,7 @@ class StudioOnboardingTest {
         rule.onNodeWithText("高级管理").performScrollTo().performClick()
         visible("终端")
         rule.onNodeWithText("终端").performScrollTo().assertIsDisplayed()
+        screen("07a-advanced")
         rule.onNodeWithText("高级管理").performScrollTo().performClick()
         rule.onNodeWithText("重看新手引导").performScrollTo().performClick()
         visible("结束重看")
@@ -84,6 +92,7 @@ class StudioOnboardingTest {
         assertTrue(prefs.getBoolean("guide_finished", false))
         assertFalse(prefs.contains("guide_step"))
         rule.onNode(hasSetTextAction()).performScrollTo().performTextInput("掉线")
+        rule.onNode(hasSetTextAction()).performImeAction()
         visible("后台运行")
         press("后台运行")
         visible("掉线通知")
@@ -91,6 +100,7 @@ class StudioOnboardingTest {
         back()
         visible("搜索设置和工具")
         rule.onNode(hasSetTextAction()).assertTextContains("掉线").performTextReplacement("字号")
+        rule.onNode(hasSetTextAction()).performImeAction()
         visible("外观与字号")
         press("外观与字号")
         visible("放大界面文字")
@@ -106,6 +116,7 @@ class StudioOnboardingTest {
         visible("人设仓库")
         screen("11-tools")
         rule.onNode(hasSetTextAction()).performTextInput("密钥")
+        rule.onNode(hasSetTextAction()).performImeAction()
         press("云端模型")
         visible("模型 API 填写教程")
         screen("12-model-form")
