@@ -34,6 +34,10 @@ def prepare(arm):
         shutil.copytree('/assets/' + folder, data/'plugins'/('astrbot_plugin_' + name))
     write(config, dict(config_version=5, admins_id=[], platform=[], disable_metrics=True,
         dashboard=dict(host='127.0.0.1', port=6185),
+        provider_sources=[dict(id='bigfish', provider='openai', type='openai_chat_completion',
+            provider_type='chat_completion', enable=True, api_base='http://127.0.0.1:21815/v1', key=['offline-fixture'])],
+        provider=[dict(id='bigfish-chat', provider_source_id='bigfish', model='offline-chat',
+            type='openai_chat_completion', provider_type='chat_completion', enable=True)],
         agent_runner=dict(runner_type='local', config=dict(persona=dict(persona_id=target if arm=='candidate' else 'default'),
             model=dict(provider_id='bigfish-chat')))))
 
@@ -65,7 +69,6 @@ def launch(arm, fresh=False):
              LANG='C.UTF-8', TERM='xterm-256color', TMPDIR='/tmp', ASTRBOT_ROOT='/persistent/astrbot',
              ASTRBOT_MANAGER_OWNED_SERVICE='1', ASTRBOT_MANAGER_OBSERVATION_NONCE=nonce)
     if arm=='candidate':
-        env['PYTHONPROFILEIMPORTTIME']='1'
         env['PYTHONUNBUFFERED']='1'
         if fresh:
             env['WHALETALK_FIRST_PERSONA']=nonce
@@ -81,27 +84,21 @@ def launch(arm, fresh=False):
         proc=subprocess.Popen(command,env=env,stdout=output,stderr=subprocess.STDOUT)
         first=None
         due=spawn
-        phase={}
         try:
             while timer()-begin < 90:
                 if proc.poll() is not None: raise RuntimeError('Engine exited ' + str(proc.returncode))
                 if record.exists():
                     rec=json.loads(record.read_text())
                     if rec['nonce']==nonce:
-                        key=rec['migration']+rec['version']
-                        phase.setdefault(key,round((timer()-begin)*1000))
                         if rec['migration'] in ('failed','unsupported'): raise RuntimeError('Migration ' + rec['migration'])
                         if rec['migration']=='passed' and rec['version']=='4.29.3' and (first is None or timer()>=due) and ready():
-                            if first is None: first=timer()
+                            if first is None:
+                                first=timer()
+                                if arm=='candidate':
+                                    assert len(rec['runtimePatches']['deferredImports'])==2, rec['runtimePatches']
+                                    assert rec['runtimePatches']['chatGuard']=='installed'
                             if timer()>=due:
                                 seen=timer()
-                                profile=[]
-                                for line in Path('/tmp/engine-output').read_text(errors='ignore').splitlines():
-                                    if line.startswith('import time:'):
-                                        fields = line[12:].split('|')
-                                        if len(fields)==3 and fields[0].strip().isdigit() and fields[1].strip().isdigit():
-                                            profile.append((int(fields[0]),int(fields[1]),fields[2]))
-                                write(Path('/results/import-'+str(fresh)+'.json'),dict(phase=phase,imports=profile))
                                 return dict(launch_ms=round((first-begin)*1000),policy_ms=round((seen-begin)*1000),
                                             preflight_ms=round((spawn-begin)*1000))
                 now=timer()
@@ -141,11 +138,7 @@ def compare():
             lines.append(f'{phase} {arm} {stats}')
     Path('/results/summary.txt').write_text('\n\n'.join(lines))
 
-try:
-    prepare('candidate')
-    r = [launch('candidate',True), launch('candidate')]
-    confirm()
-    Path('/results/summary.txt').write_text('Profile only: '+str(r))
+try: compare()
 except Exception:
     log=Path('/tmp/engine-output')
     errors=[line[:300] for line in log.read_text(errors='replace').splitlines() if any(t in line for t in ('Error:', 'Exception:', 'Traceback', 'Failed to initialize', 'CRITICAL'))] if log.exists() else []

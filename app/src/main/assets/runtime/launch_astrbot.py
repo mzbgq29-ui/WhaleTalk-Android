@@ -54,6 +54,8 @@ record("pending")
 import runtime_bootstrap
 runtime_bootstrap.initialize_runtime_bootstrap()
 from astrbot import __version__
+from mobile_imports import install as optimize_imports
+mobile_imports = optimize_imports(__version__)
 from astrbot.core import core_lifecycle
 from log_limits import install as install_log_limits
 from managed_restart import install as install_restart
@@ -62,6 +64,7 @@ from whaletalk_runtime_patches import install as install_runtime_patches
 log_policy = install_log_limits()
 restart_policy = install_restart(__version__, lambda: record("restart-requested", __version__))
 runtime_patches = install_runtime_patches(__version__)
+runtime_patches["deferredImports"] = mobile_imports.applied if mobile_imports else []
 record("pending", __version__)
 
 original = getattr(core_lifecycle, "migra", None)
