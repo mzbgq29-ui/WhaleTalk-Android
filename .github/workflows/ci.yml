@@ -82,9 +82,19 @@ jobs:
           python -m pip install 'aiohttp>=3.11.18,<4' 'Pillow>=11.2.1,<14'
           python -B tools/bigfish/tests/check_workbench.py
       - name: Compile application sources
-        run: bash gradlew :core:compileKotlin :app:compileBootstrapReleaseKotlin
+        run: |
+          set -o pipefail
+          bash gradlew :core:compileKotlin :app:compileBootstrapReleaseKotlin 2>&1 | tee "$RUNNER_TEMP/kotlin.log" || {
+            grep -E '^e: |^error: ' "$RUNNER_TEMP/kotlin.log" | head -25 | sed 's/^/::error title=Kotlin::/'
+            exit 1
+          }
       - name: Run unit tests and compile Android instrumentation tests
-        run: bash gradlew :core:test :app:testBootstrapDebugUnitTest :app:compileBootstrapDebugAndroidTestKotlin --no-daemon
+        run: |
+          set -o pipefail
+          bash gradlew :core:test :app:testBootstrapDebugUnitTest :app:compileBootstrapDebugAndroidTestKotlin --no-daemon 2>&1 | tee "$RUNNER_TEMP/tests.log" || {
+            grep -E '^e: | FAILED$|^    (java|org)\.' "$RUNNER_TEMP/tests.log" | head -25 | sed 's/^/::error title=Android tests::/'
+            exit 1
+          }
       - name: Build emulator APKs
         run: bash gradlew :app:assembleBootstrapDebug :app:assembleBootstrapDebugAndroidTest --no-daemon
       - name: Verify packaged Rust native code

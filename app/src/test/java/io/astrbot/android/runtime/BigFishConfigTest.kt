@@ -8,6 +8,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BigFishConfigTest {
+    @Test fun localOnlyThenBindWithoutResettingExistingAdminsOrPersona() {
+        val local = BigFishInput("", input.endpoint, input.model, input.key)
+        val base = JSONObject("""{"admins_id":["astrbot"],"agent_runner":{"config":{"persona":{"persona_id":"my-role"}}}}""")
+        val chat = BigFishConfig.astrbot(base, local, token)
+        assertNull(QqPlatform.bridge(chat))
+        assertEquals("astrbot", chat.getJSONArray("admins_id").getString(0))
+        assertFalse(chat.getJSONObject("platform_settings").has("id_whitelist"))
+        val bound = BigFishConfig.astrbot(chat, input, token, firstSetup = false)
+        assertTrue(requireNotNull(QqPlatform.bridge(bound)).enabled)
+        assertEquals("astrbot", bound.getJSONArray("admins_id").getString(1))
+        assertEquals("my-role", bound.getJSONObject("agent_runner").getJSONObject("config").getJSONObject("persona").getString("persona_id"))
+        assertThrows(IllegalArgumentException::class.java) { BigFishConfig.astrbot(bound, local, token) }
+    }
     @Test fun savingEachFormOnlyAppliesItsOwnOptions() {
         val saved = BigFishOptions(wakeWord = "已保存", replyWithQuote = true)
         val draft = BigFishOptions(mode = BigFishResourceMode.LONG, friendNeedsWake = true, vision = true)

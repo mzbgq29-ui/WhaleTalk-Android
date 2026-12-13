@@ -18,10 +18,16 @@ internal object BigFishConfig {
         if (preferencesOnly) draft.copy(wakeWord = wakeWord.trim(), vision = saved.vision)
         else saved.copy(vision = draft.vision)
 
+    fun owner(document: JSONObject): String = document.optJSONArray("admins_id")?.optString(0)
+        ?.takeIf { it.matches(Regex("[1-9][0-9]{4,19}")) }.orEmpty()
+
     fun astrbot(original: JSONObject, input: BigFishInput, token: String,
                 preferencesOnly: Boolean = false, firstSetup: Boolean = true): JSONObject {
         require(token.matches(Regex("[a-f0-9]{64}")))
         val document = JSONObject(original.toString())
+        val oldOwner = owner(original)
+        require(oldOwner.isEmpty() || input.owner.isNotEmpty()) { "不能通过清空主人 QQ 解除原绑定" }
+        val bind = input.owner.isNotEmpty() && oldOwner != input.owner
         if (!document.has("config_version")) document.put("config_version", 5)
         if (!preferencesOnly) {
             val source = find(document, "provider_sources", SOURCE) ?: JSONObject().put("id", SOURCE).put("provider", "openai")
@@ -35,7 +41,12 @@ internal object BigFishConfig {
             val customHeaders = JSONObject()
             input.customHeaders.forEach { (name, value) -> customHeaders.put(name, value) }
             source.put("custom_headers", customHeaders)
-            document.put("admins_id", JSONArray().put(input.owner))
+            if (bind) {
+                val admins = document.optJSONArray("admins_id") ?: JSONArray()
+                val retained = (0 until admins.length()).map(admins::get)
+                    .filterNot { it.toString() == oldOwner || it.toString() == input.owner }
+                document.put("admins_id", JSONArray(listOf(input.owner) + retained))
+            }
         }
         val provider = find(document, "provider", MODEL) ?: JSONObject().put("id", MODEL).put("provider_source_id", SOURCE)
             .put("type", "openai_chat_completion").put("provider_type", "chat_completion").put("enable", true)
@@ -61,27 +72,38 @@ internal object BigFishConfig {
             provider.put("modalities", JSONArray().put("text").also { if (options.vision) it.put("image") })
         }
         val bridge = QqPlatform.configuration(document)
-        if (bridge == null && firstSetup) {
+        if (input.owner.isNotEmpty() && bridge == null && (firstSetup || bind)) {
+            require(find(document, "platform", QqPlatform.CURRENT) == null) { "QQ 平台标识已被其他类型占用" }
             upsert(document, "platform", QqPlatform.CURRENT, JSONObject().put("id", QqPlatform.CURRENT).put("type", "aiocqhttp").put("enable", true)
                 .put("ws_reverse_host", "127.0.0.1").put("ws_reverse_port", 6199).put("ws_reverse_token", token))
-        } else if (bridge != null && firstSetup) {
+        } else if (input.owner.isNotEmpty() && bridge != null && firstSetup) {
             if (!bridge.has("enable")) bridge.put("enable", true)
             if (!bridge.has("ws_reverse_host")) bridge.put("ws_reverse_host", "127.0.0.1")
             if (!bridge.has("ws_reverse_port")) bridge.put("ws_reverse_port", 6199)
             if (bridge.optString("ws_reverse_token").isBlank() || bridge.isNull("ws_reverse_token")) bridge.put("ws_reverse_token", token)
         }
-        document.put("wake_prefix", JSONArray(ReplyRulePreview.wakePrefixes(options)))
+        // Saving the model must not reset live rules, independent profiles or manual adapters.
+        val updateRules = preferencesOnly || firstSetup || (bind && oldOwner.isEmpty())
+        if (updateRules) document.put("wake_prefix", JSONArray(ReplyRulePreview.wakePrefixes(options)))
         val settings = document.optJSONObject("platform_settings") ?: JSONObject().also { document.put("platform_settings", it) }
-        val allowed = JSONArray()
-        input.friends.forEach { allowed.put("${QqPlatform.id(original)}:FriendMessage:$it") }
-        input.groups.forEach(allowed::put)
-        settings.put("enable_id_white_list", true).put("id_whitelist", allowed)
+        val prefix = "${QqPlatform.id(original)}:FriendMessage:"
+        val previous = settings.optJSONArray("id_whitelist") ?: JSONArray()
+        val retained = (0 until previous.length()).map(previous::get).filterNot {
+            val id = it.toString()
+            (bind && id == prefix + oldOwner) || (preferencesOnly &&
+                (id.startsWith(prefix) || id.matches(Regex("[1-9][0-9]{4,19}"))))
+        }
+        if (input.owner.isNotEmpty() && (updateRules || bind)) {
+            val allowed = input.friends.filterNot { bind && it == oldOwner }.map { prefix + it } + input.groups
+            settings.put("enable_id_white_list", true).put("id_whitelist", JSONArray((allowed + retained).distinct()))
+        }
+        if (updateRules && input.owner.isNotEmpty()) settings
             .put("wl_ignore_admin_on_friend", true).put("wl_ignore_admin_on_group", false)
             .put("ignore_bot_self_message", true).put("friend_message_needs_wake_prefix", options.friendNeedsWake)
             .put("ignore_at_all", true).put("reply_with_quote", options.replyWithQuote).put("reply_with_mention", options.replyWithMention)
             .put("rate_limit", JSONObject().put("time", 60).put("count", options.mode.repliesPerMinute).put("strategy", "discard"))
         val providers = document.optJSONObject("provider_settings") ?: JSONObject().also { document.put("provider_settings", it) }
-        providers.put("enable", true)
+        if (!preferencesOnly) providers.put("enable", true)
         if (!providers.has("identifier")) providers.put("identifier", true)
         if (!providers.has("group_name_display")) providers.put("group_name_display", true)
         if (!preferencesOnly) {
@@ -95,12 +117,13 @@ internal object BigFishConfig {
         }
         if (!providers.has("computer_use_runtime")) providers.put("computer_use_runtime", "none")
         val runner = document.optJSONObject("agent_runner") ?: JSONObject().also { document.put("agent_runner", it) }
-        runner.put("runner_type", "local")
+        if (!preferencesOnly) runner.put("runner_type", "local")
         val config = runner.optJSONObject("config") ?: JSONObject().also { runner.put("config", it) }
         val model = config.optJSONObject("model") ?: JSONObject().also { config.put("model", it) }
         if (!preferencesOnly || !model.has("provider_id")) {
             model.put("provider_id", MODEL).put("request_max_retries", 1).put("fallback_provider_ids", JSONArray())
         }
+        if (!firstSetup && !preferencesOnly) return document
         val compression = config.optJSONObject("compression") ?: JSONObject().also { config.put("compression", it) }
         compression.put("max_turns", options.mode.turns).put("overflow_strategy", "truncate_by_turns").put("trim_turns", 2)
         val misc = config.optJSONObject("misc") ?: JSONObject().also { config.put("misc", it) }

@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.SecureRandom
+import java.security.MessageDigest
 
 /** Mutations run under RuntimeStore.operationLock with AstrBot stopped. */
 internal class BigFishSetupRepository(private val context: Context) {
@@ -32,11 +33,51 @@ internal class BigFishSetupRepository(private val context: Context) {
         if (value.optBoolean("deferred")) write(request, value.put("deferred", false))
     }
 
+    fun qqConfigured(): Boolean = safeRead(configuration)?.let { document ->
+        BigFishConfig.owner(document).isNotBlank() && QqPlatform.bridge(document)?.enabled == true
+    } == true
+
+    // Hash only the projection owned by the current form. No credentials in presentation state.
+    fun revision(rules: Boolean): String {
+        val doc = safeRead(configuration) ?: JSONObject()
+        val values = JSONArray().put(BigFishConfig.owner(doc))
+        if (rules) {
+            val settings = doc.optJSONObject("platform_settings") ?: JSONObject()
+            values.put(doc.optJSONArray("wake_prefix"))
+            for (field in listOf("id_whitelist", "enable_id_white_list", "friend_message_needs_wake_prefix",
+                "reply_with_quote", "reply_with_mention", "rate_limit")) values.put(settings.opt(field))
+            values.put(doc.optJSONObject("agent_runner")?.optJSONObject("config")?.optJSONObject("compression")?.opt("max_turns"))
+        } else {
+            values.put(modelRevision(doc))
+        }
+        return digest(values.toString())
+    }
+    fun modelRevision(): String = safeRead(configuration)?.let(::modelRevision).orEmpty()
+    private fun modelRevision(doc: JSONObject): String {
+        val selected = doc.optJSONObject("agent_runner")?.optJSONObject("config")?.optJSONObject("model")?.optString("provider_id").orEmpty()
+        fun entry(key: String, id: String): JSONObject? {
+            val items = doc.optJSONArray(key) ?: return null
+            return (0 until items.length()).mapNotNull(items::optJSONObject).firstOrNull { it.optString("id") == id }
+        }
+        val model = entry("provider", selected) ?: return ""
+        val source = entry("provider_sources", model.optString("provider_source_id"))
+        val fields = JSONArray().put(selected).put(model.optString("model")).put(model.optString("provider_source_id"))
+        for (item in listOf(source, model)) {
+            for (key in listOf("enable", "api_base", "key", "custom_headers", "modalities")) fields.put(item?.opt(key))
+        }
+        return digest(fields.toString())
+    }
+    private fun digest(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+        .joinToString("") { "%02x".format(it.toInt() and 255) }
+
     fun changedFields(input: BigFishInput): List<String> {
         val saved = summary() ?: return buildList {
-            add("主人 QQ"); add("云端模型"); add("回复规则")
+            if (input.owner.isNotBlank()) add("主人 QQ")
+            add("云端模型")
+            if (input.owner.isNotBlank()) add("回复规则")
             if (input.options.vision) add("开启云端识图")
         }
+        require(input.owner.isNotEmpty() || saved.optString("owner").isEmpty()) { "不能通过清空主人 QQ 解除原绑定" }
         return buildList {
             if (saved.optString("owner") != input.owner) add("主人 QQ")
             if (saved.optString("endpoint") != input.endpoint) add("API 地址")
@@ -87,20 +128,28 @@ internal class BigFishSetupRepository(private val context: Context) {
         }
         return emptyMap()
     }
-    fun request(input: BigFishInput, verifiedAt: Long, preferencesOnly: Boolean = false, deferred: Boolean = false): String {
+    fun request(input: BigFishInput, verifiedAt: Long, preferencesOnly: Boolean = false, deferred: Boolean = false,
+                expectedRevision: String = revision(preferencesOnly)): String {
         check(!needsRecovery) { "上次配置需要先恢复，请点击重试" }
+        require(!pending) { "请先应用或丢弃待生效设置" }
+        check(expectedRevision == revision(preferencesOnly)) { "配置已变化，请重新预览" }
+        require(input.owner.isNotBlank() || summary()?.optString("owner").isNullOrBlank()) { "不能通过清空主人 QQ 解除原绑定" }
+        require(!preferencesOnly || input.owner.isNotBlank()) { "请先在云端模型中绑定主人 QQ" }
         val id = java.util.UUID.randomUUID().toString()
         val headersJson = JSONObject().apply { input.customHeaders.forEach { (k, v) -> put(k, v) } }
         write(request, JSONObject().put("schema", 1).put("owner", input.owner).put("endpoint", input.endpoint)
             .put("model", input.model).put("key", input.key).put("custom_headers", headersJson)
             .put("friends", input.friends.joinToString(","))
             .put("groups", input.groups.joinToString(",")).put("options", BigFishConfig.optionsJson(input.options))
-            .put("verifiedAt", verifiedAt).put("requestId", id).put("preferencesOnly", preferencesOnly).put("deferred", deferred))
+            .put("baseRevision", expectedRevision).put("verifiedAt", verifiedAt).put("requestId", id).put("preferencesOnly", preferencesOnly).put("deferred", deferred))
         return id
     }
     fun configurationUpdate(): JSONObject {
         check(!needsRecovery) { "上次配置尚未恢复" }
         val values = requireNotNull(safeRead(request)) { "请先填写模型信息" }
+        if (values.has("baseRevision")) check(values.getString("baseRevision") == revision(values.optBoolean("preferencesOnly"))) {
+            "待应用设置与当前配置冲突，请丢弃后重新预览"
+        }
         val input = BigFishInput(values.getString("owner"), values.getString("endpoint"), values.getString("model"),
             values.getString("key"), values.optString("friends"), values.optString("groups"),
             BigFishConfig.readOptions(values.optJSONObject("options")),
@@ -125,6 +174,7 @@ internal class BigFishSetupRepository(private val context: Context) {
         val values = requireNotNull(safeRead(request))
         // No key or bridge token is copied into the presentation record.
         val result = JSONObject(values.toString()).apply {
+            remove("baseRevision")
             remove("key")
             remove("custom_headers")
             remove("preferencesOnly")

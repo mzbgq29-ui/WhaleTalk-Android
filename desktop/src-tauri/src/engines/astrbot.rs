@@ -145,8 +145,7 @@ impl AstrBotEngine {
             write_json(
                 &config,
                 &json!({
-                    "platform": [{"id": "qq", "type": "aiocqhttp", "enable": true,
-                        "host": "127.0.0.1", "ws_reverse_port": 6199}],
+                    "platform": [], "admins_id": [],
                     "dashboard": {"host": "127.0.0.1", "port": 6185}
                 }),
             )?;

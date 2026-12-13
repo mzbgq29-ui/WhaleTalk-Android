@@ -174,7 +174,7 @@ impl fmt::Debug for BigFishInput {
 impl BigFishInput {
     pub fn new(raw: BigFishSetup) -> Result<Self> {
         let owner = raw.owner.trim().to_owned();
-        if !id_pattern().is_match(&owner) {
+        if !owner.is_empty() && !id_pattern().is_match(&owner) {
             return Err(CoreError::Invalid(
                 "请填写主人的 QQ 号，不是机器人的小号".into(),
             ));
@@ -194,7 +194,7 @@ impl BigFishInput {
             return Err(CoreError::Invalid("请填写完整的 API Key".into()));
         }
         let mut friends = Self::parse_ids(&raw.friends)?;
-        if !friends.contains(&owner) {
+        if !owner.is_empty() && !friends.contains(&owner) {
             friends.push(owner.clone());
         }
         let groups = Self::parse_ids(&raw.groups)?;
@@ -559,7 +559,11 @@ mod tests {
 
     #[test]
     fn rejects_invalid_owner_at_boundaries() {
-        for owner in ["", "0", "1000", "012345", "abc", "123456789012345678901"] {
+        let mut local = setup();
+        local.owner.clear();
+        local.friends.clear();
+        assert!(BigFishInput::new(local).unwrap().friends.is_empty());
+        for owner in ["0", "1000", "012345", "abc", "123456789012345678901"] {
             let mut raw = setup();
             raw.owner = owner.into();
             assert!(BigFishInput::new(raw).is_err());

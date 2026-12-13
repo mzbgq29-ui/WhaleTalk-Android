@@ -5009,7 +5009,7 @@ dependencies = [
 
 [[package]]
 name = "whaletalk-core"
-version = "1.9.10"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
@@ -5030,7 +5030,7 @@ dependencies = [
 
 [[package]]
 name = "whaletalk-desktop"
-version = "1.9.10"
+version = "2.0.0"
 dependencies = [
  "futures-util",
  "reqwest",

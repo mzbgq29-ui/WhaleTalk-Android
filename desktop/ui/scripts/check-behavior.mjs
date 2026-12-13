@@ -214,3 +214,14 @@ await nativeBridge.api.system_set_prefs({theme:'dark'});
 await nativeBridge.api.system_set_prefs({theme:'dark'},true);
 equal(ipcCalls.map(call=>call.args.deferApplication),[false,true]);
 console.log('PASS: AstrBot overwrite reproduction; hot create/update, re-enable, source overrides, live rebasing, OneBot sync, rules isolation, deferred/offline saves, partial failure retries, readiness and temporary provider cleanup.');
+
+const localInput={...input,owner:'',friends:'',groups:''};
+config.validateModel(localInput);
+const localChat=updates.applyModelFields({admins_id:[],platform:[]},localInput);
+assert(config.hasConfiguredChatModel(localChat));
+equal(localChat.admins_id,[]);equal(localChat.platform,[]);
+assert(!localChat.platform_settings?.id_whitelist);
+const bound=updates.applyModelFields({...localChat,admins_id:['astrbot']},input);
+equal(bound.admins_id,[input.owner,'astrbot']);assert(bridgeOf(bound).enable);
+assert.throws(()=>updates.applyModelFields(bound,localInput),/解除原绑定/u);
+assert.throws(()=>config.validateModel({...localInput,owner:'bad'}));

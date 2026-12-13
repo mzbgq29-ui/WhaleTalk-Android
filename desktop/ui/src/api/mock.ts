@@ -100,7 +100,7 @@ export async function mockInvoke<K extends keyof CommandMap>(name: K, args: Comm
     case 'config_preview_reply_rule': result = evaluateRule((args as CommandMap['config_preview_reply_rule'][0]).request); break;
     case 'config_preview_onebot': {
       const next=onebotBridge((args as CommandMap['config_preview_onebot'][0]).document.value);
-      if(!next)throw new Error('请先完成机器人设置，创建本机 QQ 消息通道');
+      if(!next){result={files:[]};break;}
       const fields=['id','enable','ws_reverse_port','ws_reverse_token'];
       const changes=fields.filter(key=>JSON.stringify(syncedBridge?.[key])!==JSON.stringify(next[key])).map(key=>({path:`/networks/wsClients/0/${key}`,before:key==='ws_reverse_token'?'[已隐藏]':syncedBridge?.[key]??null,after:key==='ws_reverse_token'?'[已隐藏]':next[key]??null}));
       result={files:changes.length?[{name:'onebot.json',created:!syncedBridge,changes}]:[]};break;

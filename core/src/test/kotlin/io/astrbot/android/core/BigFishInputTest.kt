@@ -17,7 +17,8 @@ class BigFishInputTest {
         }
     }
     @Test fun validatesOwnerAndSecretAtBoundary() {
-        for (owner in listOf("", "0", "1000", "012345", "abc", "123456789012345678901")) {
+        assertTrue(BigFishInput("  ", valid().endpoint, valid().model, valid().key).friends.isEmpty())
+        for (owner in listOf("0", "1000", "012345", "abc", "123456789012345678901")) {
             assertThrows(IllegalArgumentException::class.java) { BigFishInput(owner, valid().endpoint, valid().model, valid().key) }
         }
         for (key in listOf("", "short", "sk-key\r\nInjected: value", "a".repeat(8193))) {

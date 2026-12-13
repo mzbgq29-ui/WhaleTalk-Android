@@ -14,11 +14,11 @@ class BigFishInput(
     val options: BigFishOptions = BigFishOptions(),
     customHeaders: Map<String, String> = emptyMap(),
 ) {
-    val owner = owner.trim().also { require(it.matches(Regex("[1-9][0-9]{4,19}"))) { "请填写主人的 QQ 号，不是机器人的小号" } }
+    val owner = owner.trim().also { require(it.isEmpty() || it.matches(Regex("[1-9][0-9]{4,19}"))) { "请填写主人的 QQ 号，不是机器人的小号" } }
     val endpoint = normalizeEndpoint(endpoint)
     val model = model.trim().also { require(it.length in 1..160 && it.none(Char::isISOControl)) { "请填写有效的模型名称" } }
     val key = key.trim().also { require(it.length in 8..8192 && it.none { c -> c.isWhitespace() || c.isISOControl() }) { "请填写完整的 API Key" } }
-    val friends = (parseIds(friends) + this.owner).distinct()
+    val friends = (parseIds(friends) + this.owner).filter(String::isNotBlank).distinct()
     val groups = parseIds(groups)
     val customHeaders: Map<String, String> = normalizeHeaders(customHeaders)
     override fun toString() = "BigFishInput([private])"

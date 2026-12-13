@@ -721,7 +721,11 @@ class RuntimeController(private val context: Context, private val scope: Corouti
                         (action == "restart" || astrProcess in setOf(ProcessState.STOPPED, ProcessState.CRASHED)) &&
                         withContext(Dispatchers.IO) { bigFishSetup.deferred() }
                     if (appliesDraft) configureBigFish(startRequested = true)
-                    val ids = if (appliesDraft) targets.filterNot { it == ServiceId.ASTRBOT } else targets
+                    val withQq = ServiceId.SNOWLUMA in targets && withContext(Dispatchers.IO) { bigFishSetup.qqConfigured() }
+                    check(id != ServiceId.SNOWLUMA || withQq) { "请先在云端模型绑定主人 QQ 并确认消息通道已启用" }
+                    val ids = targets.filterNot {
+                        (appliesDraft && it == ServiceId.ASTRBOT) || (!withQq && it == ServiceId.SNOWLUMA)
+                    }
                     // Installation/configuration can suspend after admission. Revalidate the fault
                     // immediately before destructive work; the guard excludes this command's busy flag.
                     if (restartGuard != null && !restartGuard()) return@withLock

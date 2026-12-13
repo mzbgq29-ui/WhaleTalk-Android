@@ -25,7 +25,7 @@ internal enum class StudioPage(val title: String, val section: String = "鲸鱼�
 }
 
 internal data class StudioMessage(val mine: Boolean, val text: String)
-internal class StudioConfigPreview(val input: BigFishInput, val preferencesOnly: Boolean, val firstSetup: Boolean, val changes: List<String>)
+internal class StudioConfigPreview(val input: BigFishInput, val preferencesOnly: Boolean, val firstSetup: Boolean, val changes: List<String>, val revision: String)
 internal class StudioVerificationFailure(val preview: StudioConfigPreview, val deferred: Boolean, val reason: String)
 
 internal class StudioModel(application: Application) : AndroidViewModel(application) {
@@ -123,6 +123,14 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         val draftWakeWord = wakeWord
         val preview = withContext(Dispatchers.IO) {
             val saved = repository.summary()
+            val revision = repository.revision(preferencesOnly)
+            if (!preferencesOnly && !saved?.optString("endpoint").isNullOrBlank() &&
+                BigFishInput.normalizeEndpoint(endpoint) != saved?.optString("endpoint")) {
+                val prior = repository.savedHeadersFor(saved!!.getString("endpoint"))
+                require(BigFishInput.parseHeaders(customHeaders).none { entry -> prior.any { it.key.equals(entry.key, true) && it.value == entry.value } }) {
+                    "更换接口地址时，请先清除旧地址的自定义请求头"
+                }
+            }
             val pageOptions = BigFishConfig.optionsForSave(
                 BigFishConfig.readOptions(saved?.optJSONObject("options")), draftOptions, draftWakeWord, preferencesOnly)
             val input = if (preferencesOnly) {
@@ -131,10 +139,11 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
                 BigFishInput(saved.getString("owner"), savedEndpoint, saved.getString("model"), repository.savedKeyFor(savedEndpoint),
                     friends, groups, pageOptions, repository.savedHeadersFor(savedEndpoint))
             } else BigFishInput(owner, endpoint, model, key.ifBlank { repository.savedKeyFor(endpoint) },
-                saved?.optString("friends").orEmpty(), saved?.optString("groups").orEmpty(),
+                BigFishInput.parseIds(saved?.optString("friends").orEmpty()).filterNot { it == saved?.optString("owner") }.joinToString(","),
+                saved?.optString("groups").orEmpty(),
                 pageOptions,
                 BigFishInput.parseHeaders(customHeaders))
-            StudioConfigPreview(input, preferencesOnly, saved == null, repository.changedFields(input))
+            StudioConfigPreview(input, preferencesOnly, saved == null, repository.changedFields(input), revision)
         }
         if (preview.changes.isEmpty()) {
             if (!preferencesOnly) key = ""
@@ -166,7 +175,7 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         val id = withContext(Dispatchers.IO) {
             RuntimeStore.operationLock.withLock {
                 check(!RuntimeStore.state.value.busy) { "当前服务正在处理任务，请稍后重试" }
-                BigFishSetupRepository(context).request(input, verifiedAt, preview.preferencesOnly, deferred)
+                BigFishSetupRepository(context).request(input, verifiedAt, preview.preferencesOnly, deferred, preview.revision)
             }
         }
         if (verifyModel) ModelRecents(context).remember(input.endpoint, input.model)
@@ -220,7 +229,7 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         val credentials = withContext(Dispatchers.IO) {
             suppliedKey.ifBlank { BigFishSetupRepository(context).savedKeyFor(base) }
         }
-        val input = BigFishInput("100001", base, selectedModel, credentials, customHeaders = headers)
+        val input = BigFishInput("", base, selectedModel, credentials, customHeaders = headers)
         val begin = android.os.SystemClock.elapsedRealtime()
         BigFishModelVerifier().verify(input)
         val elapsed = android.os.SystemClock.elapsedRealtime() - begin

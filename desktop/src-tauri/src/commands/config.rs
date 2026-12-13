@@ -72,6 +72,10 @@ pub fn config_preview_onebot(
     document: ConfigDocument,
     state: State<'_, AppState>,
 ) -> Result<ConfigDiffPreview, String> {
+    if whaletalk_core::config_sync::extract_onebot_bridge(&document.value)
+        .map_err(safe_error)?.is_none() {
+        return Ok(ConfigDiffPreview::default());
+    }
     let target = state.paths.persistent("snowluma").join("config");
     let prefs = crate::prefs::DesktopPrefs::load(&state.paths).map_err(safe_error)?;
     preview_onebot_sync(&document.value, &target, prefs.status_command_enabled)

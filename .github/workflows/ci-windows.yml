@@ -63,12 +63,24 @@ jobs:
         run: npm ci
       - name: Check frontend types
         working-directory: desktop/ui
-        run: npm run typecheck
+        run: |
+          $out = npm run typecheck 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $out | Where-Object { $_ -match 'error TS' } | Select-Object -First 15 | ForEach-Object { Write-Host "::error title=TypeScript::$_" }
+            exit $code
+          }
       - name: Check model saves, reply rules and desktop IPC
         working-directory: desktop/ui
         run: |
-          node scripts/check-behavior.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $out = node scripts/check-behavior.mjs 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $out | Select-Object -First 24 | ForEach-Object { Write-Host "::error title=Desktop test::$_" }
+            exit $code
+          }
           node scripts/check-contract.mjs
       - name: Build frontend
         working-directory: desktop/ui
@@ -90,7 +102,7 @@ jobs:
           $code = $LASTEXITCODE
           $out | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) {
-            $out | Where-Object { $_ -match '(error|warning):' } | Select-Object -First 25 | ForEach-Object {
+            $out | Where-Object { $_ -match '(error|warning)(\[.*\])?:|-->' } | Select-Object -First 25 | ForEach-Object {
               $msg = ($_ -replace '%','%25' -replace "`r",'' -replace "`n",'%0A')
               Write-Host "::error title=clippy::$msg"
             }

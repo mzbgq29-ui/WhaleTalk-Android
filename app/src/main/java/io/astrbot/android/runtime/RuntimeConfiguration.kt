@@ -36,8 +36,7 @@ class RuntimeConfiguration(private val persistent: File, private val rootfs: Fil
         if (!astrbot.exists()) {
             writeNew(File(persistent, "manager/astrbot-initial-password"), "Aa7" + secret(20))
             writeNew(astrbot, JSONObject().put("dashboard", JSONObject().put("host", "127.0.0.1").put("port", ServiceId.ASTRBOT.defaultPort))
-                .put("platform", JSONArray().put(JSONObject().put("id", QqPlatform.CURRENT).put("type", "aiocqhttp")
-                    .put("enable", true).put("ws_reverse_host", "127.0.0.1").put("ws_reverse_port", 6199).put("ws_reverse_token", ""))).toString(2))
+                .put("admins_id", JSONArray()).put("platform", JSONArray()).toString(2))
         }
         val port = runCatching { JSONObject(File(persistent, "snowluma/manager.json").readText()).getInt("port") }
             .getOrDefault(ServiceId.SNOWLUMA.defaultPort).takeIf { it in 1024..65535 } ?: ServiceId.SNOWLUMA.defaultPort
