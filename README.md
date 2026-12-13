@@ -4,7 +4,7 @@
 
 # 鲸语 · WhaleTalk
 
-**无需 Root，在 Android 手机上直接运行的 QQ 机器人与角色陪伴应用**
+**在 Android 和 Windows 上和角色聊天，按需接入 QQ**
 
 [![Release](https://img.shields.io/github/v/release/mzbgq29-ui/WhaleTalk-Android?label=Release&color=0066D6&style=flat-square)](https://github.com/mzbgq29-ui/WhaleTalk-Android/releases/latest)
 [![Platform](https://img.shields.io/badge/Android-8.0%2B%20ARM64-1D8A6E?style=flat-square)](https://github.com/mzbgq29-ui/WhaleTalk-Android/releases/latest)
@@ -33,7 +33,7 @@
 仓库首页展示源码。下载页里的 `Source code`、`source.zip` 和 `SHA256.txt` 用于开发或校验，无法安装。暂不支持 iPhone、iPad 和 macOS。
 
 > [!TIP]
-> **鲸语 v1.9.10** 改进四步初次设置和使用指南，修复云端识图设置的保存问题。查看[更新日志](docs/CHANGELOG.md)。
+> **鲸语 v2.0.0** 首次只配模型就能聊。输入 `/鲸语 帮助` 查看书签和续聊用法。主人 QQ 私聊没有回复时，在本机对话发 `/鲸语 为什么没回`。查看[命令示例](WHALETALK.md#用书签接着聊)和[更新日志](docs/CHANGELOG.md)。
 
 ## 核心特性
 
@@ -48,9 +48,9 @@
 ## 安装后，先试发「你好」
 
 1. 在「运行」打开「初次设置」。手机上点「开始设置」，再点「准备环境」，等解压完成。
-2. 打开「云端模型」，填日常使用的**主人 QQ**、服务商的 API 地址、聊天模型名称和 API Key。手机点「查看改动 → 现在应用」，电脑点「预览改动 → 确认保存」。
+2. 打开「云端模型」，填服务商的 API 地址、聊天模型名称和 API Key。**首次只用本机对话可以留空主人 QQ**。已绑定的用户请保留原号码。手机点「查看改动 → 现在应用」，电脑点「预览改动 → 确认保存」。
 3. 回到「初次设置」，按第 3 步打开本机对话，发送「你好」。收到文字回复即可继续聊天。模型请求会使用服务商的 API 额度。
-4. **按需接入 QQ**。在登录画面使用**机器人小号**，登录后用主人 QQ 私聊小号。遇到问题先看[不回复怎么办](docs/TROUBLESHOOTING.md#qq-登录了但机器人不回复)。
+4. **按需接入 QQ**。回到「云端模型」，把日常使用的账号填到主人 QQ 并保存。再到第 4 步启动 QQ 服务，登录**机器人小号**。等消息通道连通，用主人 QQ 私聊小号。遇到问题先看[不回复怎么办](docs/TROUBLESHOOTING.md#qq-登录了但机器人不回复)。
 
 [手机操作说明](docs/INSTALL.md) · [Windows 操作说明](docs/INSTALL-WINDOWS.md) · [图片、表情、人设与插件排障](docs/TROUBLESHOOTING.md)
 
@@ -59,14 +59,14 @@
 > [!NOTE]
 > - **设备要求**：Android 8.0 及以上、ARM64 (`arm64-v8a`) 手机，**无需 Root**。
 > - **存储空间**：完整 APK 约 1 GB，解压并运行环境建议预留 **至少 6 GB** 可用空间。
-> - **包名与升级**：鲸语使用独立包名 `dev.whaletalk.android`，1.4.0～1.9.9 同签名版本可直接覆盖升级至 1.9.10。若从 1.3.9 或更早的版本迁移，请先在旧版导出备份，再导入新版。
+> - **包名与升级**：鲸语使用独立包名 `dev.whaletalk.android`，从 1.9.10 升级到 2.0.0 时，先导出备份，再用同签名 APK 覆盖安装。若从 1.3.9 或更早的版本迁移，请先在旧版导出备份，再导入新版。
 > - **Windows 10/11 x64**：需要可写磁盘和 WebView2 Runtime；安装版写入 `%LOCALAPPDATA%\WhaleTalk\`，便携版把数据写入程序同级 `data/`。完整 bundled 运行层还需按发布清单预留空间。
 
 ## 运行组件
 
 | 组件 | 作用说明 | 版本 / 备注 |
 | :--- | :--- | :--- |
-| **Android 壳体** | 原生 Compose 操作台、服务守护、备份与诊断 | WhaleTalk 1.9.10（MIT） |
+| **Android 壳体** | 原生 Compose 操作台、服务守护、备份与诊断 | WhaleTalk 2.0.0（MIT） |
 | **思考引擎** | 对话管理、人设、知识库、插件与模型调度 | AstrBot（本机运行） |
 | **QQ 连接层** | 协议接入、OneBot 消息通道与版本锁定守护 | SnowLuma 2.4.2 · Linux QQ 3.2.35-54395 |
 | **容器运行层** | 免 Root 本机隔离用户态运行环境 | PRoot + Ubuntu ARM64 |
@@ -83,7 +83,7 @@
 | [更新日志](docs/CHANGELOG.md) | 各版本功能迭代与变更记录 |
 | [源码构建与签名](docs/BUILD.md) | 开发环境配置、内置运行时打包、构建命令与签名验证 |
 | [Windows 安装与上手](docs/INSTALL-WINDOWS.md) | Windows 下载选择、SmartScreen、四步引导、托盘保活与排障 |
-| [Windows 源码构建](docs/BUILD-WINDOWS.md) | desktop Workspace、本地 Mock 预览、Windows CI/Release 与运行层锁定 |
+| [Windows 源码构建](docs/BUILD-WINDOWS.md) | Windows 云端编译、安装包验证与运行层锁定 |
 | [Rust 迁移验证版](docs/Rust迁移.md) | 自研核心迁移范围、GitHub 云编译与模拟器验证 |
 | [消息通道说明](docs/消息通道.md) | 本机 OneBot IPC 通道发现与重连机制说明 |
 | [历史验证范围](VALIDATION.md) | 测试覆盖范围与真机/模拟器验证记录 |

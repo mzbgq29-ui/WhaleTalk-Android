@@ -36,7 +36,7 @@ Java 异常；APK 必须携带匹配的原生库，缺失时明确失败。
    ARM64/x86_64，再执行现有 Kotlin/应用单元测试。
 2. 同一工作流生成基础测试 APK，在 Android x86_64 模拟器中实际加载 JNI，
    检查新内核与既有备份格式兼容。
-3. `Release APK` 选择迁移分支构建，`release_tag` 留空，生成签名的完整 ARM64
+3. `Android release candidate` 在云端生成签名的完整 ARM64
    验证 APK；复用已有完整运行资源，PRoot 原生库与新 Rust 库一同打包。
 
 编译输入包含固定 Rust/NDK 工具链与提交的 `native/rust/Cargo.lock`。

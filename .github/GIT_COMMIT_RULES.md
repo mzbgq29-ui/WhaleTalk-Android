@@ -87,12 +87,8 @@ git commit -m "005:修复:修正后台页面重试状态"
 
 ## 发布约定
 
-正式 APK 使用包名 `io.astrbot.android` 和固定的长期签名。带 `.offlinecheck` 等后缀的本地包及 Debug 签名包，不作为正式更新通道的安装包。
+正式 APK 包名为 `dev.whaletalk.android`，使用原长期签名。密钥与密码由 GitHub Actions Secrets 提供，禁止提交到 Git 或包含在构建产物里。Windows 程序当前没有 Authenticode 签名。
 
-长期签名密钥及密码保存在 Git 已忽略的 `.local/signing/`，备份整个目录并持续复用。正式包可通过根目录 `build.bat` 或 `tools/build_release.py` 构建；脚本核对签名指纹，禁止用新密钥替代已建立的签名身份。
+Android 和 Windows 都由 GitHub Actions 云端构建。按[双端统一发布](../docs/BUILD.md#双端统一发布)先验证候选提交，再将通过验证的同一个提交推到主分支和发布分支。单独推送版本标签不会触发双端构建。
 
-发布时先确定版本，完成对应检查、正式签名和发行材料，再创建匹配的 Git 标签并发布 Release；签名更新目录按[更新与分发](../docs/更新与分发.md)中的顺序生成和发布。
-
-已公开的标签和安装包保留原始内容。发布后需要修复时，发布新版本，不覆盖同一个版本的安装包；本地开发和 NAS 测试目录可以覆盖候选包。
-
-GitHub Actions 执行源码检查，并独立续签 `updates` 分支的已有更新目录，不自动引入组件新版本。推送 `v*` 标签不会自动构建 APK 或创建 Release。更新目录分支的自动提交按该分支历史独立编号。
+已公开的标签和安装包保持不变。需要修复时发布新版本。签名更新目录与 GitHub Release 分开维护。
