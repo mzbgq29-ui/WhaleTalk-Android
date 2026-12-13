@@ -532,6 +532,107 @@ async def resolve_scope(context, event, profile):
     return role_scope(event, persona), configured.get("model", {}).get("provider_id")
 
 
+class LookupFailure(Exception):
+    """A short, fixed explanation safe for the local chat."""
+
+
+async def bound_libraries(context, turn):
+    from astrbot.api import sp
+    umo = turn.event.unified_msg_origin
+    profile = context.astrbot_config_mgr.confs[turn.profile]
+    options = await sp.session_get(umo, "kb_config", default={})
+    if not isinstance(options, dict):
+        raise LookupFailure("无法确认会话的资料权限，请检查知识库绑定。")
+    explicit = "kb_ids" in options
+    selected = options["kb_ids"] if explicit else profile.get("kb_names", [])
+    if not isinstance(selected, list) or not selected:
+        raise LookupFailure("当前会话没有绑定知识库。请先检查会话和配置中的资料设置。")
+    manager = context.kb_manager
+    lookup = manager.get_kb if explicit else manager.get_kb_by_name
+    libraries = {}
+    rankers = set()
+    for item in selected:
+        helper = await lookup(item) if isinstance(item, str) and item.strip() else None
+        if not helper or await manager.get_kb_by_name(helper.kb.kb_name) is not helper:
+            raise LookupFailure("找不到绑定的知识库，请检查名称或重新绑定。")
+        kb = helper.kb
+        if not kb.embedding_provider_id:
+            raise LookupFailure("知识库缺少嵌入模型，请先配置检索服务。")
+        if helper.init_error or not getattr(helper, "vec_db", None):
+            raise LookupFailure("知识库索引尚未就绪，请检查模型和索引状态。")
+        if await manager.provider_manager.get_provider_by_id(kb.embedding_provider_id) is not helper.vec_db.embedding_provider:
+            raise LookupFailure("嵌入模型不可用或已变更，请先检查知识库。")
+        ranker = helper.vec_db.rerank_provider
+        if kb.rerank_provider_id:
+            if ranker is None or await manager.provider_manager.get_provider_by_id(kb.rerank_provider_id) is not ranker:
+                raise LookupFailure("重排模型不可用或已变更，请先检查知识库。")
+        elif ranker is not None:
+            raise LookupFailure("重排设置已变更，请先检查知识库。")
+        rankers.add(kb.rerank_provider_id or "")
+        libraries[kb.kb_id] = (kb.kb_name, helper, kb.embedding_provider_id, kb.rerank_provider_id)
+    # The upstream fusion stage sends all snippets to the first available
+    # reranker. Do not disclose another library's contents to that provider.
+    if len(rankers) != 1:
+        raise LookupFailure("已绑定的知识库使用不同重排服务，请先选用同一服务或单个库。")
+    if not any(row[1].kb.chunk_count for row in libraries.values()):
+        raise LookupFailure("当前知识库还没有已索引的片段，请检查文档或等待索引完成。")
+    limit = options.get("top_k", 5) if explicit else profile.get("kb_final_top_k", 5)
+    return libraries, max(1, min(2, int(limit))), max(1, min(20, int(profile.get("kb_fusion_top_k", 20))))
+
+
+async def verified_extract(helper, result, query):
+    invalid = LookupFailure("文档或片段已删除、已变更或无法核对，本次不引用。请检查知识库。")
+    kb, doc_id, chunk_id = helper.kb, result.get("doc_id"), result.get("chunk_id")
+    index = result.get("chunk_index")
+    if (not doc_id or not chunk_id or type(index) is not int or index < 0 or
+            result.get("kb_id") != kb.kb_id or result.get("kb_name") != kb.kb_name):
+        raise invalid
+    chunk = await helper.vec_db.document_storage.get_document_by_doc_id(chunk_id)
+    doc = await helper.kb_db.get_document_by_id(doc_id)
+    if (not doc or doc.kb_id != kb.kb_id or doc.doc_id != doc_id or not doc.doc_name
+            or doc.doc_name != result.get("doc_name") or not chunk or chunk.get("doc_id") != chunk_id
+            or not chunk.get("text") or chunk["text"] != result.get("content")):
+        raise invalid
+    metadata = json.loads(chunk["metadata"])
+    if (metadata.get("kb_id"), metadata.get("kb_doc_id"), metadata.get("chunk_index")) != (kb.kb_id, doc_id, index):
+        raise invalid
+    text = " ".join(chunk["text"].split())
+    if not text:
+        raise invalid
+    # Extract a bounded passage, preserving negation and the original line of argument.
+    position = text.casefold().find(query.casefold())
+    start = max(0, min(position - 60, len(text) - 240))
+    snippet = ("…" if start else "") + text[start:start + 240] + ("…" if start + 240 < len(text) else "")
+    source = " ".join(f"{kb.kb_name} / {doc.doc_name}".split())
+    return f"「{snippet}」\n出处　{source} · 第 {index + 1} 段"
+
+
+async def lookup_material(context, turn, query):
+    if not query or len(query) > 300:
+        return "请发送 /鲸语 查资料 问题，问题限 1 到 300 字。检索可能使用已配置的嵌入和重排额度。"
+    try:
+        async with asyncio.timeout(45):
+            binding = await bound_libraries(context, turn)
+            libraries, limit, fusion = binding
+            result = await context.kb_manager.retrieve(query=query, kb_names=[row[0] for row in libraries.values()],
+                                                       top_k_fusion=fusion, top_m_final=limit)
+            hits = (result or {}).get("results")
+            if not hits:
+                return "没有检索到可引用的片段。请换个关键词，或检查检索服务。"
+            excerpts = []
+            for hit in hits[:limit]:
+                if hit.get("kb_id") not in libraries:
+                    raise LookupFailure("检索来源与当前绑定不一致，本次不引用。")
+                excerpts.append(await verified_extract(libraries[hit["kb_id"]][1], hit, query))
+            if binding != await bound_libraries(context, turn) or not await turn.check():
+                return "会话或知识库绑定已切换，本次不引用。"
+            return "资料原文摘录\n\n" + "\n\n".join(excerpts)
+    except LookupFailure as exc:
+        return str(exc)
+    except Exception:
+        return "无法完成资料核对，请检查知识库和检索服务。"
+
+
 def continuation_request(runner, body):
     from astrbot.core.agent.message import TextPart
     # Give the provider a copy of this turn's user message. Plugins, history and
@@ -790,6 +891,7 @@ def install_pipeline(scheduler, bus, web, qq, plain, at, chain, services, journa
                         return
                     if cmd == "帮助":
                         extra = ("\n本机可用 /鲸语 为什么没回 查看最近一次主人私聊的处理情况。"
+                                 "\n本机发送 /鲸语 查资料 问题 获取带出处的摘录，可能使用嵌入和重排额度。\n"
                                  "手机上发送 /鲸语 最近对话 后可用 /鲸语 打开 2 切换。") if is_web else ""
                         await event.send(chain().message(HELP + extra))
                         return
@@ -806,6 +908,13 @@ def install_pipeline(scheduler, bus, web, qq, plain, at, chain, services, journa
                     return
                 if cmd is not None:
                     if not await still_allowed():
+                        return
+                    search = re.fullmatch(r"查资料(?:\s+([\s\S]*))?", cmd)
+                    if search:
+                        if is_web:
+                            answer = await lookup_material(context, turn, (search[1] or "").strip())
+                            if private_scope(event, context.astrbot_config_mgr.default_conf, True, journal):
+                                await event.send(chain().message(answer))
                         return
                     try:
                         answer, continuation = journal.bookmark(event.unified_msg_origin, turn.scope, cmd, time.monotonic())

@@ -12,6 +12,89 @@ from unittest.mock import AsyncMock, patch
 ROOT = Path(__file__).resolve().parents[3]
 
 
+async def verify_material(context, cfg, request, qq, bot):
+    from astrbot.core.knowledge_base.kb_mgr import KnowledgeBaseManager
+    from astrbot import api
+
+    vector = [1., 0., 0., 0.]
+
+    async def vectors(contents, **kwargs):
+        return [vector for _ in contents]
+
+    embedding = NS(get_dim=lambda: len(vector), get_embedding=AsyncMock(return_value=vector),
+                   get_embeddings_batch=vectors)
+    manager = KnowledgeBaseManager(NS(get_provider_by_id=AsyncMock(return_value=embedding)))
+    await manager.initialize()
+    context.kb_manager = manager
+    options = {}
+    query = "/鲸语 查资料 灯塔开放时间"
+
+    async def ask():
+        lines, trial = await request(query)
+        assert len(lines) == 1 and not trial
+        return lines[0]
+
+    try:
+        with patch.object(api.sp, "session_get", AsyncMock(return_value=options)):
+            assert "没有绑定" in await ask()
+            day, night = [await manager.create_kb(name, embedding_provider_id="test-embedding")
+                          for name in ["甲资料库", "乙资料库"]]
+            cfg["kb_names"] = [day.kb.kb_name]
+            assert "没有已索引" in await ask()
+            day.kb.embedding_provider_id = None
+            assert "缺少嵌入模型" in await ask()
+            day.kb.embedding_provider_id = "test-embedding"
+            day.init_error = "路由不可用"
+            assert "尚未就绪" in await ask()
+            day.init_error = None
+            day_doc = await day.upload_document("白天.txt", None, "txt", pre_chunked_text=["灯塔开放时间仅限白天。"])
+            await night.upload_document("夜间.txt", None, "txt", pre_chunked_text=["灯塔开放时间仅限夜间。"])
+            embedding.get_embedding.assert_not_awaited()
+            before = bot.send_private_msg.await_count
+            await qq(query, 61)
+            assert bot.send_private_msg.await_count == before
+            assert await request(query, _api_key_allow_admin_role=True) == ([], False)
+            embedding.get_embedding.assert_not_awaited()
+            result = await ask()
+            assert "仅限白天" in result and "白天.txt · 第 1 段" in result and "夜间" not in result, result
+            options["kb_ids"] = [night.kb.kb_id]
+            result = await ask()
+            assert "仅限夜间" in result and "夜间.txt · 第 1 段" in result and "白天" not in result, result
+            assert embedding.get_embedding.await_count == 2
+            options["kb_ids"] = []
+            assert "没有绑定" in await ask()
+            options["kb_ids"] = ["removed"]
+            assert "找不到绑定" in await ask()
+            options.clear()
+            with patch.object(manager, "retrieve", AsyncMock(return_value=None)):
+                assert "没有检索到" in await ask()
+            assert embedding.get_embedding.await_count == 2
+            retrieve = manager.retrieve
+            day_hit = await retrieve(query="灯塔开放时间", kb_names=[day.kb.kb_name])
+
+            async def switched(**kwargs):
+                options["kb_ids"] = [night.kb.kb_id]
+                return day_hit
+
+            with patch.object(manager, "retrieve", switched):
+                assert "已切换" in await ask()
+                assert "来源与当前绑定不一致" in await ask()
+            options.clear()
+
+            async def deleted(**kwargs):
+                await day.delete_document(day_doc.doc_id)
+                return day_hit
+
+            with patch.object(manager, "retrieve", deleted):
+                result = await ask()
+                assert "已删除" in result and "白天" not in result, result
+            assert "没有已索引" in await ask()
+            print("Verified actual FAISS/SQLite sources with session override, stale, deleted and unbound cases")
+    finally:
+        cfg.pop("kb_names", None)
+        await manager.terminate()
+
+
 async def verify():
     import runtime_bootstrap
     runtime_bootstrap.initialize_runtime_bootstrap()
@@ -306,6 +389,10 @@ async def verify():
         await qq("/鲸语 查看 1", 57)
         assert "找不到" in str(bot.send_private_msg.await_args)
     context.conversation_manager = NS(get_curr_conversation_id=AsyncMock(return_value=None))
+
+    before = hist.insert.await_count
+    await verify_material(context, cfg, request, qq, bot)
+    assert hist.insert.await_count == before and len(calls) == 5
 
     settings = dict(enable_id_white_list=True, id_whitelist=["qq:FriendMessage:100002", "200001"],
                     wl_ignore_admin_on_friend=True, wl_ignore_admin_on_group=False, id_whitelist_log=False,
