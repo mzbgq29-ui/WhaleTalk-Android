@@ -85,11 +85,12 @@ function ConversationHistory() {
   return <div className="page"><PageHeader title="聊天记录" description="检索本机引擎保存的真实会话" actions={<Reload onClick={()=>void resource.reload()}/>}/><div className="page-body stack"><SearchField value={search} onChange={setSearch} placeholder="搜索标题、用户或会话标识"/><ResourceError error={resource.error} loading={resource.loading} count={resource.items.length}/><LiquidPanel>{list.map((item,i)=><div className="item-row" key={string(item.cid,string(item.conversation_id,String(i)))}><span className="item-icon"><History size={17}/></span><div className="grow"><h3>{titleOf(item)}</h3><small className="muted">{string(item.user_id)} · {string(item.updated_at,string(item.created_at))}</small></div><LiquidOutlinedButton small disabled={!!busy} onClick={()=>void run('读取聊天记录',async()=>{const value=await bot('/api/conversation/detail','POST',{user_id:string(item.user_id),cid:string(item.cid,string(item.conversation_id))});setDetail({title:titleOf(item),messages:historyMessages(value)});})}>查看记录</LiquidOutlinedButton></div>)}</LiquidPanel></div><LiquidModal open={!!detail} title={detail?.title??'聊天记录'} onClose={()=>setDetail(null)} wide>{detail&&<><div className="row between"><small className="muted">{detail.messages.length} 条文字消息</small><button className="text-button" onClick={()=>download(`${detail.title}.json`,JSON.stringify(detail.messages,null,2))}><Download size={13}/>导出 JSON</button></div><div className="conversation-search stack">{detail.messages.length?detail.messages.map(m=><article key={m.id}><small className="primary-text">{m.role==='user'?'用户':'鲸语'}</small><Markdown text={m.content}/></article>):<Empty title="暂无文字记录" description="此会话可能仅包含附件或尚未保存文字消息。"/>}</div></>}</LiquidModal></div>;
 }
 export function Chat({collapsed=false}:{collapsed?:boolean}) {
-  const {notify,navigate,runtime,config,section}=useApp();const model=readModel(config.value),routes=useResource('/api/v1/config-routes');
+  const {notify,navigate,runtime,config,section,setReceivedChatReply}=useApp();const model=readModel(config.value),routes=useResource('/api/v1/config-routes');
   const [sessions,setSessions]=useState<Session[]>([]),[selected,setSelected]=useState(''),[messages,setMessages]=useState<Message[]>([]),[error,setError]=useState('');
   const [draft,setDraft]=useState(''),[generating,setGenerating]=useState(false),[working,setWorking]=useState(false),[stopping,setStopping]=useState(false);
   const [deleteId,setDeleteId]=useState(''),[newOpen,setNewOpen]=useState(false),[title,setTitle]=useState('新会话'),[search,setSearch]=useState(''),[messageSearch,setMessageSearch]=useState(''),[searchOpen,setSearchOpen]=useState(false),[configure,setConfigure]=useState<Session|null>(null),[sessionRevision,setSessionRevision]=useState(0);
   const current=useRef(''),activeStream=useRef(''),messagesEnd=useRef<HTMLDivElement>(null),scroller=useRef<HTMLDivElement>(null),follow=useRef(true);
+  const receivedText=useRef(false);
   const listenerReady=useRef<Promise<void>>(Promise.resolve()),generation=useRef(0);
   const loadSessions=useCallback(async()=>{const value=await api.chat_sessions();const list=rows(value,'sessions').map(s=>({id:string(s.session_id,string(s.id)),title:string(s.display_name,string(s.title,'新会话')),updated:String(s.updated_at??s.updated??''),preview:string(s.last_message,string(s.preview)),profile:string(s.config_id,string(s.profile_id)),persona:string(s.persona_id),umo:sessionOrigin(s)})).filter(s=>s.id);setSessions(list);setError('');return list;},[]);
   const loadHistory=useCallback(async(id:string)=>{const stamp=++generation.current;setWorking(true);current.current=id;setSelected(id);try{const value=await api.chat_history(id);if(stamp===generation.current){const info=object(object(payload(value)).session),umo=sessionOrigin(info);setMessages(historyMessages(value));if(umo)setSessions(old=>old.map(s=>s.id===id?{...s,umo}:s));follow.current=true;setError('');}}catch(e){setError(String(e));notify(String(e),'error');}finally{if(stamp===generation.current)setWorking(false);}},[notify]);
@@ -98,22 +99,25 @@ export function Chat({collapsed=false}:{collapsed?:boolean}) {
     listenerReady.current=subscribe('chat:event',(event:ChatEvent)=>{
       if(event.session!==current.current||disposed)return;
       if(event.error){notify(event.error,'error');setGenerating(false);setStopping(false);activeStream.current='';}
-      if(event.done){setGenerating(false);setStopping(false);activeStream.current='';setMessages(old=>old.map((m,i)=>i===old.length-1?{...m,stopped:event.cancelled}:m));void loadSessions().catch(()=>{});return;}
+      if(event.done){
+        if(!event.error&&!event.cancelled&&receivedText.current&&activeStream.current===event.session)setReceivedChatReply(true);
+        setGenerating(false);setStopping(false);activeStream.current='';setMessages(old=>old.map((m,i)=>i===old.length-1?{...m,stopped:event.cancelled}:m));void loadSessions().catch(()=>{});return;}
       let raw=event.data;if(typeof raw==='string'){if(raw==='[DONE]')return;try{raw=JSON.parse(raw) as Json;}catch{return;}}
       const data=object(raw);if(data.type==='error'){notify(string(data.data,'对话未完成'),'error');setGenerating(false);activeStream.current='';return;}
       if(data.type!=='plain'||['reasoning','think'].includes(string(data.chain_type)))return;
       const text=string(data.data);if(!text)return;
+      if(text.trim()&&activeStream.current===event.session)receivedText.current=true;
       setMessages(old=>{const list=[...old],last=list.at(-1);if(last?.role==='assistant')list[list.length-1]={...last,content:data.streaming?last.content+text:text};return list;});
     }).then(fn=>{if(disposed)fn();else off=fn;});
     listenerReady.current.catch(e=>notify(String(e),'error'));loadSessions().then(list=>{if(!disposed&&list[0])void loadHistory(list[0].id);}).catch(e=>{setError(String(e));notify(String(e),'error');});
     return()=>{disposed=true;off?.();const id=activeStream.current;if(id)void api.chat_cancel(id).catch(()=>{});};
-  },[loadHistory,loadSessions,notify]);
+  },[loadHistory,loadSessions,notify,setReceivedChatReply]);
   useEffect(()=>{if(follow.current)messagesEnd.current?.scrollIntoView({behavior:'instant',block:'end'});},[messages,generating]);
   const create=async()=>{if(!title.trim())return;setWorking(true);try{const result=await api.chat_create_session(title.trim());const id=string(object(payload(result)).session_id);if(!id)throw new Error('服务未返回会话 ID');await loadSessions();setNewOpen(false);navigate('chat');await loadHistory(id);}catch(e){notify(String(e),'error');}finally{setWorking(false);}};
   const send=async()=>{
     if(!draft.trim()||generating||working||stopping)return;const text=draft.trim();let id=current.current;setWorking(true);
     try{await listenerReady.current;if(!id){const result=await api.chat_create_session(text.slice(0,28));id=string(object(payload(result)).session_id);if(!id)throw new Error('服务未返回会话 ID');current.current=id;setSelected(id);await loadSessions();}
-      activeStream.current=id;setGenerating(true);setDraft('');follow.current=true;setMessages(old=>[...old,{id:crypto.randomUUID(),role:'user',content:text},{id:crypto.randomUUID(),role:'assistant',content:''}]);await api.chat_send(id,text);
+      receivedText.current=false;activeStream.current=id;setGenerating(true);setDraft('');follow.current=true;setMessages(old=>[...old,{id:crypto.randomUUID(),role:'user',content:text},{id:crypto.randomUUID(),role:'assistant',content:''}]);await api.chat_send(id,text);
     }catch(e){setGenerating(false);activeStream.current='';setDraft(text);notify(String(e),'error');}finally{setWorking(false);}
   };
   const cancel=async()=>{if(!activeStream.current||stopping)return;setStopping(true);try{await api.chat_cancel(activeStream.current);setGenerating(false);setStopping(false);activeStream.current='';setMessages(old=>old.map((m,i)=>i===old.length-1?{...m,stopped:true}:m));}catch(e){setStopping(false);notify(`未确认远端已停止：${String(e)}`,'error');}};

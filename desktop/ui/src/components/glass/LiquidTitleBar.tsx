@@ -1,3 +1,4 @@
+import { version } from '../../../package.json';
 import { Minus, Square, X, Sun, Moon, Search, Play, PanelLeft } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api, isTauri } from '../../api/bridge';
@@ -24,7 +25,7 @@ export function LiquidTitleBar({ onCommand, onToggleSidebar }: { onCommand?: () 
       <div className="brand" data-tauri-drag-region>
         <img src="/whale_girl.png" alt="鲸鱼娘" draggable={false} />
         <strong data-tauri-drag-region>鲸语</strong>
-        <span className="version-mark" data-tauri-drag-region>v1.9.9</span>
+        <span className="version-mark" data-tauri-drag-region>v{version}</span>
         <span className="brand-separator" />
         <button className="icon-button sidebar-toggle" aria-label="折叠或展开侧栏" title="折叠侧栏 · Ctrl+B" onClick={onToggleSidebar}>
           <PanelLeft size={15} />

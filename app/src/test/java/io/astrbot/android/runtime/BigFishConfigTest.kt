@@ -1,11 +1,40 @@
 package io.astrbot.android.runtime
 
 import io.astrbot.android.core.BigFishInput
+import io.astrbot.android.core.BigFishOptions
+import io.astrbot.android.core.BigFishResourceMode
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class BigFishConfigTest {
+    @Test fun savingEachFormOnlyAppliesItsOwnOptions() {
+        val saved = BigFishOptions(wakeWord = "已保存", replyWithQuote = true)
+        val draft = BigFishOptions(mode = BigFishResourceMode.LONG, friendNeedsWake = true, vision = true)
+        val model = BigFishConfig.optionsForSave(saved, draft, "invalid wake word", preferencesOnly = false)
+        assertEquals(saved.copy(vision = true), model)
+        val rules = BigFishConfig.optionsForSave(saved, draft, " 新唤醒词 ", preferencesOnly = true)
+        assertEquals(draft.copy(vision = false, wakeWord = "新唤醒词"), rules)
+        assertEquals(saved, BigFishConfig.optionsForSave(model, rules, "新唤醒词", preferencesOnly = false))
+        assertTrue(BigFishConfig.optionsForSave(model, rules, "新唤醒词", preferencesOnly = true).vision)
+    }
+
+    @Test fun ruleUpdatesPreserveLiveImageSettingsAndModelCanDisableThem() {
+        val vision = BigFishInput(input.owner, input.endpoint, input.model, input.key, options = BigFishOptions(vision = true))
+        val configured = BigFishConfig.astrbot(JSONObject(), vision, token)
+        val rules = BigFishConfig.astrbot(configured, input, token, preferencesOnly = true, firstSetup = false)
+        assertEquals("image", rules.getJSONArray("provider").getJSONObject(0).getJSONArray("modalities").getString(1))
+        assertEquals(2, rules.getJSONObject("provider_settings").getInt("max_quoted_fallback_images"))
+        val disabled = BigFishConfig.astrbot(rules, input, token, firstSetup = false)
+        val unchanged = BigFishConfig.astrbot(disabled, vision, token, preferencesOnly = true, firstSetup = false)
+        for (config in listOf(disabled, unchanged)) {
+            val modes = config.getJSONArray("provider").getJSONObject(0).getJSONArray("modalities")
+            assertEquals(1, modes.length())
+            assertEquals("text", modes.getString(0))
+            assertEquals(0, config.getJSONObject("provider_settings").getInt("max_quoted_fallback_images"))
+        }
+    }
+
     @Test fun appliesLightResourcePolicyAndKeepsAudioDisabled() {
         val original = JSONObject("""{"provider_tts_settings":{"enable":true,"provider_id":"old-tts"},"provider_stt_settings":{"enable":true}}""")
         val light = BigFishInput(input.owner, input.endpoint, input.model, input.key,

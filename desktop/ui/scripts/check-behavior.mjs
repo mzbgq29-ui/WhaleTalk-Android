@@ -57,6 +57,30 @@ function fixture(base={},settings={}) {
   return {bot,host,history,state,request,disk:()=>disk,live:()=>request('GET',profilePath).config};
 }
 
+// The model form owns vision. A stale form must not revert newer reply rules, or vice versa.
+const latestRules=config.buildConfig(original,{
+  ...input,friends:'100003',groups:'200002',options:{...input.options,friendNeedsWake:true,wakeWord:'小海鲸',replyWithQuote:true},
+});
+for(const mode of ['hot','deferred','offline']){
+  const target=fixture(latestRules,{running:mode!=='offline'});
+  for(const vision of [true,false]){
+    const draft={...input,options:{...input.options,vision}};
+    const result=await applyConfigUpdate(base=>updates.applyModelFields(base,draft),{...options,deferred:mode==='deferred'},target.host);
+    assert.equal(result.pending,mode!=='hot');
+    const stored=target.disk();
+    assert.equal(config.readModel(stored).options.vision,vision,mode);
+    equal(modelOf(stored).modalities,vision?['text','image']:['text']);
+    assert.equal(stored.provider_settings.max_quoted_fallback_images,vision?2:0);
+    equal(stored.platform_settings,latestRules.platform_settings);
+    equal(stored.wake_prefix,latestRules.wake_prefix);
+    if(mode==='hot')equal(modelOf(target.live()).modalities,modelOf(stored).modalities);
+    else assert(!target.history.some(call=>call.method),'Offline and deferred changes stay on disk');
+    const afterRules=updates.applyRuleFields(stored,{...input,options:{...input.options,vision:!vision}});
+    equal(afterRules.provider,stored.provider);
+    assert.equal(afterRules.provider_settings.max_quoted_fallback_images,vision?2:0);
+  }
+}
+
 // The original save order must actually reproduce the reported v4.29.3 regression.
 const broken=fixture({provider_sources:[],provider:[],platform:[]});
 await broken.host.config_write({value:original});

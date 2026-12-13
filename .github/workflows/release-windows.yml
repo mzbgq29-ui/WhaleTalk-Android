@@ -83,12 +83,21 @@ jobs:
         with:
           toolchain: '1.85.1'
           components: rustfmt, clippy
+      - name: Check desktop and runtime versions
+        working-directory: tools/build_support
+        run: python -c "import package_windows_release as package; print(package.release_version())"
       - name: Install frontend dependencies
         working-directory: desktop/ui
         run: npm ci
       - name: Check frontend types
         working-directory: desktop/ui
         run: npm run typecheck
+      - name: Check model saves, reply rules and desktop IPC
+        working-directory: desktop/ui
+        run: |
+          node scripts/check-behavior.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check-contract.mjs
       - name: Build frontend
         working-directory: desktop/ui
         run: npm run build

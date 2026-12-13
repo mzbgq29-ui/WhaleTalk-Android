@@ -11,7 +11,7 @@ on:
         required: false
         default: ''
       previous_tag:
-        description: 'Previous complete release used to recover runtime assets (default: latest, or v1.8.0)'
+        description: 'Previous release with Android ZIP and checksums (default: newest complete release, or v1.8.0)'
         required: false
         default: ''
       release_tag:
@@ -145,7 +145,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/previous"
           gh release download "$PREVIOUS_TAG" -D "$RUNNER_TEMP/previous" \
-            -p 'WhaleTalk-*-SHA256.txt' -p 'WhaleTalk-Android-*-arm64-v8a.zip'
+            -p "WhaleTalk-${PREVIOUS_TAG#v}-SHA256.txt" -p "WhaleTalk-Android-${PREVIOUS_TAG#v}-arm64-v8a.zip"
           ls -lh "$RUNNER_TEMP/previous"
           SUMS="$(ls "$RUNNER_TEMP/previous"/WhaleTalk-*-SHA256.txt | head -1)"
           ZIP="$(ls "$RUNNER_TEMP/previous"/WhaleTalk-Android-*-arm64-v8a.zip | head -1)"
@@ -380,23 +380,26 @@ jobs:
           cert = os.environ["CERT"]
           notes = f"""# 鲸语 {tag.lstrip('v')}
 
-          ## 📱 手机怎么下载安装（新手必看）
+          ## 下载一个适合你设备的文件
 
-          1. 向下滚动到本页最底部的 **Assets**（手机端如折叠请点击展开）。
-          2. **直接点击下载 `WhaleTalk-Android-{tag.lstrip('v')}-arm64-v8a.apk`**（约 1 GB），下载完成后点击安装即可（适用于 Android 8.0 及以上 ARM64 手机，无需 Root）。
-          3. 如果手机浏览器拦截 `.apk`，可改为下载 **`WhaleTalk-Android-{tag.lstrip('v')}-arm64-v8a.zip`**，解压后安装里面的 `.apk`。
-          4. **无需下载** `source.zip`、`Source code` 与 `SHA256.txt`（仅用于开发者构建与文件校验）。
+          在页面下方展开 **Assets**。手机和电脑分别打包，如果还没看到对应附件，等该平台构建完成后再刷新。
+
+          | 设备 | 文件名结尾 | 使用方法 |
+          | --- | --- | --- |
+          | Android 8.0+ ARM64 | `arm64-v8a.apk` | 约 1 GB，点开安装，建议预留 6 GB |
+          | 手机浏览器拦截 APK | `arm64-v8a.zip` | 解压后安装里面的 APK |
+          | Windows 10/11 x64 | `x64-setup.exe` | 双击打开安装向导 |
+          | Windows 便携版 | `x64-portable.zip` | 完整解压后运行 WhaleTalk.exe |
+
+          首次使用先准备环境、保存模型、试发「你好」，收到文字回复后再按需登录机器人 QQ。
+
+          [手机上手](https://github.com/{os.environ['GH_REPO']}/blob/{tag}/docs/INSTALL.md) · [Windows 上手](https://github.com/{os.environ['GH_REPO']}/blob/{tag}/docs/INSTALL-WINDOWS.md) · [常见问题](https://github.com/{os.environ['GH_REPO']}/blob/{tag}/docs/TROUBLESHOOTING.md)
 
           {body}
 
-          ## 全部附件说明
+          ## 校验与升级
 
-          - **WhaleTalk-Android-{tag.lstrip('v')}-arm64-v8a.apk**：手机直接安装版 APK（推荐）。
-          - **WhaleTalk-Android-{tag.lstrip('v')}-arm64-v8a.zip**：同一安装包的压缩包形式，解压后安装其中的 APK。
-          - **WhaleTalk-Android-{tag.lstrip('v')}-source.zip**：对应版本的开源源码（开发者用）。
-          - **WhaleTalk-{tag.lstrip('v')}-SHA256.txt**：安装包及源码校验摘要（开发者/验包用）。
-
-          ## 签名说明
+          `source.zip` 和 `Source code` 是源码，无法安装。Windows 安装包未做 Authenticode 签名，请从本页下载，核对对应平台的 `SHA256.txt` 校验清单。
 
           本版本使用仓库维护用的长期签名密钥，证书 SHA-256 为 `{cert}`。
           该证书与鲸语 1.3.9 的签名不同。若手机上已经安装 1.3.9，不能直接覆盖升级；请先在旧版导出备份，卸载后再安装本版本，然后导入备份。

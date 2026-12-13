@@ -479,7 +479,7 @@ open class BigFishStudioActivity : ComponentActivity() {
     StudioCard("1. 准备运行环境", "首次解压时请保持应用在前台。") {
         StudioStatus("运行环境", if (state.componentsReady) "已准备" else "待准备", state.componentsReady)
         StudioStatus("手机架构", if (arm) "ARM64" else "当前架构不支持", arm)
-        StudioStatus("剩余空间", String.format(java.util.Locale.ROOT, "%.1f GB", space), space >= 3)
+        StudioStatus("剩余空间", String.format(java.util.Locale.ROOT, "%.1f GB", space), space >= 6)
         Text("建议预留 6 GB。环境已经包含在完整安装包中。", style = MaterialTheme.typography.bodySmall)
         if (!BuildConfig.BUNDLED_RUNTIME) {
             Text("当前是验证包。请安装完整 ARM64 APK 后再准备环境。", style = MaterialTheme.typography.bodySmall)
@@ -495,7 +495,7 @@ open class BigFishStudioActivity : ComponentActivity() {
     StudioCard("3. 试发第一句话", "本机对话无需登录 QQ。收到回复后，再试 QQ 收发。") {
         when {
             !canChat -> Text("请先准备环境并应用模型配置。")
-            bot.ready -> StudioTile("打开本机对话", "发送「你好」，等鲸语回复", { vm.go(StudioPage.CHAT, true) }, iconRes = R.drawable.ic_ai)
+            bot.ready -> StudioTile("打开本机对话", if (vm.receivedChatReply) "已收到文字回复，可以继续聊天" else "发送「你好」，收到回复后可返回这里", { vm.go(StudioPage.CHAT) }, iconRes = R.drawable.ic_ai)
             bot.desiredRunning -> StudioTile("查看运行详情", "等思考引擎就绪后即可打开对话", { vm.go(StudioPage.SERVICES) }, iconRes = R.drawable.ic_settings)
             else -> LiquidOutlinedButton(onClick = { command("start", ServiceId.ASTRBOT) }, Modifier.fillMaxWidth(), enabled = enabled) { Text("启动思考引擎") }
         }
@@ -513,6 +513,7 @@ open class BigFishStudioActivity : ComponentActivity() {
         }
     }
     LiquidOutlinedButton(onClick = { vm.go(StudioPage.HOME, true) }, Modifier.fillMaxWidth()) { Text("返回运行页") }
+    StudioTile("使用指南", "回复规则、图片识别、人设与插件", { vm.go(StudioPage.GUIDE) }, iconRes = R.drawable.ic_document)
 }
 
 @Composable private fun StudioModelPage(vm: StudioModel, state: ManagerState) {

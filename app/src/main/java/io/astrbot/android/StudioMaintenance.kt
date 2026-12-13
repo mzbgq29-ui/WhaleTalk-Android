@@ -100,10 +100,26 @@ import java.util.zip.ZipInputStream
         }
         else -> {
             StudioCard("第一次和她说话") {
-                Text("先准备环境、保存模型，然后登录机器人 QQ 小号。用你的主人 QQ 私聊小号，即可开始聊天。")
-                StudioTile("开始设置", "环境、模型和 QQ 登录", { vm.go(StudioPage.SETUP) })
+                Text("1. 点「准备环境」，保持鲸语在前台，等到显示「已准备」。")
+                Text("2. 在「主人和模型」填写日常使用的 QQ 号、API 地址、模型名称和 API Key。点「查看改动」再选「现在应用」。")
+                Text("3. 打开本机对话，发送「你好」。收到回复就可以在手机上聊天，暂时不用登录 QQ。")
+                Text("4. 想接收 QQ 消息时，在「QQ 登录」启动服务并登录机器人小号。等消息通道已连通，用主人 QQ 私聊小号。")
+                StudioTile("开始设置", "查看当前进度，继续上次的步骤", { vm.go(StudioPage.SETUP) })
+                StudioTile("为什么没回复？", "检查引擎、模型和 QQ 连接", { vm.go(StudioPage.DIAGNOSTICS) })
             }
-            StudioCard("在群聊里") { Text("先在「回应方式」添加群号，再 @机器人或使用唤醒词。开启「群聊仅 @回应」后，需要 @机器人。") }
+            StudioCard("让机器人回复群聊") {
+                Text("在「回复规则」填入允许的群号，先用「回复规则试算」检查，再点「查看改动」保存。在群里 @机器人并发一句「你好」。")
+                StudioTile("回复规则", "查看好友、群号和唤醒词", { vm.go(StudioPage.ACCESS) })
+            }
+            StudioCard("让机器人看懂图片") {
+                Text("选择支持图片输入的聊天模型，开启「云端识图」并应用。在 QQ 私聊里先发一张普通静态图片。动态表情看不懂时，可以改发截图。")
+                Text("开启后图片会发送给模型服务商，可能产生额外费用。", style = MaterialTheme.typography.bodySmall)
+                StudioTile("云端模型", "选择模型和设置云端识图", { vm.go(StudioPage.MODEL) })
+            }
+            StudioCard("换性格或添加功能", "先启动思考引擎，再应用人设或安装插件。") {
+                StudioTile("人设仓库", "选角色，或导入 PNG、JSON 角色卡", { vm.go(StudioPage.PERSONA_LIBRARY) })
+                StudioTile("插件", "发现社区插件，或从可信的 GitHub 仓库、手机 ZIP 安装", { vm.go(StudioPage.PLUGINS) })
+            }
             StudioCard("QQ 快捷指令", "点复制后粘贴到 QQ 自行发送，应用不会替你发送。") {
                 val commandClipboard = LocalClipboardManager.current
                 listOf("/help" to "查看已启用命令", "/new" to "开始新会话", "/reset" to "重置当前上下文", "/sid" to "查看当前会话标识").forEach { (command, description) ->

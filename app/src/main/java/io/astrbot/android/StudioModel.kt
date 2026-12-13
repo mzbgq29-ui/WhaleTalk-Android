@@ -14,7 +14,7 @@ import org.json.JSONObject
 
 internal enum class StudioPage(val title: String, val section: String = "鲸鱼工作室") {
     HOME("运行"), CHAT("聊天"), TOOLS("工具"), ME("设置"),
-    SETUP("初次设置", "准备环境、配置模型、登录 QQ"), MODEL("云端模型", "模型名称、服务地址和密钥"), PROVIDERS("模型库", "管理服务商与模型"), QQ("QQ 登录", "扫码登录或完成验证"),
+    SETUP("初次设置", "准备环境、保存模型、试聊，再按需接入 QQ"), MODEL("云端模型", "模型名称、服务地址、密钥和云端识图"), PROVIDERS("模型库", "管理服务商与模型"), QQ("QQ 登录", "扫码登录或完成验证"),
     ACCESS("回复规则", "好友和群允许名单、唤醒词"), PERSONAS("人设", "查看或切换当前人设"), PERSONA_LIBRARY("人设仓库", "浏览或导入角色卡"), ENGINE("引擎设置", "AstrBot 原生设置"), CAPABILITIES("工具与技能", "扩展模型能力"), HISTORY("聊天记录", "查看历史消息"),
     SESSIONS("会话", "配置独立的聊天会话"), PLUGINS("插件", "管理已安装的插件"), PLUGIN_MARKET("发现插件", "浏览社区插件"), KNOWLEDGE("知识库", "管理文档与索引"),
     FISH_LETTERS("鱼鱼来信", "B 站来信收件箱"), SCHEDULE("定时任务", "查看任务计划"), STATS("用量", "查看模型用量"), LOGS("运行日志", "查看组件日志"),
@@ -62,6 +62,8 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
     var chatDraft by mutableStateOf("")
     val messages = mutableStateListOf<StudioMessage>()
     var chatting by mutableStateOf(false)
+    var receivedChatReply by mutableStateOf(false)
+        private set
     var stoppingChat by mutableStateOf(false)
     private var chatJob: Job? = null
     private var work: Job? = null
@@ -117,21 +119,25 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         check(!RuntimeStore.state.value.busy) { "请等待当前任务完成" }
         val repository = BigFishSetupRepository(context)
         val preferencesOnly = page == StudioPage.ACCESS
+        val draftOptions = options
+        val draftWakeWord = wakeWord
         val preview = withContext(Dispatchers.IO) {
             val saved = repository.summary()
+            val pageOptions = BigFishConfig.optionsForSave(
+                BigFishConfig.readOptions(saved?.optJSONObject("options")), draftOptions, draftWakeWord, preferencesOnly)
             val input = if (preferencesOnly) {
                 check(saved != null) { "请先在云端模型页面保存主人和模型配置" }
                 val savedEndpoint = saved.getString("endpoint")
                 BigFishInput(saved.getString("owner"), savedEndpoint, saved.getString("model"), repository.savedKeyFor(savedEndpoint),
-                    friends, groups, options.copy(wakeWord = wakeWord.trim()), repository.savedHeadersFor(savedEndpoint))
+                    friends, groups, pageOptions, repository.savedHeadersFor(savedEndpoint))
             } else BigFishInput(owner, endpoint, model, key.ifBlank { repository.savedKeyFor(endpoint) },
                 saved?.optString("friends").orEmpty(), saved?.optString("groups").orEmpty(),
-                options,
+                pageOptions,
                 BigFishInput.parseHeaders(customHeaders))
             StudioConfigPreview(input, preferencesOnly, saved == null, repository.changedFields(input))
         }
         if (preview.changes.isEmpty()) {
-            key = ""
+            if (!preferencesOnly) key = ""
             notice = "设置没有改动"
         } else configPreview = preview
     }
@@ -164,6 +170,7 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
             }
         }
         if (verifyModel) ModelRecents(context).remember(input.endpoint, input.model)
+        if (!preview.preferencesOnly) receivedChatReply = false
         key = ""
         pendingConfig = true
         if (deferred) {
@@ -236,7 +243,9 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
                         }
                     }
                 }
-                if (messages[index].text.isBlank()) messages[index] = messages[index].copy(text = "这次没有收到文字回复，请检查模型或插件设置。")
+                if (messages[index].text.isBlank()) {
+                    messages[index] = messages[index].copy(text = "这次没有收到文字回复，请检查模型或插件设置。")
+                } else receivedChatReply = true
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (e: Exception) { error = e.message?.let(io.astrbot.android.core.SecretRedactor::redact)?.take(220) ?: "没有收到回复，请稍后重试" }
             finally { chatting = false; chatJob = null }

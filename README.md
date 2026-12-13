@@ -19,23 +19,21 @@
 
 ---
 
-> [!IMPORTANT]
-> **新手先看：选择手机版还是电脑版？**
->
-> - **这个网站是什么**：这里是「鲸语 WhaleTalk」在 **GitHub** 上的开源代码主页，用来公开源码、版本说明与安装包发布，**不是**直接在线聊天的网页。
-> - **手机版 · Android ARM64 APK（3 步）**：
->   1. 点击这里进入最新版下载页：**[👉 前往 GitHub Releases 最新版下载页](https://github.com/mzbgq29-ui/WhaleTalk-Android/releases/latest)**
->   2. 在页面下方找到 **Assets**（手机端可能需要点一下展开附件列表）
->   3. 直接下载 **`WhaleTalk-Android-x.x.x-arm64-v8a.apk`**（约 1 GB，下载后点击安装即可；若手机浏览器拦截 `.apk`，可下载同名的 `.zip` 解压后安装里面的 `.apk`）
-> - **电脑版 · Windows x64（3 步）**：
->   1. 同一 Releases 页面向下找到 Windows 附件，选择 **`WhaleTalk-Windows-x.x.x-x64-setup.exe`**（安装版）或 **`WhaleTalk-Windows-x.x.x-x64-portable.zip`**（绿色便携版）。
->   2. 安装版按向导安装；便携版请完整解压到可写目录，运行其中的 `WhaleTalk.exe`，不要只从压缩包内启动。
->   3. 首次启动按三步引导配置模型、主人 QQ，再登录独立托管 QQ；便携版数据会落在同级 `data/`。
-> - **不要下错文件**：`source.zip`、`Source code` 和 `SHA256.txt` 是源码或校验资料，不能直接安装；Windows 的 `setup.exe` / `portable.zip` 才是桌面包。
-> - **设备要求**：手机版支持 Android 8.0+ ARM64；电脑版支持 Windows 10/11 x64（需 WebView2）。
+## 下载安装包
+
+**[打开最新版下载页](https://github.com/mzbgq29-ui/WhaleTalk-Android/releases/latest)**，向下找到 **Assets**。如果列表折叠，点 **Assets** 或 **Show all assets** 展开。每台设备只需下载下表中的一个文件。
+
+| 设备 | 找到这个文件结尾 | 下载后怎么做 |
+| --- | --- | --- |
+| [Android 8.0+ ARM64 手机](docs/INSTALL.md) | `arm64-v8a.apk` | 点开安装，预留至少 6 GB 空间 |
+| Android 浏览器拦截了 APK | `arm64-v8a.zip` | 解压后点里面的 APK |
+| [Windows 10/11 x64 电脑](docs/INSTALL-WINDOWS.md) | `x64-setup.exe` | 双击运行安装向导 |
+| Windows 便携版 | `x64-portable.zip` | 完整解压到可写目录，运行 `WhaleTalk.exe` |
+
+仓库首页展示源码。下载页里的 `Source code`、`source.zip` 和 `SHA256.txt` 用于开发或校验，无法安装。暂不支持 iPhone、iPad 和 macOS。
 
 > [!TIP]
-> **鲸语 v1.9.9** 改进首次设置和云端模型页面，直接说明如何配置图片识别，并补充插件市场不可用时的人设与插件替代入口。完整变更见[更新日志](docs/CHANGELOG.md)。
+> **鲸语 v1.9.10** 改进四步初次设置和使用指南，修复云端识图设置的保存问题。查看[更新日志](docs/CHANGELOG.md)。
 
 ## 核心特性
 
@@ -47,28 +45,28 @@
 - **掉线守护与完整备份**：内置退避自动重连（5s / 15s / 60s）、运行状态监控、实时脱敏日志检索、诊断包导出以及加密分享备份导入/导出。
 - **鱼鱼热门发现**：从 B 站热门视频中挑选作品；从抖音公开热榜中挑选话题并打开原站搜索。推荐记录按主人和平台分别保存，当前榜单候选耗尽时不会重复推荐。
 
-## 快速上手
+## 安装后，先试发「你好」
 
-1. **下载安装包**：前往 [GitHub Releases 最新版](https://github.com/mzbgq29-ui/WhaleTalk-Android/releases/latest) 下载 ARM64 APK（或解压 `.zip` 后安装其中的 APK）。
-2. **准备运行环境**：打开「开始设置」并点「准备环境」。运行环境已包含在完整 APK 中，无需另外下载或安装 Linux；首次准备时保持应用在前台，并预留至少 6 GB 空间。
-3. **配置模型与主人 QQ**：在「云端模型」页填写你的主人 QQ 号、API 地址、模型名称与 API Key。
-4. **先试本机对话，再登录机器人小号**：配置应用后先发送「你好」确认模型回复，再在「QQ 登录」页扫码或完成验证，之后用主人 QQ 给机器人小号发私聊。
+1. 在「运行」打开「初次设置」。手机上点「开始设置」，再点「准备环境」，等解压完成。
+2. 打开「云端模型」，填日常使用的**主人 QQ**、服务商的 API 地址、聊天模型名称和 API Key。手机点「查看改动 → 现在应用」，电脑点「预览改动 → 确认保存」。
+3. 回到「初次设置」，按第 3 步打开本机对话，发送「你好」。收到文字回复即可继续聊天。模型请求会使用服务商的 API 额度。
+4. **按需接入 QQ**。在登录画面使用**机器人小号**，登录后用主人 QQ 私聊小号。遇到问题先看[不回复怎么办](docs/TROUBLESHOOTING.md#qq-登录了但机器人不回复)。
 
-Windows 用户请按 [Windows 安装与上手教程](docs/INSTALL-WINDOWS.md) 操作；云编译与本地开发请看 [Windows 源码构建](docs/BUILD-WINDOWS.md)。
+[手机操作说明](docs/INSTALL.md) · [Windows 操作说明](docs/INSTALL-WINDOWS.md) · [图片、表情、人设与插件排障](docs/TROUBLESHOOTING.md)
 
 ## 系统要求
 
 > [!NOTE]
 > - **设备要求**：Android 8.0 及以上、ARM64 (`arm64-v8a`) 手机，**无需 Root**。
 > - **存储空间**：完整 APK 约 1 GB，解压并运行环境建议预留 **至少 6 GB** 可用空间。
-> - **包名与升级**：鲸语使用独立包名 `dev.whaletalk.android`，1.4.0～1.9.8 同签名版本可直接覆盖升级至 1.9.9。若从 1.3.9 或更早的版本迁移，请先在旧版导出备份，再导入新版。
+> - **包名与升级**：鲸语使用独立包名 `dev.whaletalk.android`，1.4.0～1.9.9 同签名版本可直接覆盖升级至 1.9.10。若从 1.3.9 或更早的版本迁移，请先在旧版导出备份，再导入新版。
 > - **Windows 10/11 x64**：需要可写磁盘和 WebView2 Runtime；安装版写入 `%LOCALAPPDATA%\WhaleTalk\`，便携版把数据写入程序同级 `data/`。完整 bundled 运行层还需按发布清单预留空间。
 
 ## 运行组件
 
 | 组件 | 作用说明 | 版本 / 备注 |
 | :--- | :--- | :--- |
-| **Android 壳体** | 原生 Compose 操作台、服务守护、备份与诊断 | WhaleTalk 1.9.9（MIT） |
+| **Android 壳体** | 原生 Compose 操作台、服务守护、备份与诊断 | WhaleTalk 1.9.10（MIT） |
 | **思考引擎** | 对话管理、人设、知识库、插件与模型调度 | AstrBot（本机运行） |
 | **QQ 连接层** | 协议接入、OneBot 消息通道与版本锁定守护 | SnowLuma 2.4.2 · Linux QQ 3.2.35-54395 |
 | **容器运行层** | 免 Root 本机隔离用户态运行环境 | PRoot + Ubuntu ARM64 |
@@ -84,7 +82,7 @@ Windows 用户请按 [Windows 安装与上手教程](docs/INSTALL-WINDOWS.md) �
 | [常见问题与排障](docs/TROUBLESHOOTING.md) | QQ 在线但不回复、模型连接异常、环境准备失败排查 |
 | [更新日志](docs/CHANGELOG.md) | 各版本功能迭代与变更记录 |
 | [源码构建与签名](docs/BUILD.md) | 开发环境配置、内置运行时打包、构建命令与签名验证 |
-| [Windows 安装与上手](docs/INSTALL-WINDOWS.md) | Windows 下载选择、SmartScreen、三步引导、托盘保活与排障 |
+| [Windows 安装与上手](docs/INSTALL-WINDOWS.md) | Windows 下载选择、SmartScreen、四步引导、托盘保活与排障 |
 | [Windows 源码构建](docs/BUILD-WINDOWS.md) | desktop Workspace、本地 Mock 预览、Windows CI/Release 与运行层锁定 |
 | [Rust 迁移验证版](docs/Rust迁移.md) | 自研核心迁移范围、GitHub 云编译与模拟器验证 |
 | [消息通道说明](docs/消息通道.md) | 本机 OneBot IPC 通道发现与重连机制说明 |

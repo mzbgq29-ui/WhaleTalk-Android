@@ -1,3 +1,4 @@
+import { version } from '../../package.json';
 import { array, buildConfig, defaultModel, defaultOptions, evaluateRule, object, validateModel } from './config';
 import { loadLibrary,download } from './files';
 import { mockBotRequest,mockUpload,mockDefaultPersona,mockLegacy,previewSetPrefs,mockStartBot } from './mockBot';
@@ -139,7 +140,7 @@ export async function mockInvoke<K extends keyof CommandMap>(name: K, args: Comm
     case 'system_log_tail': { const request = (args as CommandMap['system_log_tail'][0]).request; result = { ...request, text: (logs[request.service] ?? []).slice(-request.lines).join('\n') }; break; }
     case 'system_storage': result = { root: 'C:\\WhaleTalk\\data', portable: true, runtimeBytes: 1503238554, persistentBytes: 82412216, logBytes: 4194304, backupBytes: 62914560, totalBytes: 1652759634, files: 1628 }; break;
     case 'system_open_path': result = String(a?.path); break;
-    case 'system_update_check': await pause(600); result = { current: '1.9.9', available: false, release: null }; break;
+    case 'system_update_check': await pause(600); result = { current: version, available: false, release: null }; break;
     case 'system_bootstrap_password': result = 'WhaleTalk-Demo-Only-2026'; break;
     case 'diagnostics_export': await pause(400); result = String(a?.destination); break;
     default: { const exhaustive: never = name; throw new Error(`未实现命令 ${exhaustive}`); }

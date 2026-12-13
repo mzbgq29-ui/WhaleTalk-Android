@@ -13,6 +13,11 @@ import org.json.JSONObject
 internal object BigFishConfig {
     const val SOURCE = "bigfish-source"
     const val MODEL = "bigfish-chat"
+    // The model and rules forms share a draft. Only the model form can opt in to sending images.
+    fun optionsForSave(saved: BigFishOptions, draft: BigFishOptions, wakeWord: String, preferencesOnly: Boolean) =
+        if (preferencesOnly) draft.copy(wakeWord = wakeWord.trim(), vision = saved.vision)
+        else saved.copy(vision = draft.vision)
+
     fun astrbot(original: JSONObject, input: BigFishInput, token: String,
                 preferencesOnly: Boolean = false, firstSetup: Boolean = true): JSONObject {
         require(token.matches(Regex("[a-f0-9]{64}")))
@@ -52,7 +57,9 @@ internal object BigFishConfig {
                 extra.remove("enable_thinking")
             }
         }
-        provider.put("modalities", JSONArray().put("text").also { if (options.vision) it.put("image") })
+        if (!preferencesOnly) {
+            provider.put("modalities", JSONArray().put("text").also { if (options.vision) it.put("image") })
+        }
         val bridge = QqPlatform.configuration(document)
         if (bridge == null && firstSetup) {
             upsert(document, "platform", QqPlatform.CURRENT, JSONObject().put("id", QqPlatform.CURRENT).put("type", "aiocqhttp").put("enable", true)
@@ -77,8 +84,10 @@ internal object BigFishConfig {
         providers.put("enable", true)
         if (!providers.has("identifier")) providers.put("identifier", true)
         if (!providers.has("group_name_display")) providers.put("group_name_display", true)
-        providers.put("max_quoted_fallback_images", if (options.vision) 2 else 0)
-        providers.put("image_compress_options", JSONObject().put("max_size", 1024))
+        if (!preferencesOnly) {
+            providers.put("max_quoted_fallback_images", if (options.vision) 2 else 0)
+            providers.put("image_compress_options", JSONObject().put("max_size", 1024))
+        }
         // This mobile edition intentionally has no audio pipeline.
         listOf("provider_stt_settings", "provider_tts_settings").forEach { field ->
             val audio = document.optJSONObject(field) ?: JSONObject().also { document.put(field, it) }

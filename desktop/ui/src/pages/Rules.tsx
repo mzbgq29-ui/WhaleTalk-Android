@@ -3,7 +3,7 @@ import { CheckCircle2, CircleSlash, FlaskConical, Save, ShieldCheck } from 'luci
 import { api } from '../api/bridge';
 import { applyConfigUpdate } from '../api/configApply';
 import { applyRuleFields } from '../api/configUpdates';
-import { buildConfig, defaultOptions, evaluateRule, parseIds, readModel } from '../api/config';
+import { defaultOptions, evaluateRule, parseIds, readModel } from '../api/config';
 import type { ReplyRuleResult, ConfigDocument } from '../api/types';
 import { useApp } from '../state/AppContext';
 import { LiquidPanel } from '../components/glass/LiquidPanel';
@@ -29,7 +29,7 @@ export function Rules() {
   const save = () => run('保存回复规则', async () => {
     parseIds(friends); parseIds(groups); if (!/^[1-9][0-9]{4,19}$/u.test(owner)) throw new Error('请先填写有效的主人 QQ');
     const model = readModel(config.value); if (!model.owner) throw new Error('请先在云端模型页面保存配置');
-    const next = buildConfig(config.value, { ...model, owner, friends, groups, options }, true); next.admins_id = [owner];
+    const next = applyRuleFields(config.value, { owner, friends, groups, options });
     await api.config_preview_onebot({value:next}); setPreview({value:next});
   });
   const description = result === 'ALLOWED' ? group ? '该群在允许名单中，消息满足唤醒条件。' : '这位好友在允许名单中，消息满足回复条件。' : result === 'NOT_ALLOWED' ? group ? '该群不在允许名单中，主人身份不会绕过群允许名单。' : '这位好友不在允许名单中，也不是主人。' : '已在允许名单中，但缺少唤醒词、/ 指令或 @ 机器人。';

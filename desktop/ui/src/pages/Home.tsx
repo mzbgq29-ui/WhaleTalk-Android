@@ -17,7 +17,7 @@ const serviceNames: Record<ServiceId, string> = {
 };
 
 export function Home() {
-  const { runtime: r, config, busy, run, refresh, refreshConfig, navigate, section, pending, setPending, reconnects, persona } = useApp();
+  const { runtime: r, config, busy, run, refresh, refreshConfig, navigate, section, pending, setPending, reconnects, persona, receivedChatReply } = useApp();
   const model = readModel(config.value);
   const modelReady = hasConfiguredChatModel(config.value);
   const running = !!r?.astrbot.running;
@@ -84,7 +84,7 @@ export function Home() {
       label: prepared ? '重新检查' : '准备环境', enabled: !!r, action: prepare },
     { title: '保存云端模型', desc: pending ? '配置已保存，启动或重启思考引擎后生效。' : '填写 API 地址、模型名称、API Key 和日常使用的主人 QQ。', done: modelReady,
       label: modelReady ? '查看模型' : '配置模型', enabled: true, action: () => navigate('settings', 'model') },
-    { title: '试发第一句话', desc: '到本机对话发送「你好」并等鲸语回复。这一步无需登录 QQ。', done: false,
+    { title: '试发第一句话', desc: receivedChatReply ? '已收到本机文字回复。可以继续聊天，也可以接入 QQ。' : '到本机对话发送「你好」并等鲸语回复。这一步无需登录 QQ。', done: receivedChatReply,
       label: astrbotReady && !pending ? '打开本机对话' : '启动本机对话', enabled: prepared && modelReady, action: openChat },
     { title: '接入 QQ（可选）', desc: online ? 'QQ 已在线。请用主人 QQ 给机器人小号发一条私聊。' : '在独立托管窗口登录机器人小号，再用主人 QQ 私聊小号。', done: online,
       label: r?.snowluma.running ? '打开 QQ 登录' : '启动 QQ 服务', enabled: prepared && modelReady, action: openQq },
@@ -132,8 +132,21 @@ export function Home() {
             <div className="item-row"><span className="grow">关闭弹窗</span><kbd>Esc</kbd></div>
           </LiquidPanel>
           <LiquidPanel>
-            <SectionTitle title="文件与数据" />
-            <p className="muted">角色卡支持 PNG / JSON；插件与技能通过 ZIP 导入。知识库处理所选文档和公开网页。手机与电脑之间可在「备份」导入、校验并导出共享备份。</p>
+            <SectionTitle title="让机器人看懂图片" />
+            <p className="muted">选择支持图片输入的聊天模型，开启「云端识图」并确认保存。生效后先用主人 QQ 私聊发送一张普通静态图片。图片会发送给模型服务商，可能额外计费。</p>
+            <div className="form-actions">
+              <LiquidOutlinedButton small onClick={() => navigate('settings', 'model')}>云端模型</LiquidOutlinedButton>
+            </div>
+          </LiquidPanel>
+          <LiquidPanel>
+            <SectionTitle title="换性格或添加功能" />
+            <p className="muted">到角色仓库挑选人设，或导入 PNG、JSON 角色卡。添加功能请前往社区插件市场。如果市场打不开，先确认引擎已启动，再到「已安装插件」从可信的 GitHub 仓库或 ZIP 安装。</p>
+            <div className="form-actions">
+              <LiquidOutlinedButton small onClick={() => navigate('characters', 'tavern')}>酒馆角色仓库</LiquidOutlinedButton>
+              <LiquidOutlinedButton small onClick={() => navigate('extensions', 'market')}>社区插件市场</LiquidOutlinedButton>
+              <LiquidOutlinedButton small onClick={() => navigate('extensions', 'plugins')}>已安装插件</LiquidOutlinedButton>
+              <LiquidOutlinedButton small onClick={() => navigate('backup', 'backup')}>备份与恢复</LiquidOutlinedButton>
+            </div>
           </LiquidPanel>
         </div>
       </div>
@@ -163,6 +176,7 @@ export function Home() {
           </LiquidPanel>
           {[
             ['模型没有回复', '先在本机对话试发一句。若没有回复，核对服务地址、模型名称和密钥额度。', '检查模型', () => navigate('settings', 'model')],
+            ['图片或表情看不懂', '确认已启用云端识图，选择支持视觉的模型。静态图片能识别时，可把动态表情改成截图再试。', '云端模型', () => navigate('settings', 'model')],
             ['QQ 未上线', '唤起独立托管 QQ 完成扫码或安全验证。', 'QQ 登录', () => navigate('settings', 'qq')],
             ['好友或群聊不回复', '用主人 QQ 私聊机器人小号。私聊成功后，再试算群允许名单和唤醒规则。', '规则试算', () => navigate('rules')],
             ['服务或账号异常', '检查脱敏日志；修改过管理密码时，在本机账号重新登录。', '查看日志', () => navigate('logs')],

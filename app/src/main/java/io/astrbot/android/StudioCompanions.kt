@@ -49,8 +49,8 @@ import kotlinx.coroutines.sync.withLock
         StudioSwitch("拟人分段回复", "将较短文字回复按句分段，间隔约 0.4–1.2 秒，自动保护成对引号、括号与标点；不额外调用模型。", options.naturalReplies, enabled) { options = options.copy(naturalReplies = it) }
         StudioSwitch("群聊区分发言人", "群聊中携带每位群成员的昵称与 QQ 号，避免把多人认成同一个人；默认开启。", options.groupMemberIdentity, enabled) { options = options.copy(groupMemberIdentity = it) }
         StudioSwitch("拟人群聊增强", "Chat Plus 只在已允许的群参与；读空气判断复用主模型，会增加 API 用量，默认关闭。", options.groupChat, enabled) { options = options.copy(groupChat = it) }
-        Text("群聊增强需要先在「回应方式」添加群号，并关闭「群聊仅 @ 回应」。空群名单不会被解释成全部群。主动空闲发消息、额外图片接口、语音及独立网页面板均关闭。", style = MaterialTheme.typography.bodySmall)
-        StudioTile("回应方式", "调整群号、唤醒方式与允许名单", { vm.go(StudioPage.ACCESS) })
+        Text("先在「回复规则」添加群号，让「关闭文字唤醒」开关保持关闭，再保存规则。只有允许名单中的群能使用群聊增强。主动空闲发消息、额外图片接口、语音及独立网页面板均关闭。", style = MaterialTheme.typography.bodySmall)
+        StudioTile("回复规则", "调整群号、唤醒方式与允许名单", { vm.go(StudioPage.ACCESS) })
     }
     val running = state.services.getValue(ServiceId.ASTRBOT).desiredRunning
     LiquidButton(onClick = { vm.run("保存陪伴增强设置") {
@@ -60,7 +60,7 @@ import kotlinx.coroutines.sync.withLock
             if (selected.groupChat) {
                 val bot = requireNotNull(DurableFiles.read(File(context.filesDir, "persistent/astrbot/data/cmd_config.json"))) { "请先保存模型和允许的群号" }
                 check(CompanionConfiguration.groupChat(JSONObject(), bot, selected).getBoolean("enable_group_chat")) {
-                    "先在回应方式添加群号，并关闭群聊仅 @ 回应，再启用群聊增强"
+                    "请先在「回复规则」添加群号并允许文字唤醒，保存后再启用群聊增强"
                 }
             }
             repository.saveSettings(selected)

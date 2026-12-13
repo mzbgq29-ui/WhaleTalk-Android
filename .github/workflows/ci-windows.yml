@@ -55,15 +55,31 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: desktop/ui/package-lock.json
+      - name: Check desktop and runtime versions
+        working-directory: tools/build_support
+        run: python -c "import package_windows_release as package; print(package.release_version())"
       - name: Install frontend dependencies
         working-directory: desktop/ui
         run: npm ci
       - name: Check frontend types
         working-directory: desktop/ui
         run: npm run typecheck
+      - name: Check model saves, reply rules and desktop IPC
+        working-directory: desktop/ui
+        run: |
+          node scripts/check-behavior.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check-contract.mjs
       - name: Build frontend
         working-directory: desktop/ui
         run: npm run build
+      - name: Upload desktop browser preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: WhaleTalk-Desktop-UI
+          path: desktop/ui/dist/
+          retention-days: 3
+          if-no-files-found: error
       - name: Check independent Rust lockfile
         working-directory: desktop
         run: cargo metadata --locked --format-version 1 > "${{ runner.temp }}/windows-workspace.json"

@@ -33,7 +33,10 @@ internal class BigFishSetupRepository(private val context: Context) {
     }
 
     fun changedFields(input: BigFishInput): List<String> {
-        val saved = summary() ?: return listOf("主人 QQ", "云端模型", "回复规则")
+        val saved = summary() ?: return buildList {
+            add("主人 QQ"); add("云端模型"); add("回复规则")
+            if (input.options.vision) add("开启云端识图")
+        }
         return buildList {
             if (saved.optString("owner") != input.owner) add("主人 QQ")
             if (saved.optString("endpoint") != input.endpoint) add("API 地址")
@@ -43,7 +46,9 @@ internal class BigFishSetupRepository(private val context: Context) {
             val oldOwner = saved.optString("owner")
             if (BigFishInput.parseIds(saved.optString("friends")).toSet() - oldOwner != input.friends.toSet() - input.owner) add("好友名单")
             if (BigFishInput.parseIds(saved.optString("groups")).toSet() != input.groups.toSet()) add("群名单")
-            if (BigFishConfig.readOptions(saved.optJSONObject("options")) != input.options) add("唤醒与回复设置")
+            val previous = BigFishConfig.readOptions(saved.optJSONObject("options"))
+            if (previous.vision != input.options.vision) add(if (input.options.vision) "开启云端识图" else "关闭云端识图")
+            if (previous.copy(vision = input.options.vision) != input.options) add("唤醒与回复设置")
         }
     }
     fun savedKey(): String {
