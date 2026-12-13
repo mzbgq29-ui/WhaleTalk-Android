@@ -169,6 +169,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: WhaleTalk-Rust-emulator-inputs
@@ -195,7 +196,8 @@ jobs:
             adb shell am instrument -w -r -e class io.astrbot.android.NativeCoreInstrumentedTest,io.astrbot.android.NativeArchiveInstrumentedTest,io.astrbot.android.NativeArchiveScanTest,io.astrbot.android.NativeImageInstrumentedTest,io.astrbot.android.NativeFilesInstrumentedTest,io.astrbot.android.SnowPortableBackupTest,io.astrbot.android.SharedBackupArchiveTest,io.astrbot.android.BackupRecoveryInstrumentedTest dev.whaletalk.android.test/androidx.test.runner.AndroidJUnitRunner | tee reports/native-android-tests.txt
             test -n "$(sed -n '/^OK ([1-9][0-9]* tests*)/p' reports/native-android-tests.txt)"
             ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|shortMsg=' reports/native-android-tests.txt
-      - name: Upload Android JNI execution results
+            bash tools/bigfish/tests/check_android_studio.sh
+      - name: Upload Android JNI and interface results
         if: always()
         uses: actions/upload-artifact@v4
         with:

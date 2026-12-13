@@ -62,7 +62,7 @@ import org.json.JSONObject
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
-    val chatSize = remember(context) { context.getSharedPreferences("bigfish-ui", 0).getInt("chat_size", 16) }
+    val chatSize = remember(context) { context.getSharedPreferences("bigfish-ui", 0).getInt("chat_size", 17) }
     val messageStyle = chatTextStyle(chatSize)
     val readyToEdit = !vm.chatting && !vm.stoppingChat && !vm.switchingChat
     val runtime by RuntimeStore.state.collectAsState()

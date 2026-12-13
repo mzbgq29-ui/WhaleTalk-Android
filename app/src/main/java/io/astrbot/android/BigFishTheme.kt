@@ -27,10 +27,12 @@ internal val LocalBigFishSuccess = staticCompositionLocalOf { Color(0xFF10B981) 
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("bigfish-ui", 0) }
     var selection by remember { mutableStateOf(preferences.getString("theme", "system")) }
+    var largeText by remember { mutableStateOf(preferences.getBoolean("large_text", false)) }
     var reduceMotion by remember { mutableStateOf(preferences.getBoolean("reduce_motion", false)) }
     var dynamicColor by remember { mutableStateOf(preferences.getBoolean("dynamic_color", false)) }
     val listener = remember(preferences) {
         android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "large_text") largeText = preferences.getBoolean(key, false)
             if (key == "reduce_motion") reduceMotion = preferences.getBoolean(key, false)
             if (key == "theme") selection = preferences.getString("theme", "system")
             if (key == "dynamic_color") dynamicColor = preferences.getBoolean("dynamic_color", false)
@@ -93,18 +95,23 @@ internal val LocalBigFishSuccess = staticCompositionLocalOf { Color(0xFF10B981) 
             tertiary = seed.tertiary, onTertiary = seed.onTertiary,
         )
     } else if (dark) whaleDark else whaleLight
-    val typography = MaterialTheme.typography.run {
+    val baseType = MaterialTheme.typography
+    val typography = remember(baseType, largeText) { with(baseType) {
+        val extra = if (largeText) 2 else 0
         copy(
             headlineLarge = headlineLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
             headlineMedium = headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
             titleLarge = titleLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
-            titleMedium = titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp),
-            bodyLarge = bodyLarge.copy(fontSize = 16.sp, lineHeight = 25.sp, letterSpacing = 0.sp),
-            bodyMedium = bodyMedium.copy(lineHeight = 22.sp, letterSpacing = 0.sp),
-            bodySmall = bodySmall.copy(fontSize = 13.sp, lineHeight = 19.sp, letterSpacing = 0.sp),
-            labelLarge = labelLarge.copy(fontWeight = FontWeight.Medium),
+            titleMedium = titleMedium.copy(fontSize = (18 + extra).sp, lineHeight = (26 + extra).sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+            titleSmall = titleSmall.copy(fontSize = (16 + extra).sp, lineHeight = (24 + extra).sp, letterSpacing = 0.sp),
+            bodyLarge = bodyLarge.copy(fontSize = (17 + extra).sp, lineHeight = (26 + extra).sp, letterSpacing = 0.sp),
+            bodyMedium = bodyMedium.copy(fontSize = (16 + extra).sp, lineHeight = (24 + extra).sp, letterSpacing = 0.sp),
+            bodySmall = bodySmall.copy(fontSize = (15 + extra).sp, lineHeight = (23 + extra).sp, letterSpacing = 0.sp),
+            labelLarge = labelLarge.copy(fontSize = (16 + extra).sp, lineHeight = (23 + extra).sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+            labelMedium = labelMedium.copy(fontSize = (15 + extra).sp, lineHeight = (22 + extra).sp, letterSpacing = 0.sp),
+            labelSmall = labelSmall.copy(fontSize = (14 + extra).sp, lineHeight = (20 + extra).sp, letterSpacing = 0.sp),
         )
-    }
+    } }
     MaterialTheme(
         colorScheme = colors,
         typography = typography,

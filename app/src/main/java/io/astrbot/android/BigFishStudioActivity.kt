@@ -73,7 +73,17 @@ open class BigFishStudioActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); firstCreation = savedInstanceState == null; enableEdgeToEdge()
-        setContent { BigFishTheme { StudioApp(model, ::command) { if (isTaskRoot) moveTaskToBack(true) else finish() } } }
+        setContent {
+            BigFishTheme {
+                val exit = { if (isTaskRoot) moveTaskToBack(true) else finish(); Unit }
+                StudioFirstVisit(model, exit, openSetup = {
+                    firstCreation = false
+                    model.go(StudioPage.SETUP)
+                }) {
+                    StudioApp(model, ::command, exit)
+                }
+            }
+        }
     }
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable private fun StudioApp(vm: StudioModel, command: (String, ServiceId?) -> Unit, exit: () -> Unit) {
@@ -88,6 +98,7 @@ open class BigFishStudioActivity : ComponentActivity() {
         BackHandler { if (!vm.back()) { if (!root && vm.page != StudioPage.SETUP) vm.go(StudioPage.HOME, true) else exit() } }
         LaunchedEffect(vm.loaded) {
             if (vm.loaded && firstCreation) {
+                firstCreation = false
                 val requested = intent.getStringExtra("studioPage")
                 val old = intent.getStringExtra("openSettingsRoute")
                 val route = StudioPage.entries.firstOrNull { it.name == requested } ?: when {
@@ -157,7 +168,8 @@ open class BigFishStudioActivity : ComponentActivity() {
             )
         }
         val dockVisible = root && !keyboard
-        val dockInset = if (dockVisible) 92.dp else 0.dp
+        val dockInset = if (dockVisible) studioDockHeight() + 28.dp else 0.dp
+        val directoryState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         val qq = state.services.getValue(ServiceId.SNOWLUMA)
         val bot = state.services.getValue(ServiceId.ASTRBOT)
         val headerOnline = qq.qq == QqState.ONLINE && qq.oneBot == OneBotState.CONNECTED && qq.ready && bot.ready
@@ -285,6 +297,19 @@ open class BigFishStudioActivity : ComponentActivity() {
                     if (vm.page == StudioPage.CHAT) StudioChat(vm, dockInset)
                     else if (vm.page == StudioPage.FISH_LETTERS) StudioFishLetters(dockInset)
                     else if (vm.page == StudioPage.PERSONA_LIBRARY) StudioPersonaLibrary(vm, dockInset)
+                    else if (vm.page == StudioPage.ME || vm.page == StudioPage.TOOLS) {
+                        directoryState.SaveableStateProvider(vm.page.name) {
+                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp).padding(top = 4.dp, bottom = dockInset + 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    StudioDirectory(vm)
+                                }
+                            }
+                        }
+                    }
                     else key(vm.page) {
                         Column(
                             Modifier
@@ -304,8 +329,6 @@ open class BigFishStudioActivity : ComponentActivity() {
                                 StudioPage.PLUGIN_MARKET -> StudioPluginMarket(vm)
                                 StudioPage.QQ -> StudioQQ(vm, state, command)
                                 StudioPage.ACCESS -> StudioAccess(vm, state)
-                                StudioPage.TOOLS -> StudioTools(vm)
-                                StudioPage.ME -> StudioMe(vm)
                                 StudioPage.SERVICES -> StudioServices(vm, state, command)
                                 StudioPage.PERSONAS, StudioPage.HISTORY, StudioPage.SESSIONS, StudioPage.PLUGINS,
                                 StudioPage.KNOWLEDGE, StudioPage.SCHEDULE, StudioPage.STATS -> StudioCollection(vm, state)
@@ -735,64 +758,6 @@ open class BigFishStudioActivity : ComponentActivity() {
         }
         Text("离开登录画面会断开画面连接，保持机器人消息服务在线。", style = MaterialTheme.typography.bodySmall)
     }
-}
-
-private fun studioPageIcon(page: StudioPage): Int = when (page) {
-    StudioPage.MODEL, StudioPage.PROVIDERS -> R.drawable.ic_ai
-    StudioPage.ACCESS, StudioPage.PERSONAS, StudioPage.PERSONA_LIBRARY, StudioPage.COMPANIONS -> R.drawable.ic_persona
-    StudioPage.HISTORY, StudioPage.SESSIONS, StudioPage.QQ -> R.drawable.ic_bot
-    StudioPage.STATS, StudioPage.LOGS, StudioPage.DIAGNOSTICS -> R.drawable.ic_logs
-    StudioPage.PLUGINS, StudioPage.PLUGIN_MARKET, StudioPage.CAPABILITIES, StudioPage.EXTENSIONS -> R.drawable.ic_link
-    StudioPage.KNOWLEDGE, StudioPage.GUIDE, StudioPage.LICENSES, StudioPage.FISH_LETTERS -> R.drawable.ic_document
-    StudioPage.SCHEDULE -> R.drawable.ic_update
-    StudioPage.BACKUP -> R.drawable.ic_backup
-    StudioPage.STORAGE, StudioPage.SERVICES, StudioPage.ENGINE, StudioPage.APPEARANCE -> R.drawable.ic_settings
-    StudioPage.TERMINAL -> R.drawable.ic_terminal
-    StudioPage.BACKGROUND -> R.drawable.ic_battery
-    StudioPage.ACCOUNT -> R.drawable.ic_info
-    StudioPage.ABOUT -> R.drawable.ic_info
-    else -> R.drawable.ic_more
-}
-
-@Composable private fun StudioTools(vm: StudioModel) {
-    var query by rememberSaveable { mutableStateOf("") }
-    StudioField(query, { query = it }, "搜索工具", clearable = true)
-    val groups = listOf(
-        "角色与记忆" to listOf(StudioPage.PERSONA_LIBRARY, StudioPage.PERSONAS, StudioPage.COMPANIONS, StudioPage.KNOWLEDGE),
-        "模型与会话" to listOf(StudioPage.MODEL, StudioPage.PROVIDERS, StudioPage.SESSIONS, StudioPage.HISTORY, StudioPage.STATS),
-        "QQ 与回复" to listOf(StudioPage.QQ, StudioPage.ACCESS, StudioPage.DIAGNOSTICS),
-        "插件与自动化" to listOf(StudioPage.PLUGINS, StudioPage.CAPABILITIES, StudioPage.SCHEDULE),
-        "数据与备份" to listOf(StudioPage.BACKUP, StudioPage.STORAGE),
-        "高级管理" to listOf(StudioPage.SERVICES, StudioPage.LOGS, StudioPage.ENGINE, StudioPage.TERMINAL, StudioPage.EXTENSIONS),
-    )
-    var found = false
-    for ((title, pages) in groups) {
-        val visible = pages.filter { (title + it.title + it.section).contains(query.trim(), true) }
-        if (visible.isNotEmpty()) {
-            found = true
-            StudioPageGroup(vm, title, visible)
-        }
-    }
-    if (!found) StudioEmpty("没有匹配的工具", "试试搜索「模型」「角色」或「备份」。")
-}
-
-@Composable private fun StudioPageGroup(vm: StudioModel, title: String, pages: List<StudioPage>) {
-    StudioSectionHeader(title)
-    StudioCard {
-        Column {
-            pages.forEachIndexed { index, page ->
-                if (index > 0) StudioInsetDivider(46.dp)
-                StudioTile(page.title, page.section, { vm.go(page) }, iconRes = studioPageIcon(page))
-            }
-        }
-    }
-}
-
-@Composable private fun StudioMe(vm: StudioModel) {
-    StudioPageGroup(vm, "外观与运行", listOf(StudioPage.APPEARANCE, StudioPage.BACKGROUND))
-    StudioPageGroup(vm, "账号与数据", listOf(StudioPage.ACCOUNT, StudioPage.BACKUP, StudioPage.STORAGE))
-    StudioPageGroup(vm, "帮助与反馈", listOf(StudioPage.DIAGNOSTICS, StudioPage.GUIDE))
-    StudioPageGroup(vm, "关于", listOf(StudioPage.ABOUT, StudioPage.LICENSES))
 }
 
 @Composable private fun StudioServices(vm: StudioModel, state: ManagerState, command: (String, ServiceId?) -> Unit) {

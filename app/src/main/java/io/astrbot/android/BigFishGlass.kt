@@ -48,7 +48,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -151,6 +150,10 @@ internal val LocalBigFishCompact = staticCompositionLocalOf { false }
     )
 }
 
+@Composable internal fun studioDockHeight() = with(LocalDensity.current) {
+    48.dp + MaterialTheme.typography.labelSmall.lineHeight.toDp()
+}
+
 /**
  * Floating iOS 26-inspired Liquid Glass navigation dock with spring-driven sliding lens
  * and horizontal touch-scrub gesture support.
@@ -218,7 +221,7 @@ internal val LocalBigFishCompact = staticCompositionLocalOf { false }
             modifier = Modifier
                 .widthIn(max = 440.dp)
                 .fillMaxWidth()
-                .height(64.dp)
+                .height(studioDockHeight())
                 .shadow(
                     elevation = 3.dp,
                     clip = false,
@@ -348,8 +351,7 @@ internal val LocalBigFishCompact = staticCompositionLocalOf { false }
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = label(item),
-                                fontSize = 11.sp,
-                                lineHeight = 13.sp,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (hoverFocus) FontWeight.SemiBold else FontWeight.Medium,
                                 color = itemTint,
                                 maxLines = 1,

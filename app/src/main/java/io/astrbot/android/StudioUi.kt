@@ -16,6 +16,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -138,7 +143,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 @Composable internal fun StudioSectionHeader(title: String, modifier: Modifier = Modifier) {
     Text(
         text = title,
-        modifier = modifier.padding(start = 6.dp, top = 2.dp, bottom = 2.dp),
+        modifier = modifier.semantics { heading() }.padding(start = 6.dp, top = 2.dp),
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -216,7 +221,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 54.dp)
             .padding(vertical = 9.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -235,7 +240,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
                 Icon(
                     painter = painterResource(iconRes),
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(21.dp),
                     tint = colors.primary,
                 )
             }
@@ -247,7 +252,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = if (LocalBigFishCompact.current) 4 else 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -272,6 +277,33 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
     }
 }
 
+@Composable internal fun StudioDisclosure(
+    title: String,
+    expandedInitially: Boolean = false,
+    summary: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var expanded by rememberSaveable { mutableStateOf(expandedInitially) }
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+                .clickable(role = Role.Button, onClickLabel = if (expanded) "收起" else "展开") { expanded = !expanded }
+                .heightIn(min = 52.dp).padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                if (!expanded && !summary.isNullOrBlank()) Text(summary, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(19.dp).rotate(if (expanded) 270f else 90f), tint = colors.onSurfaceVariant)
+        }
+        if (expanded) Column(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    }
+}
+
 @Composable internal fun StudioField(
     value: String,
     onChange: (String) -> Unit,
@@ -282,6 +314,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
     enabled: Boolean = true,
     hint: String? = null,
     clearable: Boolean = false,
+    minimumLines: Int = if (multiline) 4 else 1,
     onDone: (() -> Unit)? = null,
 ) {
     var reveal by remember { mutableStateOf(false) }
@@ -298,7 +331,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
         modifier = Modifier.fillMaxWidth(),
         label = { Text(label) },
         enabled = enabled,
-        minLines = if (multiline) 4 else 1,
+        minLines = minimumLines,
         maxLines = if (multiline) 12 else 1,
         singleLine = !multiline,
         supportingText = if (hint == null) null else ({ Text(hint) }),
@@ -360,8 +393,16 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
                 Box(Modifier.size(6.dp).background(dotColor, CircleShape))
             }
         }
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Text(text, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (LocalBigFishCompact.current || label.length + text.length > 20) {
+            Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                Text(label, style = MaterialTheme.typography.bodyMedium)
+                Text(text, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(text, Modifier.weight(1.3f), textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

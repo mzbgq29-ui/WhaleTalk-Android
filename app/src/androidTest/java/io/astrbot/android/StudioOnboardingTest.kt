@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 mzbgq
+package io.astrbot.android
+
+import android.graphics.Bitmap
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+
+/** CI starts each scenario on a fresh disposable emulator installation. */
+class StudioOnboardingTest {
+    @get:Rule val rule = createAndroidComposeRule<BigFishStudioActivity>()
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private val prefs get() = instrumentation.targetContext.getSharedPreferences("bigfish-ui", 0)
+    private fun visible(text: String) {
+        rule.waitUntil(15_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+    private fun press(text: String) {
+        visible(text)
+        rule.onNodeWithText(text).assertIsEnabled().performClick()
+    }
+    private fun back() = rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+    private fun screen(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("capture") != "true") return
+        rule.waitForIdle()
+        instrumentation.waitForIdleSync()
+        val folder = File(instrumentation.targetContext.filesDir, "ui-preview").apply { mkdirs() }
+        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try {
+            File(folder, "$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally { bitmap.recycle() }
+    }
+    @Test fun firstVisitResumesThenUnlocksAndReplayIsOptional() {
+        visible("欢迎来到鲸语")
+        rule.onNodeWithText("运行").assertDoesNotExist()
+        rule.onNodeWithText("跳过").assertDoesNotExist()
+        screen("01-welcome")
+        press("下一步")
+        visible("连接你的模型")
+        assertEquals(1, prefs.getInt("guide_step", -1))
+        rule.activityRule.scenario.recreate()
+        visible("连接你的模型")
+        screen("02-model")
+        back()
+        visible("欢迎来到鲸语")
+        press("下一步")
+        visible("连接你的模型")
+        press("下一步")
+        visible("试着打个招呼")
+        rule.onNodeWithText("下一步").assertDoesNotExist()
+        press("试发「你好」")
+        visible("你好呀！今天有什么想分享的？")
+        screen("03-demo")
+        press("下一步")
+        visible("想在 QQ 上聊？")
+        assertFalse(prefs.getBoolean("guide_finished", false))
+        screen("04-qq")
+        press("开始设置")
+        visible("初次设置")
+        assertTrue(prefs.getBoolean("guide_finished", false))
+        assertFalse(prefs.contains("guide_step"))
+        screen("05-setup")
+        back()
+        visible("运行")
+        screen("06-home")
+        press("设置")
+        visible("搜索设置和工具")
+        rule.onNodeWithText("终端").assertDoesNotExist()
+        screen("07-settings")
+        rule.onNodeWithText("高级管理").performScrollTo().performClick()
+        visible("终端")
+        rule.onNodeWithText("终端").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("高级管理").performScrollTo().performClick()
+        rule.onNodeWithText("重看新手引导").performScrollTo().performClick()
+        visible("结束重看")
+        press("下一步")
+        visible("连接你的模型")
+        press("结束重看")
+        visible("搜索设置和工具")
+        assertTrue(prefs.getBoolean("guide_finished", false))
+        assertFalse(prefs.contains("guide_step"))
+        rule.onNode(hasSetTextAction()).performScrollTo().performTextInput("掉线")
+        visible("后台运行")
+        press("后台运行")
+        visible("掉线通知")
+        screen("08-background")
+        back()
+        visible("搜索设置和工具")
+        rule.onNode(hasSetTextAction()).assertTextContains("掉线").performTextReplacement("字号")
+        visible("外观与字号")
+        press("外观与字号")
+        visible("放大界面文字")
+        press("放大界面文字")
+        assertTrue(prefs.getBoolean("large_text", false))
+        screen("09-appearance")
+        back()
+        visible("搜索设置和工具")
+        press("清除")
+        visible("高级管理")
+        screen("10-large-settings")
+        press("工具")
+        visible("人设仓库")
+        screen("11-tools")
+        rule.onNode(hasSetTextAction()).performTextInput("密钥")
+        press("云端模型")
+        visible("模型 API 填写教程")
+        screen("12-model-form")
+        rule.activityRule.scenario.recreate()
+        visible("模型 API 填写教程")
+        rule.onNodeWithText("鲸语  ·  新手引导").assertDoesNotExist()
+    }
+}

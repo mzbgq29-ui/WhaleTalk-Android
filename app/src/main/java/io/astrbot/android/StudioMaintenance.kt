@@ -298,57 +298,74 @@ import java.util.zip.ZipInputStream
     }
     fun open(intent: Intent) { runCatching { context.startActivity(intent) }.onFailure { vm.error = "系统没有提供此设置入口，请在应用信息中手动设置" } }
     val colorOs = listOf(android.os.Build.MANUFACTURER, android.os.Build.BRAND).any { it.contains("oneplus", true) || it.contains("oppo", true) || it.contains("realme", true) }
-    StudioCard("让陪伴持续") {
+    StudioCard("保持在线") {
+        val reconnect = remember { AutoReconnectSettings(context) }
+        var autoReconnect by remember { mutableStateOf(reconnect.enabled()) }
+        StudioSwitch("掉线后自动重连", "优先修复消息通道。手动停止的服务会保持关闭。", autoReconnect, !vm.busy) { value ->
+            runCatching { reconnect.setEnabled(value); autoReconnect = value }
+                .onFailure { vm.error = "自动重连设置未能保存，请重试" }
+        }
+        StudioInsetDivider()
+        val alerts = remember(context) { ConnectionAlerts(context) }
+        var disconnectAlerts by remember { mutableStateOf(alerts.enabled()) }
+        StudioSwitch("掉线通知", "QQ 或消息通道断开、恢复时提醒我。", disconnectAlerts, !vm.busy) { value ->
+            runCatching { alerts.setEnabled(value); disconnectAlerts = value }
+                .onFailure { vm.error = "掉线通知设置未能保存，请重试" }
+        }
+        StudioInsetDivider()
+        StudioSwitch("开机后恢复服务", "解锁后恢复先前运行的服务，终端命令除外。", recovery) { value ->
+            if (BackgroundRecovery.setEnabled(context, value)) recovery = value else vm.error = "设置未能保存，请重试"
+        }
+    }
+    StudioCard("系统权限") {
         StudioStatus("电池优化", if (exempt) "已豁免" else "尚未豁免", exempt)
-        LiquidOutlinedButton(onClick = { open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))) }, Modifier.fillMaxWidth()) { Text("申请电池优化豁免") }
+        if (!exempt) LiquidOutlinedButton(onClick = { open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))) }, Modifier.fillMaxWidth()) { Text("申请电池优化豁免") }
         LiquidOutlinedButton(onClick = { open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }, Modifier.fillMaxWidth()) { Text("应用信息与后台权限") }
         LiquidOutlinedButton(onClick = { open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }, Modifier.fillMaxWidth()) { Text("运行通知设置") }
         if (colorOs) Text("ColorOS 还需要在「应用启动管理」中允许鲸语自启动和关联启动，并在最近任务中锁定应用，否则后台仍可能被系统结束。", style = MaterialTheme.typography.bodySmall)
         else Text("部分手机还需要在系统中允许自启动，并在最近任务中锁定应用。强行停止应用后，需要你手动再打开。", style = MaterialTheme.typography.bodySmall)
     }
-    StudioCard("掉线自动重连") {
-        val reconnect = remember { AutoReconnectSettings(context) }
-        var autoReconnect by remember { mutableStateOf(reconnect.enabled()) }
-        StudioSwitch("QQ 或消息通道掉线后自动重连", "默认开启。若 QQ 仍在线而仅消息通道断开，会优先重启桥接或引擎而不中断 QQ 登录；仅在进程退出或 QQ 离线时按 15 秒、30 秒、60 秒退避重试。手动暂停服务时不会再拉起。", autoReconnect, !vm.busy) { value ->
-            runCatching { reconnect.setEnabled(value); autoReconnect = value }
-                .onFailure { vm.error = "自动重连设置未能保存，请重试" }
-        }
-    }
-    StudioCard("重启后恢复") {
-        StudioSwitch("恢复先前运行的服务", "手机重启并解锁后尝试恢复；不会自动执行终端命令", recovery) { value ->
-            if (BackgroundRecovery.setEnabled(context, value)) recovery = value else vm.error = "设置未能保存，请重试"
-        }
-    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun StudioAppearance() {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("bigfish-ui", 0) }
     var theme by remember { mutableStateOf(preferences.getString("theme", "system")) }
     var dynamicColor by remember { mutableStateOf(preferences.getBoolean("dynamic_color", false)) }
     var reduced by remember { mutableStateOf(preferences.getBoolean("reduce_motion", false)) }
-    StudioCard("主题") {
-        listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色").forEach { (id, label) ->
-            LiquidChoice(theme == id, { theme = id; preferences.edit().putString("theme", id).apply() }, { Text(label) }, Modifier.fillMaxWidth())
+    var large by remember { mutableStateOf(preferences.getBoolean("large_text", false)) }
+    var chatSize by remember { mutableIntStateOf(preferences.getInt("chat_size", 17)) }
+    StudioCard("文字大小") {
+        StudioSwitch("放大界面文字", "菜单、说明和按钮随系统字号一起放大。", large) { value ->
+            large = value
+            preferences.edit().putBoolean("large_text", value).apply()
         }
-        if (android.os.Build.VERSION.SDK_INT >= 31) StudioSwitch("跟随壁纸颜色", "用于页面背景和表面。", dynamicColor) { value ->
-            dynamicColor = value; preferences.edit().putBoolean("dynamic_color", value).apply()
-        }
-    }
-    var chatSize by remember { mutableIntStateOf(preferences.getInt("chat_size", 16)) }
-    StudioCard("聊天字号", "文字会同时跟随系统字号缩放。") {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(14 to "紧凑", 16 to "标准", 18 to "大字").forEach { (size, label) ->
-                LiquidChoice(chatSize == size, {
+        StudioInsetDivider()
+        Text("聊天字号", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(14 to "紧凑", 17 to "标准", 20 to "大字").forEach { (size, label) ->
+                LiquidChoice(chatSize == size || (chatSize == 16 && size == 17) || (chatSize == 18 && size == 20), {
                     chatSize = size
                     preferences.edit().putInt("chat_size", size).apply()
                 }, { Text(label) })
             }
         }
-        Text("海风刚好，今天想聊些什么？", style = chatTextStyle(chatSize))
+        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.medium) {
+            Text("海风刚好，今天想聊些什么？", Modifier.padding(14.dp), style = chatTextStyle(chatSize))
+        }
     }
-    StudioCard("动效") {
-        StudioSwitch("减少动态效果", "关闭底栏回弹、底栏过渡和海面动效。", reduced) { value ->
+    StudioCard("主题") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色").forEach { (id, label) ->
+                LiquidChoice(theme == id, { theme = id; preferences.edit().putString("theme", id).apply() }, { Text(label) })
+            }
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 31) StudioSwitch("背景跟随壁纸颜色", "", dynamicColor) { value ->
+            dynamicColor = value
+            preferences.edit().putBoolean("dynamic_color", value).apply()
+        }
+        StudioSwitch("减少动态效果", "关闭底栏过渡、回弹和海面动效。", reduced) { value ->
             reduced = value
             preferences.edit().putBoolean("reduce_motion", value).apply()
         }
@@ -615,4 +632,3 @@ import java.util.zip.ZipInputStream
         }
     }
 }
-
