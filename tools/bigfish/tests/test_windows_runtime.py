@@ -115,7 +115,7 @@ class LaunchTests(unittest.TestCase):
     def test_shared_helpers_loaded_from_exact_repository_files(self):
         with mock.patch.dict(sys.modules):
             modules = launch.load_shared_modules(self.patches)
-            self.assertEqual(set(modules), {"log_limits", "managed_restart", "whaletalk_runtime_patches"})
+            self.assertEqual(set(modules), {"log_limits", "managed_restart", "whaletalk_chat", "whaletalk_runtime_patches"})
             self.assertTrue(all(callable(module.install) for module in modules.values()))
             for name, module in modules.items():
                 self.assertEqual(Path(module.__file__).resolve(), self.patches / f"{name}.py")
@@ -129,7 +129,7 @@ class LaunchTests(unittest.TestCase):
             self.assertIsNot(modules["managed_restart"], shadow)
 
     def test_failed_shared_import_restores_previous_module(self):
-        for name in ("log_limits", "managed_restart", "whaletalk_runtime_patches"):
+        for name in ("log_limits", "managed_restart", "whaletalk_chat", "whaletalk_runtime_patches"):
             (self.root / f"{name}.py").write_text("raise RuntimeError('broken')", encoding="utf-8")
         original = types.ModuleType("log_limits")
         original.__file__ = str(self.root / "previous.py")

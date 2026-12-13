@@ -40,6 +40,7 @@ SHARED_ASSETS = {
     "shared/whale_girl.png": "app/src/main/res/drawable-nodpi/whale_girl.png",
     "manager/launch_astrbot_win.py": "desktop/runtime/launch_astrbot_win.py",
     "manager/patches/whaletalk_runtime_patches.py": "app/src/main/assets/runtime/whaletalk_runtime_patches.py",
+    "manager/patches/whaletalk_chat.py": "app/src/main/assets/runtime/whaletalk_chat.py",
     "manager/patches/log_limits.py": "app/src/main/assets/runtime/log_limits.py",
     "manager/patches/managed_restart.py": "app/src/main/assets/runtime/managed_restart.py",
 }

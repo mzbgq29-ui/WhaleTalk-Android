@@ -6,6 +6,40 @@ on:
 permissions:
   contents: read
 jobs:
+  chat-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Check local commands, receipts and isolation
+        run: |
+          set -o pipefail
+          python -B tools/bigfish/tests/test_whaletalk_chat.py -v 2>&1 | tee "$RUNNER_TEMP/chat-unit.log" || {
+            tail -25 "$RUNNER_TEMP/chat-unit.log" | sed 's/^/::error title=Chat checks::/'
+            exit 1
+          }
+      - name: Fetch and verify the pinned engine
+        run: |
+          set -euo pipefail
+          src=runtime/projects.lock.json
+          curl -fsSL --retry 3 "$(jq -r .astrbot.source.url "$src")" -o "$RUNNER_TEMP/engine.tgz"
+          echo "$(jq -r .astrbot.source.sha256 "$src")  $RUNNER_TEMP/engine.tgz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/engine"
+          tar xzf "$RUNNER_TEMP/engine.tgz" --strip-components=1 -C "$RUNNER_TEMP/engine"
+          python -m pip install --prefer-binary -r "$RUNNER_TEMP/engine/requirements.txt" 2>&1 | tee "$RUNNER_TEMP/engine-pip.log" || {
+            tail -10 "$RUNNER_TEMP/engine-pip.log" | cut -c1-400 | sed 's/^/::error title=Engine dependencies::/'
+            exit 1
+          }
+      - name: Check pinned WebChat, QQ and model boundaries without network calls
+        run: |
+          set -o pipefail
+          python -B tools/bigfish/tests/check_chat_engine.py "$RUNNER_TEMP/engine" 2>&1 | tee "$RUNNER_TEMP/engine.log" || {
+            tail -28 "$RUNNER_TEMP/engine.log" | cut -c1-400 | sed 's/^/::error title=Engine checks::/'
+            exit 1
+          }
   source:
     runs-on: ubuntu-latest
     timeout-minutes: 60

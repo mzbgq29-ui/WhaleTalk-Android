@@ -50,7 +50,7 @@ class RuntimePaths:
             raise ValueError("ASTRBOT_MANAGER_OBSERVATION_NONCE is required")
         if not (values["astrbot"] / "main.py").is_file():
             raise FileNotFoundError("AstrBot main.py is missing")
-        for name in ("log_limits", "managed_restart", "whaletalk_runtime_patches"):
+        for name in ("log_limits", "managed_restart", "whaletalk_chat", "whaletalk_runtime_patches"):
             if not (values["patches"] / f"{name}.py").is_file():
                 raise FileNotFoundError(f"Shared runtime module is missing: {name}")
         values["manager"].mkdir(parents=True, exist_ok=True)
@@ -170,7 +170,7 @@ class StartupRecord:
 def load_shared_modules(directory):
     """Load exactly the selected shared files, never a same-named ambient module."""
     modules = {}
-    for name in ("log_limits", "managed_restart", "whaletalk_runtime_patches"):
+    for name in ("log_limits", "managed_restart", "whaletalk_chat", "whaletalk_runtime_patches"):
         source = (Path(directory) / f"{name}.py").resolve(strict=True)
         existing = sys.modules.get(name)
         if existing is not None and Path(getattr(existing, "__file__", "")).resolve() == source:

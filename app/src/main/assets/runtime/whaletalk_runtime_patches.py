@@ -750,4 +750,8 @@ def install(astrbot_version: str) -> dict[str, str]:
             status[key] = fn()
         except Exception:
             status[key] = "error"
+    if astrbot_version == "4.29.3":
+        # Never let a private management command fall through to the LLM on install failure.
+        from whaletalk_chat import install as install_chat
+        status["chatGuard"] = install_chat(astrbot_version)
     return status
