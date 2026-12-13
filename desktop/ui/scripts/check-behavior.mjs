@@ -7,6 +7,17 @@ const base=new URL('../src/',import.meta.url);
 function module(path,dependencies={},globals={}){const code=ts.transpileModule(fs.readFileSync(new URL(path,base),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;const exports={};vm.runInNewContext(code,{exports,require:name=>{assert(name in dependencies,`Missing dependency ${name}`);return dependencies[name];},crypto:webcrypto,URL,URLSearchParams,structuredClone,...globals});return exports;}
 const config=module('api/config.ts'),updates=module('api/configUpdates.ts',{'./config':config});
 const input={...config.defaultModel,owner:'100001',key:'synthetic-test-key',friends:'100002',groups:'123456789'};
+const samples=fs.readFileSync(new URL('../../../core/src/test/resources/reply-rules.txt',import.meta.url),'utf8').trimEnd().split(/\r?\n/).slice(1);
+assert(samples.length);
+for(const row of samples){
+  const [recipient,group,mentions,needsWake,mentionOnly,message,expected]=row.split('\t');
+  const options={...input.options,friendNeedsWake:needsWake==='1',groupMentionOnly:mentionOnly==='1'};
+  const request={...input,groups:'200001',recipient,group:group==='1',mentionsBot:mentions==='1',options,message};
+  assert.equal(config.evaluateRule(request),expected,row);
+  const applied=config.buildConfig({},request);
+  assert.deepEqual(Array.from(applied.wake_prefix),options.groupMentionOnly?['/']:['鲸语','/']);
+  assert.equal(applied.platform_settings.friend_message_needs_wake_prefix,options.friendNeedsWake);
+}
 const original=config.buildConfig({},input);original.kb_names=['book'];original.agent_runner.config.persona={persona_id:'real-live-persona'};original.agent_runner.config.misc.extra='retained';original.extra={keep:true};
 const changed=updates.applyModelFields(original,{...input,model:'new-model'});
 assert.equal(changed.provider.find(x=>x.id==='bigfish-chat').model,'new-model');

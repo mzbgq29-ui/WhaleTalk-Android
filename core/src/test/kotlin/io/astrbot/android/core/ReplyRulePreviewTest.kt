@@ -9,6 +9,18 @@ class ReplyRulePreviewTest {
                          options: BigFishOptions = BigFishOptions()) =
         ReplyRulePreview.evaluate("100001", "100002", "200001", options, id, group, mentions, message)
 
+    @Test fun sharedRuntimeExamples() {
+        val rules = requireNotNull(javaClass.getResourceAsStream("/reply-rules.txt"))
+        val cases = rules.bufferedReader().use { it.readLines() }.drop(1)
+        require(cases.isNotEmpty())
+        for (line in cases) {
+            val row = line.split('\t')
+            require(row.size == 7)
+            val options = BigFishOptions(friendNeedsWake = row[3] == "1", groupMentionOnly = row[4] == "1")
+            assertEquals(line, row[6], evaluate(row[0], row[1] == "1", row[5], row[2] == "1", options).name)
+        }
+    }
+
     @Test fun anUnknownGroupCannotWakeTheBot() {
         assertEquals(NOT_ALLOWED, evaluate("200005", group = true, mentions = true))
         assertEquals(NOT_AWAKENED, evaluate("200001", group = true, message = "你好"))

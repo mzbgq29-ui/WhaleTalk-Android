@@ -240,7 +240,11 @@ def event_key(event):
     bot, sender = str(event.get_self_id()), str(event.get_sender_id())
     if not re.fullmatch(r"-?[1-9][0-9]{0,20}", mid) or not bot.isdigit() or not sender.isdigit():
         return None
-    return digest(event.get_platform_id(), bot, event.unified_msg_origin, sender, mid)
+    origin = event.unified_msg_origin
+    if raw.get("message_type") == "group" and event.get_group_id():
+        # Changing member isolation must not let a replay of the same QQ event through.
+        origin = f"{event.get_platform_id()}:GroupMessage:{event.get_group_id()}"
+    return digest(event.get_platform_id(), bot, origin, sender, mid)
 
 
 def allowed(event, cfg):
@@ -353,6 +357,7 @@ class Turn:
         self.unknown = self.model_reply = False
         self.status = "received"
         self.provider = self.scope = self.profile = None
+        self.router = self.group_origin = None
         self.lock = asyncio.Lock()
 
     def stage(self, status):
@@ -438,11 +443,36 @@ def install_streams(chat, queue_mgr):
     queue_mgr.put_back_queue = put
 
 
+def install_group_router(router):
+    lookup = router.get_conf_id_for_umop
+
+    @functools.wraps(lookup)
+    def scoped(self, umo):
+        selected = lookup(self, umo)
+        turn = CURRENT.get()
+        if not turn or turn.router is not self or umo != turn.event.unified_msg_origin:
+            return selected
+        # EventBus selects the scheduler *before* splitting a group by sender.
+        # Keep the per-member history while reading the original group profile.
+        group = lookup(self, turn.group_origin) or "default"
+        if group != turn.profile or (selected and selected != group):
+            raise ValueError("conflicting group profiles")
+        return group
+
+    router.get_conf_id_for_umop = scoped
+
+
+async def session_enabled(check, turn):
+    return await check(turn.event.unified_msg_origin) and (
+        not turn.group_origin or await check(turn.group_origin))
+
+
 async def resolve_scope(context, event, profile):
     umo = event.unified_msg_origin
     acm = context.astrbot_config_mgr
     requested = acm.ucr.get_conf_id_for_umop(umo) or "default"
-    if requested != profile or requested not in acm.confs:
+    if (requested != profile or requested not in acm.confs
+            or (requested != "default" and acm.get_conf(umo) is not acm.confs[requested])):
         raise ValueError("missing profile")
     manager = context.conversation_manager
     cid = await manager.get_curr_conversation_id(umo)
@@ -559,7 +589,7 @@ def install_dispatch(qq):
     qq._dispatch_send = dispatch
 
 
-def install_pipeline(scheduler, bus, web, qq, plain, at_all, chain, services, journal, diagnostics, event_context):
+def install_pipeline(scheduler, bus, web, qq, plain, at, chain, services, journal, diagnostics, event_context):
     original = scheduler.execute
     print_event = bus._print_event
 
@@ -582,9 +612,18 @@ def install_pipeline(scheduler, bus, web, qq, plain, at_all, chain, services, jo
         key = None if is_web else event_key(event)
         if not is_web and event.get_sender_id() == event.get_self_id():
             return
-        if not is_web and not event.is_private_chat() and any(isinstance(m, at_all) for m in event.get_messages()):
-            if not any(str(getattr(m, "qq", "")) == str(event.get_self_id()) for m in event.get_messages()):
+        group_origin = None
+        if not is_web and not event.is_private_chat():
+            # The QQ adapter emits At(qq="all"), not only the AtAll subclass.
+            mentions = {str(m.qq) for m in event.get_messages() if isinstance(m, at)}
+            if "all" in mentions and str(event.get_self_id()) not in mentions:
                 return
+            if event.get_extra("_session_isolated"):
+                group, sender = str(event.get_group_id()), str(event.get_sender_id())
+                if (event.get_platform_name() != "aiocqhttp" or not group.isdigit() or not sender.isdigit()
+                        or event.get_session_id() != f"{sender}_{group}"):
+                    return
+                group_origin = f"{event.get_platform_id()}:GroupMessage:{group}"
         try:
             if key and not journal.claim(key, int(time.time())):
                 return
@@ -599,6 +638,8 @@ def install_pipeline(scheduler, bus, web, qq, plain, at_all, chain, services, jo
                                     time.time(), bool(key))
         turn = Turn(journal, event, key, row)
         turn.profile = self.ctx.astrbot_config_id
+        if group_origin:
+            turn.router, turn.group_origin = context.astrbot_config_mgr.ucr, group_origin
         token = CURRENT.set(turn)
         delegated = False
         try:
@@ -606,9 +647,7 @@ def install_pipeline(scheduler, bus, web, qq, plain, at_all, chain, services, jo
                 if not is_web and (not allowed(event, default) or not allowed(event, cfg)):
                     turn.stage("blocked")
                     return
-                if (not await services.is_session_enabled(event.unified_msg_origin)
-                        or (not is_web and event.get_extra("_session_isolated") and not await
-                            services.is_session_enabled(f"{event.get_platform_id()}:GroupMessage:{event.get_group_id()}"))):
+                if not await session_enabled(services.is_session_enabled, turn):
                     turn.stage("closed")
                     return
                 if cmd is not None:
@@ -628,8 +667,8 @@ def install_pipeline(scheduler, bus, web, qq, plain, at_all, chain, services, jo
                                  "手机上发送 /鲸语 最近对话 后可用 /鲸语 打开 2 切换。") if is_web else ""
                         await event.send(chain().message(HELP + extra))
                         return
-                if (not is_web and not await services.is_llm_enabled_for_session(event.unified_msg_origin)
-                        and (cmd is None or cmd.startswith("接着"))):
+                if (not is_web and (cmd is None or cmd.startswith("接着"))
+                        and not await session_enabled(services.is_llm_enabled_for_session, turn)):
                     turn.stage("closed")
                     return
                 try:
@@ -665,6 +704,7 @@ def install_pipeline(scheduler, bus, web, qq, plain, at_all, chain, services, jo
                     turn.model_reply = False
                     await event.send(None)
             finally:
+                turn.router = None
                 CURRENT.reset(token)
                 journal.record(key, turn.status, turn.sent, final=True)
 
@@ -679,7 +719,8 @@ def install(version):
     from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
     from astrbot.core.conversation_mgr import ConversationManager
     from astrbot.core.event_bus import EventBus
-    from astrbot.core.message.components import Plain, AtAll
+    from astrbot.core.message.components import Plain, At
+    from astrbot.core.umop_config_router import UmopConfigRouter
     from astrbot.core.message.message_event_result import MessageChain
     from astrbot.core.pipeline.process_stage.method.agent_sub_stages.internal import InternalAgentSubStage
     from astrbot.core.pipeline.scheduler import PipelineScheduler
@@ -697,6 +738,7 @@ def install(version):
     install_streams(ChatService, webchat_queue_mgr)
     install_model_hooks(ToolLoopAgentRunner, InternalAgentSubStage, ProviderManager, ConversationManager, journal)
     install_dispatch(AiocqhttpMessageEvent)
-    install_pipeline(PipelineScheduler, EventBus, WebChatMessageEvent, AiocqhttpMessageEvent, Plain, AtAll,
+    install_group_router(UmopConfigRouter)
+    install_pipeline(PipelineScheduler, EventBus, WebChatMessageEvent, AiocqhttpMessageEvent, Plain, At,
                      MessageChain, SessionServiceManager, journal, Diagnostics(), event_context)
     return "installed"

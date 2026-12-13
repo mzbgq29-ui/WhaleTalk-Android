@@ -121,6 +121,122 @@ async def verify():
     await qq("/鲸语 接着 1", 33)
     assert len(calls) == 4 and "另一条" in calls[-1] and bot.send_private_msg.await_count == 3
     assert guard.CURRENT.get() is None
+    from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
+    from astrbot.core.event_bus import EventBus
+    from astrbot.core.message.components import At, AtAll, Reply
+    from astrbot.core.persona_mgr import PersonaManager
+    from astrbot.core.pipeline.waking_check.stage import WakingCheckStage, star_handlers_registry, SessionPluginManager
+    from astrbot.core.pipeline.whitelist_check.stage import WhitelistCheckStage
+    from astrbot.core.provider.entities import ProviderType
+    from astrbot.core.provider.manager import ProviderManager
+    from astrbot.core.umop_config_router import UmopConfigRouter
+
+    def make_event(text, mid, sender="100002", group="200001", prefix=()):
+        msg = AstrBotMessage()
+        msg.message_str, msg.message = text, [*prefix, Plain(text)]
+        msg.type = MessageType.GROUP_MESSAGE if group else MessageType.FRIEND_MESSAGE
+        msg.self_id, msg.session_id, msg.group_id = "8765432", group or sender, group
+        msg.sender, msg.message_id = MessageMember(sender, "same-name"), str(mid)
+        msg.raw_message = {"post_type": "message", "message_type": "group" if group else "private",
+                           "user_id": int(sender), "self_id": 8765432, "message_id": mid}
+        if group:
+            msg.raw_message["group_id"] = int(group)
+        return AiocqhttpMessageEvent(text, msg, meta, msg.session_id, bot)
+
+    settings = dict(enable_id_white_list=True, id_whitelist=["qq:FriendMessage:100002", "200001"],
+                    wl_ignore_admin_on_friend=True, wl_ignore_admin_on_group=False, id_whitelist_log=False,
+                    ignore_bot_self_message=True, ignore_at_all=True)
+    examples = (ROOT / "core/src/test/resources/reply-rules.txt").read_text(encoding="utf8").splitlines()[1:]
+    assert examples
+    with (patch.object(star_handlers_registry, "get_handlers_by_event_type", return_value=[]),
+          patch.object(SessionPluginManager, "filter_handlers_by_session", new=AsyncMock(return_value=[]))):
+        for row in examples:
+            recipient, group, mention, needs_wake, only_at, text, expected = row.split("\t")
+            rules = dict(platform_settings=dict(settings, friend_message_needs_wake_prefix=needs_wake == "1"),
+                         admins_id=["100001"], wake_prefix=["/"] if only_at == "1" else ["鲸语", "/"])
+            ctx = NS(astrbot_config=rules, db_helper=None, astrbot_config_id="default")
+            wake, whitelist = WakingCheckStage(), WhitelistCheckStage()
+            await wake.initialize(ctx)
+            await whitelist.initialize(ctx)
+            example = make_event(text, 900, "100002" if group == "1" else recipient,
+                                 recipient if group == "1" else "", [At(qq="8765432")] if mention == "1" else [])
+            with patch.object(type(wake._umo_auto_name_recorder), "schedule"):
+                await wake.process(example)
+            example.continue_event()
+            await whitelist.process(example)
+            assert guard.allowed(example, rules) == (not example.is_stopped()), row
+            result = "NOT_ALLOWED" if example.is_stopped() else "ALLOWED" if example.is_wake else "NOT_AWAKENED"
+            assert result == expected, (row, result)
+        quoted = make_event("你好", 901, prefix=[Reply(id=10, sender_id="8765432")])
+        with patch.object(type(wake._umo_auto_name_recorder), "schedule"):
+            await wake.process(quoted)
+        assert quoted.is_wake
+
+    # EventBus selects a profile by group and only then isolates the history by member.
+    group_umo, member_umo = "qq:GroupMessage:200001", "qq:GroupMessage:100002_200001"
+    router = UmopConfigRouter(None)
+    router.umop_to_conf_id[group_umo] = "lighthouse"
+    acm = AstrBotConfigManager(dict(cfg, platform_settings=settings), router, None)
+    acm.abconf_data = {"lighthouse": {"name": "Group", "path": "group.json"}}
+    profile = dict(cfg, platform_settings=dict(settings, unique_session=True), kb_names=["group-only"],
+                   agent_runner={"runner_type": "local", "config": {"model": {"provider_id": "group-model"},
+                                                                    "persona": {"persona_id": "Keeper"}}})
+    acm.confs["lighthouse"] = profile
+    context.astrbot_config_mgr = acm
+    context.persona_manager = PersonaManager(None, acm)
+    context.persona_manager.personas_v3 = [{"name": "Keeper"}]
+    scheduler.ctx.astrbot_config, scheduler.ctx.astrbot_config_id = profile, "lighthouse"
+    bus = EventBus(asyncio.Queue(), {"lighthouse": scheduler}, acm)
+    group_calls = []
+    providers = NS(inst_map={"group-model": object()}, acm=acm, provider_insts=[object()])
+
+    async def check_effective_profile(event):
+        await asyncio.sleep(0)
+        umo = event.unified_msg_origin
+        assert acm.get_conf(umo)["kb_names"] == ["group-only"]
+        assert event.private_companion_persona_id == "Keeper"
+        provider = ProviderManager._resolve_using_provider(providers, ProviderType.CHAT_COMPLETION, umo, None)
+        assert provider is providers.inst_map["group-model"]
+        group_calls.append(umo)
+
+    scheduler._process_stages = check_effective_profile
+
+    async def group_chat(mid, **kwargs):
+        event = make_event("鲸语你好", mid, **kwargs)
+        before = guard.event_key(event)
+        bus._apply_session_isolation(event, profile)
+        assert guard.event_key(event) == before
+        await scheduler.execute(event)
+        assert guard.CURRENT.get() is None
+
+    with patch("astrbot.core.persona_mgr.sp", NS(get_async=AsyncMock(return_value={}))):
+        await asyncio.gather(*(group_chat(105) for _ in range(100)), group_chat(105, sender="100003"))
+        assert sorted(group_calls) == [member_umo, "qq:GroupMessage:100003_200001"]
+        assert router.get_conf_id_for_umop(member_umo) is None
+        assert router.umop_to_conf_id == {group_umo: "lighthouse"}
+        await group_chat(106)
+        assert len(group_calls) == 3
+        for index, check in enumerate([SessionServiceManager.is_session_enabled, SessionServiceManager.is_llm_enabled_for_session]):
+            for offset, disabled in enumerate([member_umo, group_umo]):
+                check.side_effect = lambda umo: umo != disabled
+                await group_chat(110 + 2 * index + offset)
+            check.side_effect = None
+        await group_chat(120, prefix=[At(qq="all")])
+        await group_chat(121, prefix=[AtAll()])
+        await group_chat(122, sender="8765432")
+        settings["id_whitelist"] = ["qq:FriendMessage:100002"]
+        await group_chat(123)
+        settings["id_whitelist"] = ["200001"]
+        router.umop_to_conf_id[member_umo] = "another"
+        await group_chat(124)
+        del router.umop_to_conf_id[member_umo]
+        del acm.confs["lighthouse"]
+        await group_chat(125)
+        acm.confs["lighthouse"] = profile
+        context.persona_manager.personas_v3.clear()
+        await group_chat(126)
+        assert len(group_calls) == 3, group_calls
+    print(f"Verified {len(examples)} shared reply rules, isolated group profiles and session gates")
     print("Pinned engine and synthetic QQ + WebChat streams verified")
 
 

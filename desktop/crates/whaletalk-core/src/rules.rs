@@ -820,6 +820,33 @@ mod tests {
     }
 
     #[test]
+    fn shared_runtime_examples() {
+        let rows = include_str!("../../../../core/src/test/resources/reply-rules.txt");
+        assert!(rows.lines().count() > 1);
+        for row in rows.lines().skip(1) {
+            let field = row.split('\t').collect::<Vec<_>>();
+            assert_eq!(field.len(), 7);
+            let options = BigFishOptions {
+                friend_needs_wake: field[3] == "1",
+                group_mention_only: field[4] == "1",
+                ..Default::default()
+            };
+            let actual = ReplyRulePreview::evaluate(ReplyRuleInput {
+                owner: "100001",
+                friends: "100002",
+                groups: "200001",
+                options: &options,
+                recipient: field[0],
+                group: field[1] == "1",
+                mentions_bot: field[2] == "1",
+                message: field[5],
+            })
+            .unwrap();
+            assert_eq!(serde_json::to_value(actual).unwrap(), field[6], "{row}");
+        }
+    }
+
+    #[test]
     fn preset_urls_and_modern_token_limit_match_android() {
         for preset in MODEL_PRESETS {
             assert_eq!(
