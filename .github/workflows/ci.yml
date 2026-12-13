@@ -35,10 +35,14 @@ jobs:
       - name: Compare offline start and first persona installation
         run: |
           set -euo pipefail
+          # The isolated guest has no CAP_DAC_OVERRIDE. Give its uid only the results directory.
+          sudo chown 0 results
           docker run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges --pids-limit 384 \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
             -v "$PWD/baseline:/baseline:ro" -v "$PWD/candidate:/candidate:ro" -v "$PWD/results:/results" \
             -v "$PWD/app/src/main/assets:/assets:ro" -v "$PWD/measure.py:/measure.py:ro" \
-            -w /opt/astrbot -e LANG=C.UTF-8 mobile-runtime:baseline /usr/bin/python3 -u /measure.py || {
+            -w /opt/astrbot -e LANG=C.UTF-8 mobile-runtime:baseline /usr/bin/python3 -u /measure.py 2>runner-error.txt || {
+            tail -8 runner-error.txt | cut -c1-280 | sed 's/^/::error title=ARM64 runner::/'
             test ! -f results/error.txt || tail -8 results/error.txt | cut -c1-280 | sed 's/^/::error title=Launch comparison::/'
             exit 1
           }
@@ -47,5 +51,7 @@ jobs:
         if: always()
         with:
           name: mobile-ARM64-comparison
-          path: results/
+          path: |
+            results/
+            runner-error.txt
           retention-days: 7
