@@ -40,13 +40,13 @@ def prepare(arm):
 def confirm():
     with sqlite3.connect(data/'data_v4.db') as db:
         assert db.execute('SELECT system_prompt FROM personas WHERE persona_id=?',(target,)).fetchall() == [(preset['prompt'],)]
-    assert json.loads(config.read_text())['agent_runner']['config']['persona']['persona_id'] == target
+    assert json.loads(config.read_text(encoding='utf-8-sig'))['agent_runner']['config']['persona']['persona_id'] == target
 
 def install_previous():
     with sqlite3.connect(data/'data_v4.db') as db:
         db.execute("""INSERT INTO personas (persona_id,system_prompt,created_at,updated_at,sort_order,begin_dialogs)
                     VALUES (?,?,datetime('now'),datetime('now'),0,'[]')""",(target,preset['prompt']))
-    cfg=json.loads(config.read_text())
+    cfg=json.loads(config.read_text(encoding='utf-8-sig'))
     cfg['agent_runner']['config'].setdefault('persona', {})['persona_id'] = target
     write(config, cfg)
 
