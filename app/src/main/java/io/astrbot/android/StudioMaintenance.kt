@@ -369,7 +369,7 @@ import java.util.zip.ZipInputStream
     var large by remember { mutableStateOf(preferences.getBoolean("large_text", false)) }
     var chatSize by remember { mutableIntStateOf(preferences.getInt("chat_size", 17)) }
     StudioCard("文字大小") {
-        StudioSwitch("放大界面文字", "菜单、说明和按钮随系统字号一起放大。", large) { value ->
+        StudioSwitch("放大界面文字", "放大菜单、说明和按钮。", large) { value ->
             large = value
             preferences.edit().putBoolean("large_text", value).apply()
         }

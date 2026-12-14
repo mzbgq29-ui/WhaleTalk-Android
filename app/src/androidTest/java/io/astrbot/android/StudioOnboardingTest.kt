@@ -68,6 +68,7 @@ class StudioOnboardingTest {
         press("试发「你好」")
         visible("你好呀！今天有什么想分享的？")
         rule.onNodeWithText("你好呀！今天有什么想分享的？").assertIsDisplayed()
+        rule.onNodeWithText("试着打个招呼").assertIsDisplayed()
         screen("03-demo")
         press("下一步")
         visible("想在 QQ 上聊？")

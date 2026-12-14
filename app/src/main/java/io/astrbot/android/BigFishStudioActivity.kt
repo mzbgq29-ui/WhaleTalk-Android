@@ -416,7 +416,7 @@ open class BigFishStudioActivity : ComponentActivity() {
                     Text(
                         when {
                             !vm.loaded -> "正在检查运行环境"
-                            needsSetup -> if (state.componentsReady) "运行环境已就绪" else "准备好环境和模型，就能聊天"
+                            needsSetup -> if (state.componentsReady) "运行环境已就绪" else "三步开启聊天"
                             vm.pendingConfig -> "应用改动后再试聊"
                             localReady -> vm.model
                             vm.ownerSaved -> vm.model

@@ -92,6 +92,8 @@ private const val CURRENT = "guide_step"
                     Spacer(Modifier.weight(1f).height(5.dp).background(if (index <= step) colors.primary else colors.outlineVariant, CircleShape))
                 }
             }
+            // Keep a gutter outside the scroller, including after the demo scrolls to its reply.
+            Spacer(Modifier.height(8.dp))
             key(step) {
                 val scroll = rememberScrollState()
                 if (step == 2 && tried) {
@@ -101,7 +103,7 @@ private const val CURRENT = "guide_step"
                     }
                 }
                 Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(vertical = if (compact) 8.dp else 14.dp),
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(bottom = if (compact) 8.dp else 14.dp),
                     verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 16.dp, Alignment.CenterVertically),
                 ) {
                     val title = when (step) {
@@ -134,7 +136,7 @@ private const val CURRENT = "guide_step"
                         0 -> if (compact) StudioCard {
                             if (vm.configured || vm.pendingConfig) {
                                 Text("已有设置会保留。")
-                            } else Text("首次解压请预留 6 GB，保持应用在前台。")
+                            } else Text("预留 6 GB，解压时请留在鲸语。")
                             StudioInsetDivider()
                             Text("在设置里搜「字号」或「密钥」，就能直达。")
                         } else StudioCard {
@@ -168,7 +170,7 @@ private const val CURRENT = "guide_step"
                                 StudioInsetDivider(46.dp)
                                 GuideItem(R.drawable.ic_bot, "机器人 QQ", "在「QQ 登录」中用另一个账号登录。")
                             }
-                            Text(if (compact) "通道连通后，用主人号私聊小号。" else "等 QQ 在线、消息通道连通后，用主人号私聊机器人。想让好友或群也能聊，就到「回复规则」添加号码。",
+                            Text(if (compact) "连通后，用主人号私聊机器人。" else "等 QQ 在线、消息通道连通后，用主人号私聊机器人。想让好友或群也能聊，就到「回复规则」添加号码。",
                                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                         }
                     }
@@ -217,7 +219,8 @@ private const val CURRENT = "guide_step"
         Text("离线演示 · 不联网", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             StudioMascot(Modifier.size(44.dp))
-            Text("我叫鱼鱼，想和我聊聊吗？", style = MaterialTheme.typography.bodyLarge)
+            Text(if (LocalBigFishCompact.current) "我是鱼鱼！" else "我叫鱼鱼，想和我聊聊吗？",
+                style = MaterialTheme.typography.bodyLarge)
         }
         if (tried) {
             Surface(Modifier.align(Alignment.End), shape = MaterialTheme.shapes.medium, color = colors.primary) {
