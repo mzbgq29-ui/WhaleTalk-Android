@@ -52,7 +52,25 @@ internal class BigFishSetupRepository(private val context: Context) {
         }
         return digest(values.toString())
     }
-    fun chatIdentity(): String = safeRead(configuration)?.optJSONObject("dashboard")?.optString("username").orEmpty()
+    class ChatIdentity(val username: String, val revision: String)
+    class StudioSnapshot(val summary: JSONObject?, val pending: Boolean, val headers: Map<String, String>,
+                         val chat: ChatIdentity)
+
+    // Read both files once. Never retain the provider document (which includes the API key).
+    fun studioSnapshot(): StudioSnapshot {
+        check(!needsRecovery) { "请先恢复上次设置" }
+        val saved = summary()
+        val document = safeRead(configuration)
+        val endpoint = saved?.optString("endpoint").orEmpty()
+        val headers = if (endpoint.isBlank()) emptyMap() else headersFor(endpoint, endpoint, document)
+        return StudioSnapshot(saved, pending, headers, chatIdentity(document))
+    }
+
+    fun chatIdentity() = chatIdentity(safeRead(configuration))
+    private fun chatIdentity(document: JSONObject?) = ChatIdentity(
+        document?.optJSONObject("dashboard")?.optString("username").orEmpty(),
+        document?.let(::modelRevision).orEmpty(),
+    )
     fun modelRevision(): String = safeRead(configuration)?.let(::modelRevision).orEmpty()
     private fun modelRevision(doc: JSONObject): String {
         val selected = doc.optJSONObject("agent_runner")?.optJSONObject("config")?.optJSONObject("model")?.optString("provider_id").orEmpty()
@@ -117,9 +135,13 @@ internal class BigFishSetupRepository(private val context: Context) {
     }
     fun savedHeadersFor(endpoint: String): Map<String, String> {
         val saved = summary()?.optString("endpoint") ?: return emptyMap()
+        return headersFor(endpoint, saved, safeRead(configuration))
+    }
+
+    private fun headersFor(endpoint: String, saved: String, document: JSONObject?): Map<String, String> {
         val target = runCatching { BigFishInput.normalizeEndpoint(endpoint) }.getOrNull() ?: return emptyMap()
         if (target != runCatching { BigFishInput.normalizeEndpoint(saved) }.getOrNull()) return emptyMap()
-        val providers = safeRead(configuration)?.optJSONArray("provider_sources") ?: return emptyMap()
+        val providers = document?.optJSONArray("provider_sources") ?: return emptyMap()
         for (i in 0 until providers.length()) {
             val provider = providers.optJSONObject(i) ?: continue
             if (provider.optString("id") == BigFishConfig.SOURCE) {

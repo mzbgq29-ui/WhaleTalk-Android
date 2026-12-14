@@ -31,9 +31,11 @@ import java.util.concurrent.TimeUnit
 
 /** UI-owned API adapter. Only loopback origins from the local service configuration. */
 internal class StudioApi(private val context: Context) {
-    private val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(180, TimeUnit.SECONDS).followRedirects(false).build()
-    private val chatClient = client.newBuilder().retryOnConnectionFailure(false).build()
+    private val client by lazy {
+        OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(180, TimeUnit.SECONDS).followRedirects(false).build()
+    }
+    private val chatClient by lazy { client.newBuilder().retryOnConnectionFailure(false).build() }
     private val authLock = Mutex()
     open class AccountLoginRequired(message: String) : IllegalStateException(message)
     private class AuthExpired : AccountLoginRequired("本机服务认证已失效，请在「本机管理账号」中登录")

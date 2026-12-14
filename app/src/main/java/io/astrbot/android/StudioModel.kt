@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import io.astrbot.android.core.*
 import io.astrbot.android.runtime.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import org.json.JSONArray
@@ -30,7 +31,7 @@ internal class StudioConfigPreview(val input: BigFishInput, val preferencesOnly:
 internal class StudioVerificationFailure(val preview: StudioConfigPreview, val deferred: Boolean, val reason: String)
 
 internal class StudioModel(application: Application) : AndroidViewModel(application) {
-    val api = StudioApi(application)
+    val api by lazy { StudioApi(application) }
     val history = mutableStateListOf<StudioPage>()
     var page by mutableStateOf(StudioPage.HOME)
     var loaded by mutableStateOf(false)
@@ -42,8 +43,8 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         showOwnerField = true
     }
     var owner by mutableStateOf("")
-    var endpoint by mutableStateOf("https://api.deepseek.com/v1")
-    var model by mutableStateOf("deepseek-chat")
+    var endpoint by mutableStateOf(BigFishModelPresets.all.first().endpoint)
+    var model by mutableStateOf(BigFishModelPresets.all.first().model)
     var key by mutableStateOf("")
     var customHeaders by mutableStateOf("")
     var friends by mutableStateOf("")
@@ -94,31 +95,61 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
     init {
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { RuntimeStore.operationLock.withLock { RuntimeStore.refreshInstallation(context) } }
-                reload()
-                val repository = BigFishSetupRepository(context)
-                if (RuntimeStore.owner == null && (repository.needsRecovery || BackgroundRecovery.hasDesiredServices(context)))
+                val (snapshot, restore) = withContext(Dispatchers.IO) {
+                    RuntimeStore.operationLock.withLock {
+                        RuntimeStore.refreshReadiness(context)
+                        val repository = BigFishSetupRepository(context)
+                        // A half-written configuration must never populate the editor, even briefly.
+                        if (repository.needsRecovery) null to true
+                        else repository.studioSnapshot() to BackgroundRecovery.hasDesiredServices(context)
+                    }
+                }
+                if (snapshot == null) {
+                    val pending = RuntimeStore.state.value.pendingRequests
+                    if (pending.isNotEmpty()) RuntimeStore.state.first { state -> pending.none { it in state.pendingRequests } }
+                    if (withContext(Dispatchers.IO) { BigFishSetupRepository(context).needsRecovery }) {
+                        val id = RuntimeService.command(context, "reconcile")
+                        RuntimeStore.state.first { id !in it.pendingRequests }
+                    }
+                    reload()
+                    return@launch
+                }
+                applySnapshot(snapshot)
+                loaded = true
+                if (!RuntimeStore.state.value.busy && restore && RuntimeStore.owner == null) {
                     RuntimeService.command(context, "reconcile")
-            } catch (_: Exception) { error = "暂时无法读取运行状态，可在运行日志中查看详情" }
-            loaded = true
+                } else if (!RuntimeStore.state.value.busy) {
+                    // A running command already refreshes backups, versions and extensions on completion.
+                    withContext(Dispatchers.IO) {
+                        RuntimeStore.operationLock.withLock {
+                            if (!RuntimeStore.state.value.busy) RuntimeStore.refreshInstallation(context)
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { error = "暂时无法读取运行状态，可在运行日志中查看详情" }
+            finally { loaded = true }
         }
     }
-    suspend fun reload() {
-        val (record, pending, savedHeaders) = withContext(Dispatchers.IO) {
-            val repository = BigFishSetupRepository(context)
-            val summary = repository.summary()
-            val headers = summary?.optString("endpoint")?.takeIf(String::isNotBlank)?.let(repository::savedHeadersFor).orEmpty()
-            Triple(summary, repository.pending, headers)
-        }
-        readChatIdentity()
+    private suspend fun reload() = applySnapshot(withContext(Dispatchers.IO) {
+        RuntimeStore.operationLock.withLock { BigFishSetupRepository(context).studioSnapshot() }
+    })
+    private fun applySnapshot(snapshot: BigFishSetupRepository.StudioSnapshot) {
+        val record = snapshot.summary
+        val savedOptions = BigFishConfig.readOptions(record?.optJSONObject("options"))
+        applyChatIdentity(snapshot.chat)
         configured = record != null
         ownerSaved = !record?.optString("owner").isNullOrBlank()
-        pendingConfig = pending
-        record?.let {
-            owner = it.optString("owner"); endpoint = it.optString("endpoint", endpoint); model = it.optString("model", model)
-            customHeaders = BigFishInput.formatHeaders(savedHeaders)
-            friends = it.optString("friends"); groups = it.optString("groups"); options = BigFishConfig.readOptions(it.optJSONObject("options")); wakeWord = options.wakeWord
-        }
+        pendingConfig = snapshot.pending
+        customHeaders = BigFishInput.formatHeaders(snapshot.headers)
+        owner = record?.optString("owner").orEmpty()
+        val preset = BigFishModelPresets.all.first()
+        endpoint = record?.optString("endpoint", preset.endpoint) ?: preset.endpoint
+        model = record?.optString("model", preset.model) ?: preset.model
+        friends = record?.optString("friends").orEmpty()
+        groups = record?.optString("groups").orEmpty()
+        options = savedOptions
+        wakeWord = options.wakeWord
     }
     fun go(value: StudioPage, root: Boolean = false) {
         if (value == page) return
@@ -233,6 +264,12 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
     }
 
     suspend fun onConfigOperationCompleted(id: String?, succeeded: Boolean) {
+        try { refreshCompletedConfig(id, succeeded) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { error = "暂时无法读取配置，请检查运行日志" }
+    }
+
+    private suspend fun refreshCompletedConfig(id: String?, succeeded: Boolean) {
         if (id != null && id == configRequest) {
             configRequest = null
             if (succeeded) {
@@ -272,10 +309,11 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         notice = "连接测试通过 · ${elapsed} 毫秒 · 配置未保存"
     }
     private suspend fun readChatIdentity() {
-        val (user, revision) = withContext(Dispatchers.IO) {
-            val repository = BigFishSetupRepository(context)
-            repository.chatIdentity() to repository.modelRevision()
-        }
+        applyChatIdentity(withContext(Dispatchers.IO) { BigFishSetupRepository(context).chatIdentity() })
+    }
+    private fun applyChatIdentity(chat: BigFishSetupRepository.ChatIdentity) {
+        val user = chat.username
+        val revision = chat.revision
         if (user != identity) {
             drafts.clear()
             if (identity.isNotBlank()) chatDraft = ""

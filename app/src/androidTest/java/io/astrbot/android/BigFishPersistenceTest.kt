@@ -38,11 +38,14 @@ class BigFishPersistenceTest {
         assertEquals(384, Os.stat(File(context.filesDir, "persistent/manager/bigfish-request.json").path).st_mode and 511)
         val reopened = BigFishSetupRepository(context)
         assertTrue(reopened.needsRecovery)
+        assertThrows(IllegalStateException::class.java) { reopened.studioSnapshot() }
         assertEquals(setOf(ServiceId.ASTRBOT), reopened.recover())
         assertEquals("preserve me", JSONObject(config.readText()).getString("custom"))
         assertFalse(JSONObject(config.readText()).has("provider_sources"))
         assertFalse(File(context.filesDir, "persistent/napcat/config/onebot11.json").exists())
         assertTrue(reopened.pending); assertNull(reopened.summary())
+        assertTrue(reopened.studioSnapshot().pending)
+        assertNull(reopened.studioSnapshot().summary)
     }
     @Test fun committedRecordHasNoSecretAndDoesNotLoseNewRequests() {
         repository.request(input, 12345)
@@ -98,6 +101,20 @@ class BigFishPersistenceTest {
         assertFalse(summary.toString().contains("secret-session-123"))
         assertEquals(headers, repository.savedHeadersFor(withHeaders.endpoint))
         assertEquals(emptyMap<String, String>(), repository.savedHeadersFor("https://other.example/v1"))
+        val document = JSONObject(config.readText())
+        document.getJSONObject("dashboard").put("username", "whale")
+        config.writeText(document.toString())
+        val snapshot = repository.studioSnapshot()
+        assertFalse(snapshot.pending)
+        assertEquals(headers, snapshot.headers)
+        assertEquals("whale", snapshot.chat.username)
+        assertEquals(repository.modelRevision(), snapshot.chat.revision)
+        assertTrue(snapshot.chat.revision.isNotBlank())
+        document.getJSONArray("provider_sources").getJSONObject(0).put("api_base", "https://other.example/v1")
+        config.writeText(document.toString())
+        val changed = repository.studioSnapshot()
+        assertTrue(changed.headers.isEmpty())
+        assertNotEquals(snapshot.chat.revision, changed.chat.revision)
     }
     @Test fun duplicatePreparationAndRecoveryPathEscapeAreRejected() {
         repository.request(input, 12345); repository.prepare(repository.configurationUpdate(), emptySet())
