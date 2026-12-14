@@ -24,34 +24,36 @@ pull_previews() {
     return 1
 }
 check_studio() {
-    local name=$1 output="reports/studio-$1.txt" preview
+    local name=$1 output="reports/studio-$1.txt" scenario=$2 preview
+    shift 2
     adb shell pm clear "$package" | grep -q Success
     adb logcat -c
-    adb shell am instrument -w -r -e capture true -e class io.astrbot.android.StudioOnboardingTest "$runner" | tee "$output"
     mkdir -p "reports/$name"
-    if ! grep -Eq '^OK \([1-9][0-9]* tests?\)' "$output" || grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|shortMsg=' "$output"; then
+    if ! adb shell am instrument -w -r -e capture true -e class "io.astrbot.android.$scenario" "$runner" | tee "$output" ||
+        ! grep -Eq '^OK \([1-9][0-9]* tests?\)' "$output" || grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|shortMsg=' "$output"; then
         adb logcat -d -b crash > "reports/crash-$name.txt"
         pull_previews "$name" || true
-        grep -E 'Exception|AssertionError|[Ee]rror|OnboardingTest.kt' "$output" "reports/crash-$name.txt" | head -15 | cut -c1-360 | sed 's/^/::error title=Studio test::/' || true
+        grep -E 'Exception|AssertionError|[Ee]rror|Studio(Onboarding|Upgrade)Test\.kt' "$output" "reports/crash-$name.txt" | head -15 | cut -c1-360 | sed 's/^/::error title=Studio test::/' || true
         exit 1
     fi
     pull_previews "$name" || { echo "::error::Incomplete $name screenshot transfer"; exit 1; }
-    for preview in 01-welcome 02-model 03-demo 04-qq 05-setup 06-home 07-settings 07a-advanced \
-        08-background 09-appearance 10-large-settings 11-tools 12-model-form; do
+    for preview in "$@"; do
         test -s "reports/$name/ui-preview/$preview.png" || { echo "::error::Missing $name/$preview.png"; exit 1; }
     done
+}
+check_layout() {
+    check_studio "$1" StudioOnboardingTest 01-welcome 02-model 03-demo 04-qq 05-setup 06-home 07-settings 07a-advanced \
+        08-background 09-appearance 10-large-settings 11-management 11a-rules 12-model-form
+    check_studio "$2" StudioUpgradeTest 13-configured-home 14-configured-management 15-configured-services \
+        16-shortcuts 17-channel-interrupted 18-online-home
 }
 adb shell wm size 1080x2280
 adb shell wm density 420
 adb shell settings put system font_scale 1.0
 adb shell cmd uimode night no
-check_studio light
+check_layout light upgrade-light
 adb shell wm size 720x1280
 adb shell wm density 360
 adb shell settings put system font_scale 1.4
 adb shell cmd uimode night yes
-check_studio compact-dark
-adb shell pm clear "$package" | grep -q Success
-adb shell am instrument -w -r -e class io.astrbot.android.StudioUpgradeTest "$runner" | tee reports/studio-upgrade.txt
-grep -Eq '^OK \([1-9][0-9]* tests?\)' reports/studio-upgrade.txt
-! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|shortMsg=' reports/studio-upgrade.txt
+check_layout compact-dark upgrade

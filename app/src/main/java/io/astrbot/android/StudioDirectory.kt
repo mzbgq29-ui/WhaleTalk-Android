@@ -3,24 +3,43 @@
 package io.astrbot.android
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.astrbot.android.StudioPage.*
+import io.astrbot.android.core.ServiceId
+import io.astrbot.android.runtime.ManagerState
 
 private fun studioPageIcon(page: StudioPage): Int = when (page) {
     StudioPage.MODEL, StudioPage.PROVIDERS -> R.drawable.ic_ai
-    StudioPage.ACCESS, StudioPage.PERSONAS, StudioPage.PERSONA_LIBRARY, StudioPage.COMPANIONS -> R.drawable.ic_persona
+    StudioPage.ACCESS -> R.drawable.ic_reply_rules
+    StudioPage.PERSONAS, StudioPage.PERSONA_LIBRARY, StudioPage.COMPANIONS -> R.drawable.ic_persona
     StudioPage.HISTORY, StudioPage.SESSIONS, StudioPage.QQ -> R.drawable.ic_bot
     StudioPage.STATS, StudioPage.LOGS, StudioPage.DIAGNOSTICS -> R.drawable.ic_logs
-    StudioPage.PLUGINS, StudioPage.PLUGIN_MARKET, StudioPage.CAPABILITIES, StudioPage.EXTENSIONS -> R.drawable.ic_link
-    StudioPage.KNOWLEDGE, StudioPage.GUIDE, StudioPage.LICENSES, StudioPage.FISH_LETTERS -> R.drawable.ic_document
+    StudioPage.PLUGINS, StudioPage.PLUGIN_MARKET -> R.drawable.ic_plugin
+    StudioPage.CAPABILITIES, StudioPage.EXTENSIONS -> R.drawable.ic_link
+    StudioPage.FISH_LETTERS -> R.drawable.ic_letter
+    StudioPage.KNOWLEDGE, StudioPage.GUIDE, StudioPage.LICENSES -> R.drawable.ic_document
     StudioPage.SCHEDULE -> R.drawable.ic_update
     StudioPage.BACKUP -> R.drawable.ic_backup
     StudioPage.STORAGE, StudioPage.SERVICES, StudioPage.ENGINE, StudioPage.APPEARANCE -> R.drawable.ic_settings
@@ -36,9 +55,23 @@ private val advanced = listOf(ACCOUNT, SERVICES, LOGS, ENGINE, EXTENSIONS, TERMI
 private val help = listOf(SETUP, GUIDE, DIAGNOSTICS, ABOUT)
 private val tools = listOf(
     "角色与记忆" to listOf(PERSONA_LIBRARY, PERSONAS, COMPANIONS, KNOWLEDGE, FISH_LETTERS),
-    "对话与模型" to listOf(SESSIONS, HISTORY, STATS, PROVIDERS),
+    "对话与模型" to listOf(MODEL, ACCESS, SESSIONS, HISTORY, STATS, PROVIDERS),
     "插件与任务" to listOf(PLUGINS, PLUGIN_MARKET, CAPABILITIES, SCHEDULE),
 )
+
+internal const val SHORTCUT_PREF = "management_shortcuts"
+internal val defaultShortcuts = listOf(MODEL, ACCESS, PERSONA_LIBRARY, PLUGINS)
+private val shortcutOptions = (defaultShortcuts + tools.flatMap { it.second }).distinct()
+
+internal fun decodeShortcuts(stored: String?): List<StudioPage> = stored.orEmpty().split(',')
+    .mapNotNull { name -> shortcutOptions.firstOrNull { it.name == name } }
+    .distinct().take(defaultShortcuts.size).ifEmpty { defaultShortcuts }
+
+internal fun encodeShortcuts(pages: List<StudioPage>) = pages.joinToString(",") { it.name }
+
+internal fun managementGroups(shortcuts: List<StudioPage>) = tools.mapNotNull { (title, group) ->
+    (group - shortcuts.toSet()).takeIf { it.isNotEmpty() }?.let { title to it }
+}
 
 private val aliases = mapOf(
     APPEARANCE to "字号 字体大小 大字 主题 颜色 壁纸 动效 夜间模式 深色模式 浅色模式 文字大小 放大 聊天字号",
@@ -75,7 +108,7 @@ private val index = (common + data + help + advanced + tools.flatMap { it.second
             else -> group
         }
         // Keep boundaries between keywords. Adjacent, unrelated aliases must not form a match.
-        listOf(page.title, page.section, section).map { it.filterNot(Char::isWhitespace) } +
+        listOf(page.title, page.section, section, group).map { it.filterNot(Char::isWhitespace) } +
             aliases[page].orEmpty().split(' ')
     }
 
@@ -93,12 +126,12 @@ internal fun directoryMatches(input: String): List<StudioPage> {
         }
 }
 
-@Composable internal fun StudioDirectory(vm: StudioModel) {
+@Composable internal fun StudioDirectory(vm: StudioModel, state: ManagerState, command: (String, ServiceId?) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     fun clear() { query = ""; focus.clearFocus() }
     BackHandler(enabled = query.isNotEmpty()) { clear() }
-    StudioField(query, { query = it.take(80) }, "搜索设置和工具", clearable = true, onDone = { focus.clearFocus() })
+    StudioField(query, { query = it.take(80) }, "搜索设置和工具", search = true, clearable = true, onDone = { focus.clearFocus() })
     val term = query.filterNot(Char::isWhitespace)
     if (term.isNotEmpty()) {
         val results = remember(term) { directoryMatches(term) }
@@ -122,15 +155,13 @@ internal fun directoryMatches(input: String): List<StudioPage> {
             }
         }
     } else if (vm.page == TOOLS) {
-        for ((title, pages) in tools) {
-            StudioSectionHeader(title)
-            StudioCard { DirectoryRows(vm, pages) }
-        }
+        StudioManagementPanel(vm, state, command)
+        ManagementDirectory(vm)
     } else {
         StudioSectionHeader("常用")
-        StudioCard { DirectoryRows(vm, common) }
+        DirectorySurface { DirectoryRows(vm, common) }
         StudioSectionHeader("数据与管理")
-        StudioCard {
+        DirectorySurface {
             Column {
                 DirectoryRows(vm, data)
                 StudioInsetDivider(46.dp)
@@ -138,7 +169,7 @@ internal fun directoryMatches(input: String): List<StudioPage> {
             }
         }
         StudioSectionHeader("帮助与版本")
-        StudioCard {
+        DirectorySurface {
             Column {
                 ReplayTile(vm)
                 StudioInsetDivider(46.dp)
@@ -157,6 +188,138 @@ internal fun directoryMatches(input: String): List<StudioPage> {
         pages.forEachIndexed { i, page ->
             if (i > 0) StudioInsetDivider(46.dp)
             StudioTile(page.title, "", { vm.go(page) }, iconRes = studioPageIcon(page))
+        }
+    }
+}
+
+@Composable private fun DirectorySurface(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().studioGlass().padding(horizontal = 16.dp, vertical = 6.dp), content = content)
+}
+
+@Composable private fun ManagementDirectory(vm: StudioModel) {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("bigfish-ui", 0) }
+    var shortcuts by remember(prefs) { mutableStateOf(decodeShortcuts(prefs.all[SHORTCUT_PREF] as? String)) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            StudioSectionHeader("常用入口", Modifier.weight(1f))
+            TextButton(onClick = { editing = true }) { Text("编辑") }
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth().studioGlass().padding(8.dp)) {
+            val minCell = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.fontSize.toDp() * 5 + 4.dp }
+            val columns = when {
+                maxWidth >= minCell * shortcuts.size -> shortcuts.size
+                maxWidth >= minCell * 2 -> 2
+                else -> 1
+            }
+            Column {
+                shortcuts.chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth()) {
+                        row.forEach { page ->
+                            Column(Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
+                                .clickable(role = Role.Button) { vm.go(page) }.padding(vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                ShortcutIcon(page)
+                                Text(page.title, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                            }
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+    }
+    for ((title, pages) in remember(shortcuts) { managementGroups(shortcuts) }) {
+        StudioSectionHeader(title)
+        DirectorySurface { DirectoryRows(vm, pages) }
+    }
+    if (editing) ShortcutEditor(shortcuts, dismiss = { editing = false }) { selected ->
+        prefs.edit().putString(SHORTCUT_PREF, encodeShortcuts(selected)).apply()
+        shortcuts = selected
+        editing = false
+    }
+}
+
+@Composable private fun ShortcutEditor(current: List<StudioPage>, dismiss: () -> Unit, save: (List<StudioPage>) -> Unit) {
+    var draft by rememberSaveable { mutableStateOf(encodeShortcuts(current)) }
+    val selected = if (draft.isEmpty()) emptyList() else decodeShortcuts(draft)
+    val limit = defaultShortcuts.size
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("编辑常用入口", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column {
+                Text(if (selected.size == limit) "已选 4 项，先取消一项再替换。" else "按勾选顺序排列，可选 1 至 4 项。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    TextButton(onClick = { draft = encodeShortcuts(defaultShortcuts) }) { Text("恢复默认") }
+                    shortcutOptions.forEach { page ->
+                        val checked = page in selected
+                        val enabled = checked || selected.size < limit
+                        Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                            .toggleable(checked, enabled = enabled, role = Role.Checkbox) { add ->
+                                draft = encodeShortcuts(if (add) selected + page else selected - page)
+                            }.heightIn(min = 52.dp).padding(horizontal = 4.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Checkbox(checked, onCheckedChange = null, enabled = enabled)
+                            Text(page.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (checked) Text((selected.indexOf(page) + 1).toString(),
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
+        confirmButton = { TextButton(onClick = { save(selected) }, enabled = selected.isNotEmpty()) { Text("保存") } },
+    )
+}
+
+@Composable private fun ShortcutIcon(page: StudioPage) {
+    val dark = LocalBigFishDark.current
+    val tint = when (page) {
+        ACCESS, FISH_LETTERS, SCHEDULE, BACKUP -> if (dark) Color(0xFF78E4CC) else Color(0xFF00766C)
+        PERSONA_LIBRARY, PERSONAS, COMPANIONS -> if (dark) Color(0xFFCAB4FF) else Color(0xFF744BC4)
+        PLUGINS, PLUGIN_MARKET, CAPABILITIES -> if (dark) Color(0xFFFFBE91) else Color(0xFFAF501D)
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Box(Modifier.size(42.dp).background(Brush.linearGradient(listOf(tint.copy(alpha = .22f),
+        tint.copy(alpha = .06f))), CircleShape), contentAlignment = Alignment.Center) {
+        Icon(painterResource(studioPageIcon(page)), null, Modifier.size(23.dp), tint)
+    }
+}
+
+@Composable internal fun HomeLinks(
+    first: StudioPage, firstLabel: String, second: StudioPage, secondLabel: String, vm: StudioModel, badge: String? = null,
+) {
+    val links = listOf(first to firstLabel, second to secondLabel)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stacked = maxWidth < 318.dp * LocalDensity.current.fontScale
+        if (stacked) {
+            DirectorySurface {
+                links.forEachIndexed { index, (page, label) ->
+                    if (index > 0) StudioInsetDivider(46.dp)
+                    StudioTile(label, if (index == 1) badge.orEmpty() else "", { vm.go(page) }, iconRes = studioPageIcon(page))
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                links.forEach { (page, label) ->
+                    Row(Modifier.weight(1f).fillMaxHeight().studioGlass().clickable(role = Role.Button) { vm.go(page) }
+                        .padding(vertical = 16.dp, horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ShortcutIcon(page)
+                        Column(Modifier.weight(1f)) {
+                            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            if (page == second && badge != null) Text(badge, style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
         }
     }
 }

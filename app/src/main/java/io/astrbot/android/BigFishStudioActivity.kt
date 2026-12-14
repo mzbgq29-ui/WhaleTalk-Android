@@ -171,9 +171,6 @@ open class BigFishStudioActivity : ComponentActivity() {
         val dockInset = if (dockVisible) studioDockHeight() + 28.dp else 0.dp
         var hiddenError by remember(state.error, state.completedOperation) { mutableStateOf(false) }
         val directoryState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-        val qq = state.services.getValue(ServiceId.SNOWLUMA)
-        val bot = state.services.getValue(ServiceId.ASTRBOT)
-        val headerOnline = qq.qq == QqState.ONLINE && qq.oneBot == OneBotState.CONNECTED && qq.ready && bot.ready
         Box(Modifier.fillMaxSize()) {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
@@ -189,6 +186,7 @@ open class BigFishStudioActivity : ComponentActivity() {
                                     when (vm.page) {
                                         StudioPage.HOME -> "鲸语"
                                         StudioPage.CHAT -> vm.chatTitle
+                                        StudioPage.TOOLS -> "机器人管理"
                                         else -> vm.page.title
                                     },
                                     maxLines = 1,
@@ -209,27 +207,9 @@ open class BigFishStudioActivity : ComponentActivity() {
                             },
                             actions = {
                                 if (vm.page == StudioPage.CHAT) ChatHeaderActions(vm)
-                                if (vm.page == StudioPage.HOME) {
-                                    val pillText = when {
-                                        headerOnline -> "QQ 在线"
-                                        bot.ready -> "本机就绪"
-                                        state.busy || vm.busy -> "处理中"
-                                        state.services.values.any { it.desiredRunning } -> "连接中"
-                                        else -> "未启动"
-                                    }
-                                    val pillTone = when {
-                                        headerOnline || bot.ready -> StudioBadgeTone.OK
-                                        state.busy || vm.busy -> StudioBadgeTone.BUSY
-                                        else -> StudioBadgeTone.NEUTRAL
-                                    }
-                                    Box(
-                                        Modifier
-                                            .padding(end = 12.dp)
-                                            .clip(CircleShape)
-                                            .clickable(role = Role.Button) { vm.go(StudioPage.SERVICES) },
-                                    ) {
-                                        StudioBadge(pillText, pillTone)
-                                    }
+                                if (vm.page == StudioPage.HOME) HomeStatus(vm, state)
+                                if (vm.page == StudioPage.TOOLS) {
+                                    TextButton(onClick = { vm.go(StudioPage.SERVICES) }) { Text("运行详情") }
                                 }
                             },
                         )
@@ -305,7 +285,7 @@ open class BigFishStudioActivity : ComponentActivity() {
                     if (vm.page == StudioPage.CHAT) StudioChat(vm, dockInset) { command("start", ServiceId.ASTRBOT) }
                     else if (vm.page == StudioPage.FISH_LETTERS) StudioFishLetters(dockInset)
                     else if (vm.page == StudioPage.PERSONA_LIBRARY) StudioPersonaLibrary(vm, dockInset)
-                    else if (vm.page == StudioPage.ME || vm.page == StudioPage.TOOLS) {
+                    else if (root) {
                         directoryState.SaveableStateProvider(vm.page.name) {
                             // Exclude the floating dock from the scroll viewport so focus and
                             // accessibility scrolling never place a setting behind a tab.
@@ -316,7 +296,10 @@ open class BigFishStudioActivity : ComponentActivity() {
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    StudioDirectory(vm)
+                                    if (vm.page == StudioPage.HOME) {
+                                        StudioHome(vm, state, command)
+                                        StudioHomeUpdateBanner()
+                                    } else StudioDirectory(vm, state, command)
                                 }
                             }
                         }
@@ -331,7 +314,6 @@ open class BigFishStudioActivity : ComponentActivity() {
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             when (vm.page) {
-                                StudioPage.HOME -> StudioHome(vm, state, command)
                                 StudioPage.SETUP -> StudioSetup(vm, state, command)
                                 StudioPage.MODEL -> StudioModelPage(vm, state)
                                 StudioPage.PROVIDERS -> StudioProviders(vm)
@@ -367,123 +349,6 @@ open class BigFishStudioActivity : ComponentActivity() {
             }
         }
     }
-}
-
-@Composable private fun StudioHome(vm: StudioModel, state: ManagerState, command: (String, ServiceId?) -> Unit) {
-    val qq = state.services.getValue(ServiceId.SNOWLUMA)
-    val bot = state.services.getValue(ServiceId.ASTRBOT)
-    val fish by rememberFishCompanionState()
-    val fishBrowsing = bot.ready && fish.browsing
-    val online = qq.qq == QqState.ONLINE && qq.oneBot == OneBotState.CONNECTED && qq.ready && bot.ready
-    val reconnect by AutoReconnectStore.state.collectAsStateWithLifecycle()
-    val running = state.services.values.any { it.desiredRunning }
-    val needsSetup = !state.componentsReady || !vm.configured
-    val enabled = !state.busy && !vm.busy && vm.loaded
-    val localReady = bot.ready && !needsSetup && !vm.pendingConfig
-    val title = when {
-        !vm.loaded -> "正在读取状态"
-        needsSetup -> if (state.componentsReady) "连接云端模型" else "欢迎来到鲸语"
-        vm.pendingConfig -> "模型配置待应用"
-        localReady -> when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
-            in 5..10 -> "早上好"
-            in 11..13 -> "中午好"
-            in 14..17 -> "下午好"
-            else -> "晚上好"
-        }
-        bot.desiredRunning -> "正在连接引擎"
-        else -> if (vm.ownerSaved) "机器人已停止" else "开始本机对话"
-    }
-    val action = when {
-        !vm.loaded -> "请稍候"
-        needsSetup -> if (state.componentsReady) "继续设置" else "开始设置"
-        vm.pendingConfig -> "查看待应用配置"
-        localReady -> if (vm.receivedChatReply || vm.messages.isNotEmpty()) "继续对话" else "试发第一句话"
-        bot.desiredRunning -> "查看运行详情"
-        vm.ownerSaved && !running -> "启动机器人和 QQ"
-        else -> "启动本机对话"
-    }
-    val colors = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge)) {
-        StudioSea(Modifier.matchParentSize())
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(Modifier.size(62.dp).clip(MaterialTheme.shapes.large)
-                    .clickable(role = Role.Button, onClickLabel = "打开鱼鱼来信") { vm.go(StudioPage.FISH_LETTERS) }) {
-                    StudioFishMascot(fishBrowsing, Modifier.fillMaxSize())
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
-                    Text(
-                        when {
-                            !vm.loaded -> "正在检查运行环境"
-                            needsSetup -> if (state.componentsReady) "运行环境已就绪" else "三步开启聊天"
-                            vm.pendingConfig -> "应用改动后再试聊"
-                            localReady -> vm.model
-                            vm.ownerSaved -> vm.model
-                            else -> "本机聊天无需登录 QQ"
-                        },
-                        maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
-                    )
-                }
-            }
-            LiquidButton(
-                onClick = {
-                    when {
-                        needsSetup || vm.pendingConfig -> vm.go(StudioPage.SETUP)
-                        localReady -> vm.go(StudioPage.CHAT, true)
-                        bot.desiredRunning -> vm.go(StudioPage.SERVICES)
-                        vm.ownerSaved && !running -> command("start", null)
-                        else -> command("start", ServiceId.ASTRBOT)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(), enabled = enabled,
-            ) { Text(action) }
-        }
-    }
-    StudioPendingConfig(vm, enabled)
-    if (!needsSetup && !running && vm.ownerSaved && !vm.pendingConfig) {
-        LiquidOutlinedButton(onClick = { command("start", ServiceId.ASTRBOT) },
-            modifier = Modifier.fillMaxWidth(), enabled = enabled) { Text("只启动本机对话") }
-    }
-    if (!needsSetup || running) {
-        StudioCard {
-            Column {
-                val qqLabel = when {
-                    online -> "已连接"
-                    reconnect.exhausted -> "自动重连已暂停"
-                    reconnect.delayMillis != null -> "等待第 ${reconnect.attempt} 次重连"
-                    !qq.desiredRunning && !qq.ready -> if (vm.ownerSaved) "未启动" else "可选"
-                    qq.qq == QqState.ONLINE -> channelLabel(state, qq)
-                    else -> qqAccountLabel(state, qq)
-                }
-                StudioTile("QQ 登录", qqLabel, { vm.go(StudioPage.QQ) }, iconRes = R.drawable.ic_bot)
-                StudioInsetDivider(46.dp)
-                StudioTile("运行详情", "", { vm.go(StudioPage.SERVICES) }, iconRes = R.drawable.ic_settings)
-                if (running && (!bot.ready || (qq.desiredRunning && !online))) {
-                    StudioInsetDivider(46.dp)
-                    StudioTile("为什么没回复？", "", { vm.go(StudioPage.DIAGNOSTICS) }, iconRes = R.drawable.ic_info)
-                }
-            }
-        }
-        if (running) LiquidOutlinedButton(onClick = { command("stop", null) },
-            modifier = Modifier.fillMaxWidth(), enabled = enabled) { Text("停止服务") }
-    }
-    StudioCard {
-        Column {
-            if (needsSetup) {
-                StudioTile("从备份恢复", "", { vm.go(StudioPage.BACKUP) }, iconRes = R.drawable.ic_backup)
-                StudioInsetDivider(46.dp)
-                StudioTile("使用指南", "", { vm.go(StudioPage.GUIDE) }, iconRes = R.drawable.ic_document)
-            } else {
-                StudioTile("人设仓库", "", { vm.go(StudioPage.PERSONA_LIBRARY) }, iconRes = R.drawable.ic_persona)
-                StudioInsetDivider(46.dp)
-                StudioTile("鱼鱼来信", if (fishBrowsing) "鱼鱼正在挑内容" else "", { vm.go(StudioPage.FISH_LETTERS) },
-                    badge = if (fish.hasNewLetter) "新来信" else null, iconRes = R.drawable.ic_document)
-            }
-        }
-    }
-    StudioHomeUpdateBanner()
 }
 
 @Composable private fun StudioPendingConfig(vm: StudioModel, enabled: Boolean) {
@@ -565,7 +430,7 @@ open class BigFishStudioActivity : ComponentActivity() {
                 StudioTile("接入 QQ", if (vm.ownerSaved) "登录机器人小号" else "可选，先绑定主人 QQ",
                     { if (vm.ownerSaved) vm.go(StudioPage.QQ) else vm.bindOwner() }, iconRes = R.drawable.ic_bot)
                 StudioInsetDivider(46.dp)
-                StudioTile("云端模型", vm.model, { vm.go(StudioPage.MODEL) }, iconRes = R.drawable.ic_ai)
+                StudioTile("云端模型", vm.savedModel, { vm.go(StudioPage.MODEL) }, iconRes = R.drawable.ic_ai)
             } else {
                 StudioTile("从备份恢复", "", { vm.go(StudioPage.BACKUP) }, iconRes = R.drawable.ic_import)
             }
@@ -778,11 +643,11 @@ open class BigFishStudioActivity : ComponentActivity() {
     }
     val bot = state.services.getValue(ServiceId.ASTRBOT)
     val enabled = !state.busy && !vm.busy && vm.loaded
-    val online = service.qq == QqState.ONLINE
-    val connected = service.oneBot == OneBotState.CONNECTED
+    val online = service.signedIn
+    val connected = service.connectedTo(bot)
     val showSetup = !state.componentsReady || !vm.configured || vm.pendingConfig
     StudioCard(when {
-        online && connected && bot.ready -> "QQ 已连接"
+        connected -> "QQ 已连接"
         showSetup -> "先完成初次设置"
         !vm.ownerSaved -> "先绑定主人 QQ"
         service.qq == QqState.VERIFICATION_REQUIRED -> "请完成 QQ 验证"
@@ -792,7 +657,7 @@ open class BigFishStudioActivity : ComponentActivity() {
         Text(when {
             showSetup -> "先准备运行环境，应用模型设置。"
             !vm.ownerSaved -> "填你日常使用的号码，用来给机器人发消息。"
-            online && connected && bot.ready -> "用主人 QQ 私聊小号试试。收起画面后，机器人会继续运行。"
+            connected -> "用主人 QQ 私聊小号试试。收起画面后，机器人会继续运行。"
             online && !bot.desiredRunning -> "启动思考引擎后，机器人才能回复消息。"
             online -> "QQ 已经登录，等消息通道连通后再试聊。"
             else -> "在登录画面里使用机器人小号。扫码时，在另一台设备上用小号打开 QQ 扫一扫。"
@@ -883,7 +748,7 @@ open class BigFishStudioActivity : ComponentActivity() {
     ServiceId.entries.forEach { id ->
         val status = state.services.getValue(id)
         StudioCard(if (id == ServiceId.ASTRBOT) "思考引擎" else "QQ 连接", if (id == ServiceId.ASTRBOT) "AstrBot" else "SnowLuma 2.4.2 · Linux QQ") {
-            StudioStatus("当前状态", layerLabel(status), status.ready)
+            StudioStatus("当前状态", layerLabel(status), status.confirmed)
             state.versions[id.label]?.let { StudioStatus("组件版本", it) }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 LiquidButton(onClick = { command(if (status.desiredRunning) "stop" else "start", id) }, Modifier.weight(1f), enabled = !state.busy && state.componentsReady) { Text(if (status.desiredRunning) "停止" else "启动") }
@@ -907,7 +772,8 @@ private fun preparingRuntime(state: ManagerState): Boolean {
 
 internal fun qqAccountLabel(state: ManagerState, qq: ServiceStatus): String = when {
     preparingRuntime(state) -> "正在准备运行层"
-    qq.qq == QqState.ONLINE -> "已登录"
+    qq.signedIn -> "已登录"
+    !qq.confirmed -> layerLabel(qq)
     qq.qq == QqState.OFFLINE -> "已掉线"
     qq.qq == QqState.VERIFICATION_REQUIRED -> "等待验证"
     qq.desiredRunning && qq.process == ProcessState.RUNNING -> "已启动，等待登录"
@@ -916,9 +782,9 @@ internal fun qqAccountLabel(state: ManagerState, qq: ServiceStatus): String = wh
 }
 
 internal fun channelLabel(state: ManagerState, qq: ServiceStatus): String = when {
-    qq.oneBot == OneBotState.CONNECTED -> "已连通"
+    qq.connectedTo(state.services.getValue(ServiceId.ASTRBOT)) -> "已连通"
     preparingRuntime(state) -> "等待运行层准备完成"
-    qq.desiredRunning && qq.process == ProcessState.RUNNING && qq.qq == QqState.ONLINE -> "已登录，等待消息通道"
+    qq.signedIn -> "已登录，等待消息通道"
     qq.desiredRunning || state.busy -> "等待连接"
     else -> "等待连接"
 }
@@ -926,8 +792,8 @@ internal fun channelLabel(state: ManagerState, qq: ServiceStatus): String = when
 @Composable private fun StartupChecklist(state: ManagerState, qq: ServiceStatus, configured: Boolean) {
     val prepared = state.componentsReady && !preparingRuntime(state)
     val started = qq.process == ProcessState.RUNNING || qq.ready
-    val loggedIn = qq.qq == QqState.ONLINE
-    val connected = qq.oneBot == OneBotState.CONNECTED
+    val loggedIn = qq.signedIn
+    val connected = qq.connectedTo(state.services.getValue(ServiceId.ASTRBOT))
     StudioCard("启动进度") {
         StudioStatus("环境就绪", if (state.componentsReady) "完成" else "进行中", state.componentsReady)
         StudioStatus("准备运行层", when {
@@ -1010,10 +876,16 @@ internal fun channelLabel(state: ManagerState, qq: ServiceStatus): String = when
 }
 
 internal fun layerLabel(status: ServiceStatus): String = when (status.process) {
-    ProcessState.RUNNING -> if (status.ready) "运行中" else "已启动，等待就绪"
+    ProcessState.RUNNING -> when (status.health) {
+        HealthState.AVAILABLE -> "运行中"
+        HealthState.DISABLED -> "运行中，接口已关闭"
+        HealthState.RECHECKING -> "正在复查"
+        HealthState.UNRESPONSIVE -> "无响应"
+        else -> "已启动，等待就绪"
+    }
     ProcessState.STARTING -> "正在启动"
     ProcessState.STOPPING -> "正在停止"
-    ProcessState.CRASHED -> status.detail.ifBlank { "异常退出" }
+    ProcessState.CRASHED -> if (status.retryPending) "等待自动重启" else status.detail.ifBlank { "异常退出" }
     ProcessState.STOPPED -> "已停止"
 }
 

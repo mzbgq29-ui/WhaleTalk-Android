@@ -120,7 +120,7 @@ import org.json.JSONObject
                         StudioMascot(Modifier.fillMaxSize())
                     }
                     Text("和鲸语聊点什么", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(if (vm.configured) vm.model else "请先配置云端模型", style = MaterialTheme.typography.bodySmall,
+                    Text(if (vm.configured) vm.savedModel else "请先配置云端模型", style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),

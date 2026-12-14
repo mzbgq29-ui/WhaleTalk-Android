@@ -38,18 +38,18 @@ import kotlinx.coroutines.*
         if (!vm.configured) add("到云端模型填写服务商、API Key 和模型名称，再点「查看改动」与「现在应用」。" to StudioPage.MODEL)
         if (vm.pendingConfig) add("有配置等待应用，可回到初次设置立即应用。" to StudioPage.SETUP)
         if (bot.process == ProcessState.CRASHED) add("AstrBot 意外退出，请查看运行日志。" to StudioPage.LOGS)
-        if (qq.process == ProcessState.CRASHED) add("QQ 连接服务意外退出，查看日志后可在「QQ 登录」页重新启动。" to StudioPage.QQ)
+        if (qq.process == ProcessState.CRASHED) add("QQ 连接服务意外退出，可在运行详情中重启。" to StudioPage.SERVICES)
         if (state.componentsReady && !bot.desiredRunning && !qq.desiredRunning) add("服务已停止，可在运行页启动。" to StudioPage.HOME)
-        when (qq.qq) {
+        if (qq.confirmed) when (qq.qq) {
             QqState.LOGGED_OUT -> add("QQ 尚未登录。" to StudioPage.QQ)
             QqState.VERIFICATION_REQUIRED -> add("QQ 需要安全验证。" to StudioPage.QQ)
             QqState.OFFLINE -> add("QQ 已掉线，请查看登录画面。" to StudioPage.QQ)
             else -> Unit
         }
-        if (qq.qq == QqState.ONLINE && qq.oneBot != OneBotState.CONNECTED) add("QQ 已登录但消息通道尚未连通，先确认思考引擎正在运行，再查看连接日志。" to StudioPage.SERVICES)
+        if (qq.signedIn && !qq.connectedTo(bot)) add("QQ 已登录但消息通道尚未连通，先确认思考引擎正在运行，再查看连接日志。" to StudioPage.SERVICES)
         if (bot.health == HealthState.UNRESPONSIVE) add("思考引擎没有及时响应，可先查看日志，确认没有维护任务后重新启动。" to StudioPage.LOGS)
     }
-    val primary = suggestions.firstOrNull() ?: if (qq.oneBot == OneBotState.CONNECTED) {
+    val primary = suggestions.firstOrNull() ?: if (qq.connectedTo(bot)) {
         "消息通道已连通。请用主人 QQ 私聊机器人小号。私聊有回复、群聊没有时，可试算群允许名单与唤醒规则。" to StudioPage.ACCESS
     } else {
         "尚未确认消息通道状态，请查看运行详情。" to StudioPage.SERVICES
@@ -68,9 +68,9 @@ import kotlinx.coroutines.*
     StudioCard("状态详情") {
         StudioStatus("运行环境", if (state.componentsReady) "已准备" else "待准备", state.componentsReady)
         StudioStatus("模型配置", if (vm.configured) "已保存" else "未保存", vm.configured)
-        StudioStatus("思考引擎", layerLabel(bot), bot.ready)
-        StudioStatus("QQ 登录", qqAccountLabel(state, qq), qq.qq == QqState.ONLINE)
-        StudioStatus("消息通道", channelLabel(state, qq), qq.oneBot == OneBotState.CONNECTED)
+        StudioStatus("思考引擎", layerLabel(bot), bot.confirmed)
+        StudioStatus("QQ 登录", qqAccountLabel(state, qq), qq.signedIn)
+        StudioStatus("消息通道", channelLabel(state, qq), qq.connectedTo(bot))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LiquidOutlinedButton(onClick = { revision++ }, Modifier.weight(1f), enabled = !reading) { Text(if (reading) "检查中…" else "重新检查") }
             LiquidOutlinedButton(onClick = {

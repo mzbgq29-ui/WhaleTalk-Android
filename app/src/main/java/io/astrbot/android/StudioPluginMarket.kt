@@ -48,7 +48,7 @@ import org.json.JSONObject
         }
     }
     StudioCard("人设和插件有什么区别？", "人设改变聊天风格。插件为机器人增加额外功能。") {
-        StudioTile("寻找或导入人设", "工具 → 人设与插件 → 人设仓库", { vm.go(StudioPage.PERSONA_LIBRARY) })
+        StudioTile("寻找或导入人设", "管理 → 人设仓库", { vm.go(StudioPage.PERSONA_LIBRARY) })
         StudioTile("市场打不开？", "回到插件页，可从 GitHub 仓库或手机 ZIP 安装", { vm.go(StudioPage.PLUGINS) })
     }
     failure?.let { StudioEmpty("暂时无法连接市场", it) }

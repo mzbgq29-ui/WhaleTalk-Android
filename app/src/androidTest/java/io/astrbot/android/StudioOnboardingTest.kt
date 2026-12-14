@@ -4,13 +4,40 @@ package io.astrbot.android
 
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
+
+// The top app bar can have the same title as the selected tab.
+internal fun ComposeTestRule.managementTab() = onNode(
+    hasText("管理") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+)
+
+internal fun ComposeTestRule.captureStudioPreview(name: String) {
+    if (InstrumentationRegistry.getArguments().getString("capture") != "true") return
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    waitForIdle()
+    instrumentation.waitForIdleSync()
+    val folder = File(instrumentation.targetContext.filesDir, "ui-preview").apply { mkdirs() }
+    // Capture the frame drawn by Compose, not the previously presented display buffer.
+    val bitmap = try {
+        onRoot().captureToImage().asAndroidBitmap()
+    } catch (_: ComposeTimeoutException) {
+        // The emulator sometimes misses the redraw callback when a window finishes resizing.
+        waitForIdle()
+        requireNotNull(instrumentation.uiAutomation.takeScreenshot()) { "Could not capture $name" }
+    }
+    try {
+        File(folder, "$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+    } finally { bitmap.recycle() }
+}
 
 /** CI starts each scenario on a fresh disposable emulator installation. */
 class StudioOnboardingTest {
@@ -30,23 +57,7 @@ class StudioOnboardingTest {
         rule.onNodeWithText(text).assertIsEnabled().performClick()
     }
     private fun back() = rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
-    private fun screen(name: String) {
-        if (InstrumentationRegistry.getArguments().getString("capture") != "true") return
-        rule.waitForIdle()
-        instrumentation.waitForIdleSync()
-        val folder = File(instrumentation.targetContext.filesDir, "ui-preview").apply { mkdirs() }
-        // Capture the frame drawn by Compose, not the previously presented display buffer.
-        val bitmap = try {
-            rule.onRoot().captureToImage().asAndroidBitmap()
-        } catch (_: ComposeTimeoutException) {
-            // The emulator sometimes misses the redraw callback when a window finishes resizing.
-            rule.waitForIdle()
-            requireNotNull(instrumentation.uiAutomation.takeScreenshot()) { "Could not capture $name" }
-        }
-        try {
-            File(folder, "$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-        } finally { bitmap.recycle() }
-    }
+    private fun screen(name: String) = rule.captureStudioPreview(name)
     @Test fun firstVisitResumesThenUnlocksAndReplayIsOptional() {
         visible("欢迎来到鲸语")
         rule.onNodeWithText("运行").assertDoesNotExist()
@@ -120,10 +131,18 @@ class StudioOnboardingTest {
         press("清除")
         visible("高级管理")
         screen("10-large-settings")
-        press("工具")
+        rule.managementTab().assertIsDisplayed().performClick()
         visible("人设仓库")
-        screen("11-tools")
-        rule.onNode(hasSetTextAction()).performTextInput("密钥")
+        visible("云端模型")
+        rule.managementTab().assertIsSelected()
+        screen("11-management")
+        rule.onNodeWithText("回复规则").performScrollTo().assertIsDisplayed().performClick()
+        visible("允许谁聊天")
+        screen("11a-rules")
+        back()
+        visible("人设仓库")
+        rule.managementTab().assertIsSelected()
+        rule.onNode(hasSetTextAction()).performScrollTo().assertIsDisplayed().performTextInput("密钥")
         rule.onNode(hasSetTextAction()).performImeAction()
         press("云端模型")
         visible("模型 API 填写教程")

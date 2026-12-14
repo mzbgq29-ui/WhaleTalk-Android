@@ -105,7 +105,7 @@ internal fun rememberFishCompanionState(): State<FishCompanionState> {
 internal fun StudioFishMascot(browsing: Boolean, modifier: Modifier = Modifier) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val state by lifecycle.currentStateFlow.collectAsStateWithLifecycle()
-    if (browsing && state.isAtLeast(Lifecycle.State.RESUMED)) {
+    if (browsing && !LocalReduceMotion.current && state.isAtLeast(Lifecycle.State.RESUMED)) {
         val transition = rememberInfiniteTransition(label = "fish-browsing")
         val offset by transition.animateFloat(
             initialValue = 0f,

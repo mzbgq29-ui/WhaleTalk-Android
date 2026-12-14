@@ -93,7 +93,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
                 drawPath(bubble, color, style = stroke)
                 for (x in listOf(8.5f, 12f, 15.5f)) drawCircle(color, 1.05f * unit, point(x, 11f))
             }
-            "工具" -> {
+            "管理" -> {
                 for (x in listOf(3.5f, 13.5f)) {
                     for (y in listOf(3.5f, 13.5f)) {
                         if (selected) {
@@ -314,6 +314,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
     enabled: Boolean = true,
     hint: String? = null,
     clearable: Boolean = false,
+    search: Boolean = false,
     minimumLines: Int = if (multiline) 4 else 1,
     onDone: (() -> Unit)? = null,
 ) {
@@ -335,13 +336,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
         maxLines = if (multiline) 12 else 1,
         singleLine = !multiline,
         supportingText = if (hint == null) null else ({ Text(hint) }),
-        shape = RoundedCornerShape(14.dp),
+        shape = if (search) CircleShape else RoundedCornerShape(14.dp),
+        leadingIcon = if (search) ({ Icon(painterResource(R.drawable.ic_search), null, Modifier.size(22.dp)) }) else null,
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = colors.surface,
-            unfocusedContainerColor = colors.surfaceContainer,
+            unfocusedContainerColor = if (search) colors.surface else colors.surfaceContainer,
             disabledContainerColor = colors.surfaceContainer.copy(alpha = 0.6f),
             focusedBorderColor = colors.primary,
-            unfocusedBorderColor = colors.outlineVariant,
+            unfocusedBorderColor = if (search) colors.outlineVariant.copy(alpha = .45f) else colors.outlineVariant,
         ),
         visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
         trailingIcon = when {

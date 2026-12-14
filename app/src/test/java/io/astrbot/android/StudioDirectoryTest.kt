@@ -27,4 +27,25 @@ class StudioDirectoryTest {
         assertTrue(directoryMatches("图片识图").isEmpty())
         assertTrue(directoryMatches("没有这个功能").isEmpty())
     }
+
+    @Test fun shortcutsKeepOrderAndRejectObsoleteOrIneligibleRoutes() {
+        val pages = listOf(PLUGINS, HISTORY, PERSONAS, ACCESS)
+        assertEquals(pages, decodeShortcuts(encodeShortcuts(pages)))
+        assertEquals(defaultShortcuts, decodeShortcuts(null))
+        assertEquals(defaultShortcuts, decodeShortcuts("HOME,LOGS,TERMINAL,missing"))
+        assertEquals(listOf(ACCESS, HISTORY), decodeShortcuts("ACCESS,HISTORY,ACCESS,,ME"))
+        assertEquals(pages, decodeShortcuts(encodeShortcuts(pages + MODEL)))
+    }
+
+    @Test fun movingShortcutsKeepsEveryManagementPageDiscoverableExactlyOnce() {
+        val all = managementGroups(emptyList()).flatMap { it.second }
+        for (pins in listOf(defaultShortcuts, listOf(STATS), listOf(PLUGINS, PLUGIN_MARKET, CAPABILITIES, SCHEDULE))) {
+            val groups = managementGroups(pins)
+            assertTrue(groups.none { it.second.isEmpty() })
+            val visible = pins + groups.flatMap { it.second }
+            assertEquals(all.toSet(), visible.toSet())
+            assertEquals(visible.size, visible.distinct().size)
+        }
+        assertTrue(ACCESS in directoryMatches("对话与模型"))
+    }
 }

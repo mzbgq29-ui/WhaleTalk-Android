@@ -15,7 +15,8 @@ import org.json.JSONObject
 import org.json.JSONArray
 
 internal enum class StudioPage(val title: String, val section: String = "鲸鱼工作室") {
-    HOME("运行"), CHAT("聊天"), TOOLS("工具"), ME("设置"),
+    // Keep the stored route name for existing shortcuts and notification intents.
+    HOME("运行"), CHAT("聊天"), TOOLS("管理"), ME("设置"),
     SETUP("初次设置", "准备环境、保存模型、试聊，再按需接入 QQ"), MODEL("云端模型", "模型名称、服务地址、密钥和云端识图"), PROVIDERS("模型库", "管理服务商与模型"), QQ("QQ 登录", "扫码登录或完成验证"),
     ACCESS("回复规则", "好友和群允许名单、唤醒词"), PERSONAS("人设", "查看或切换当前人设"), PERSONA_LIBRARY("人设仓库", "浏览或导入角色卡"), ENGINE("引擎设置", "AstrBot 原生设置"), CAPABILITIES("工具与技能", "扩展模型能力"), HISTORY("聊天记录", "查看历史消息"),
     SESSIONS("会话", "配置独立的聊天会话"), PLUGINS("插件", "管理已安装的插件"), PLUGIN_MARKET("发现插件", "浏览社区插件"), KNOWLEDGE("知识库", "管理文档与索引"),
@@ -45,6 +46,8 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
     var owner by mutableStateOf("")
     var endpoint by mutableStateOf(BigFishModelPresets.all.first().endpoint)
     var model by mutableStateOf(BigFishModelPresets.all.first().model)
+    var savedModel by mutableStateOf("")
+        private set
     var key by mutableStateOf("")
     var customHeaders by mutableStateOf("")
     var friends by mutableStateOf("")
@@ -146,6 +149,7 @@ internal class StudioModel(application: Application) : AndroidViewModel(applicat
         val preset = BigFishModelPresets.all.first()
         endpoint = record?.optString("endpoint", preset.endpoint) ?: preset.endpoint
         model = record?.optString("model", preset.model) ?: preset.model
+        savedModel = record?.optString("model").orEmpty()
         friends = record?.optString("friends").orEmpty()
         groups = record?.optString("groups").orEmpty()
         options = savedOptions
