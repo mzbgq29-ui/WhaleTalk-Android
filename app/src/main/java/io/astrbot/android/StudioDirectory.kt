@@ -126,37 +126,19 @@ internal fun directoryMatches(input: String): List<StudioPage> {
         }
 }
 
-@Composable internal fun StudioDirectory(vm: StudioModel, state: ManagerState, command: (String, ServiceId?) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val focus = LocalFocusManager.current
-    fun clear() { query = ""; focus.clearFocus() }
-    BackHandler(enabled = query.isNotEmpty()) { clear() }
-    StudioField(query, { query = it.take(80) }, "搜索设置和工具", search = true, clearable = true, onDone = { focus.clearFocus() })
-    val term = query.filterNot(Char::isWhitespace)
-    if (term.isNotEmpty()) {
-        val results = remember(term) { directoryMatches(term) }
-        val tutorial = listOf("重看新手引导", "新手教程", "入门教程").any { it.contains(term) }
-        if (results.isEmpty() && !tutorial) StudioCard {
-            Text("没有找到相关功能", style = MaterialTheme.typography.titleMedium)
-            Text("试试「模型」「字号」或「重连」。", style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = ::clear) { Text("清空搜索") }
-        } else StudioCard {
-            Column {
-                if (tutorial) ReplayTile(vm)
-                results.forEachIndexed { i, page ->
-                    if (i > 0 || tutorial) StudioInsetDivider(46.dp)
-                    val bindOwner = page == MODEL && (term.contains("主人") || term.contains("绑定"))
-                    val hint = if (bindOwner) "绑定主人 QQ" else page.section
-                    StudioTile(page.title, hint, {
-                        focus.clearFocus()
-                        if (bindOwner) vm.bindOwner() else vm.go(page)
-                    }, iconRes = studioPageIcon(page))
-                }
-            }
-        }
-    } else if (vm.page == TOOLS) {
+@Composable internal fun StudioDirectory(
+    vm: StudioModel,
+    state: ManagerState,
+    command: (String, ServiceId?) -> Unit,
+    showSearch: Boolean,
+    closeSearch: (() -> Unit)?,
+) {
+    // The short-lived compact search field owns its query. Closing it discards the query,
+    // while following a result keeps it in the tab's SaveableStateProvider.
+    if (showSearch && DirectorySearch(vm, closeSearch)) return
+    if (vm.page == TOOLS) {
         StudioManagementPanel(vm, state, command)
-        ManagementDirectory(vm)
+        ManagementDirectory(vm, compact = closeSearch != null)
     } else {
         StudioSectionHeader("常用")
         DirectorySurface { DirectoryRows(vm, common) }
@@ -179,6 +161,43 @@ internal fun directoryMatches(input: String): List<StudioPage> {
     }
 }
 
+@Composable private fun DirectorySearch(vm: StudioModel, closeSearch: (() -> Unit)?): Boolean {
+    var query by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    fun clear() { query = ""; focus.clearFocus() }
+    BackHandler(enabled = closeSearch != null || query.isNotEmpty()) {
+        clear()
+        closeSearch?.invoke()
+    }
+    val focusOnOpen = remember { closeSearch != null && query.isEmpty() }
+    StudioField(query, { query = it.take(80) }, "搜索设置和工具", search = true, clearable = true,
+        focusOnOpen = focusOnOpen, onDone = { focus.clearFocus() })
+    val term = query.filterNot(Char::isWhitespace)
+    if (term.isNotEmpty()) {
+        val results = remember(term) { directoryMatches(term) }
+        val tutorial = listOf("重看新手引导", "新手教程", "入门教程").any { it.contains(term) }
+        if (results.isEmpty() && !tutorial) StudioCard {
+            Text("没有找到相关功能", style = MaterialTheme.typography.titleMedium)
+            Text("试试「模型」「字号」或「重连」。", style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = ::clear) { Text("清空搜索") }
+        } else StudioCard {
+            Column {
+                if (tutorial) ReplayTile(vm)
+                results.forEachIndexed { i, page ->
+                    if (i > 0 || tutorial) StudioInsetDivider(46.dp)
+                    val bindOwner = page == MODEL && (term.contains("主人") || term.contains("绑定"))
+                    val hint = if (bindOwner) "绑定主人 QQ" else page.section
+                    StudioTile(page.title, hint, {
+                        focus.clearFocus()
+                        if (bindOwner) vm.bindOwner() else vm.go(page)
+                    }, iconRes = studioPageIcon(page))
+                }
+            }
+        }
+    }
+    return term.isNotEmpty()
+}
+
 @Composable private fun ReplayTile(vm: StudioModel) {
     StudioTile("重看新手引导", "", { vm.replayingGuide = true }, iconRes = R.drawable.ic_play)
 }
@@ -196,7 +215,7 @@ internal fun directoryMatches(input: String): List<StudioPage> {
     Column(Modifier.fillMaxWidth().studioGlass().padding(horizontal = 16.dp, vertical = 6.dp), content = content)
 }
 
-@Composable private fun ManagementDirectory(vm: StudioModel) {
+@Composable private fun ManagementDirectory(vm: StudioModel, compact: Boolean) {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("bigfish-ui", 0) }
     var shortcuts by remember(prefs) { mutableStateOf(decodeShortcuts(prefs.all[SHORTCUT_PREF] as? String)) }
@@ -206,9 +225,11 @@ internal fun directoryMatches(input: String): List<StudioPage> {
             StudioSectionHeader("常用入口", Modifier.weight(1f))
             TextButton(onClick = { editing = true }) { Text("编辑") }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth().studioGlass().padding(8.dp)) {
-            val minCell = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.fontSize.toDp() * 5 + 4.dp }
+        BoxWithConstraints(Modifier.fillMaxWidth().studioGlass().padding(if (compact) 5.dp else 8.dp)) {
+            val em = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.fontSize.toDp() }
+            val minCell = if (compact) em * 4 + 42.dp else em * 5 + 4.dp
             val columns = when {
+                compact -> if (maxWidth >= minCell * 2 && shortcuts.size > 1) 2 else 1
                 maxWidth >= minCell * shortcuts.size -> shortcuts.size
                 maxWidth >= minCell * 2 -> 2
                 else -> 1
@@ -217,8 +238,13 @@ internal fun directoryMatches(input: String): List<StudioPage> {
                 shortcuts.chunked(columns).forEach { row ->
                     Row(Modifier.fillMaxWidth()) {
                         row.forEach { page ->
-                            Column(Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
-                                .clickable(role = Role.Button) { vm.go(page) }.padding(vertical = 10.dp),
+                            val cell = Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
+                                .clickable(role = Role.Button) { vm.go(page) }
+                            if (compact) Row(cell.heightIn(min = 48.dp).padding(horizontal = 3.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                ShortcutIcon(page, small = true)
+                                Text(page.title, style = MaterialTheme.typography.labelMedium)
+                            } else Column(cell.padding(vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(7.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                 ShortcutIcon(page)
@@ -278,7 +304,7 @@ internal fun directoryMatches(input: String): List<StudioPage> {
     )
 }
 
-@Composable private fun ShortcutIcon(page: StudioPage) {
+@Composable private fun ShortcutIcon(page: StudioPage, small: Boolean = false) {
     val dark = LocalBigFishDark.current
     val tint = when (page) {
         ACCESS, FISH_LETTERS, SCHEDULE, BACKUP -> if (dark) Color(0xFF78E4CC) else Color(0xFF00766C)
@@ -286,9 +312,9 @@ internal fun directoryMatches(input: String): List<StudioPage> {
         PLUGINS, PLUGIN_MARKET, CAPABILITIES -> if (dark) Color(0xFFFFBE91) else Color(0xFFAF501D)
         else -> MaterialTheme.colorScheme.primary
     }
-    Box(Modifier.size(42.dp).background(Brush.linearGradient(listOf(tint.copy(alpha = .22f),
+    Box(Modifier.size(if (small) 30.dp else 42.dp).background(Brush.linearGradient(listOf(tint.copy(alpha = .22f),
         tint.copy(alpha = .06f))), CircleShape), contentAlignment = Alignment.Center) {
-        Icon(painterResource(studioPageIcon(page)), null, Modifier.size(23.dp), tint)
+        Icon(painterResource(studioPageIcon(page)), null, Modifier.size(if (small) 19.dp else 23.dp), tint)
     }
 }
 

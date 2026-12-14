@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalDensity
@@ -171,6 +172,9 @@ open class BigFishStudioActivity : ComponentActivity() {
         val dockInset = if (dockVisible) studioDockHeight() + 28.dp else 0.dp
         var hiddenError by remember(state.error, state.completedOperation) { mutableStateOf(false) }
         val directoryState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+        val compactManagement = vm.page == StudioPage.TOOLS &&
+            (LocalBigFishCompact.current || LocalConfiguration.current.screenWidthDp < 360)
+        var searchingManagement by rememberSaveable { mutableStateOf(false) }
         Box(Modifier.fillMaxSize()) {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
@@ -186,12 +190,17 @@ open class BigFishStudioActivity : ComponentActivity() {
                                     when (vm.page) {
                                         StudioPage.HOME -> "鲸语"
                                         StudioPage.CHAT -> vm.chatTitle
-                                        StudioPage.TOOLS -> "机器人管理"
+                                        StudioPage.TOOLS -> when {
+                                            compactManagement && searchingManagement -> "搜索"
+                                            compactManagement && LocalDensity.current.fontScale > 1.5f -> "管理"
+                                            else -> "机器人管理"
+                                        }
                                         else -> vm.page.title
                                     },
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    style = if (vm.page == StudioPage.CHAT) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                                    style = if (vm.page == StudioPage.CHAT || compactManagement) MaterialTheme.typography.titleMedium
+                                        else MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                 )
                             },
@@ -209,7 +218,18 @@ open class BigFishStudioActivity : ComponentActivity() {
                                 if (vm.page == StudioPage.CHAT) ChatHeaderActions(vm)
                                 if (vm.page == StudioPage.HOME) HomeStatus(vm, state)
                                 if (vm.page == StudioPage.TOOLS) {
-                                    TextButton(onClick = { vm.go(StudioPage.SERVICES) }) { Text("运行详情") }
+                                    if (compactManagement) {
+                                        if (searchingManagement) {
+                                            TextButton(onClick = { searchingManagement = false }) { Text("取消搜索") }
+                                        } else {
+                                            IconButton(onClick = { searchingManagement = true }) {
+                                                Icon(painterResource(R.drawable.ic_search), "搜索设置和工具")
+                                            }
+                                        }
+                                    }
+                                    if (!compactManagement || !searchingManagement) {
+                                        TextButton(onClick = { vm.go(StudioPage.SERVICES) }) { Text("运行详情") }
+                                    }
                                 }
                             },
                         )
@@ -289,17 +309,24 @@ open class BigFishStudioActivity : ComponentActivity() {
                         directoryState.SaveableStateProvider(vm.page.name) {
                             // Exclude the floating dock from the scroll viewport so focus and
                             // accessibility scrolling never place a setting behind a tab.
+                            // Searching starts at the top, without losing the place in the directory.
+                            val browsing = rememberScrollState()
+                            val scroll = if (compactManagement && searchingManagement) rememberScrollState() else browsing
                             Column(Modifier.fillMaxSize().padding(bottom = dockInset)
-                                .verticalScroll(rememberScrollState())
+                                .studioScrollEdge(scroll).verticalScroll(scroll)
                                 .padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(if (compactManagement) 6.dp else 12.dp)) {
                                     if (vm.page == StudioPage.HOME) {
                                         StudioHome(vm, state, command)
                                         StudioHomeUpdateBanner()
-                                    } else StudioDirectory(vm, state, command)
+                                    } else StudioDirectory(vm, state, command,
+                                        showSearch = !compactManagement || searchingManagement,
+                                        closeSearch = if (compactManagement) ({ searchingManagement = false }) else null,
+                                    )
                                 }
                             }
                         }

@@ -2,6 +2,7 @@
 package io.astrbot.android
 
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -100,7 +101,25 @@ import androidx.compose.ui.unit.dp
         Color.Transparent, MaterialTheme.colorScheme.primary.copy(alpha = .22f), Color.White.copy(alpha = .52f)))
     Box(Modifier.fillMaxWidth().clip(shape).border(1.dp, edge, shape)) {
         StudioSea(Modifier.matchParentSize(), moving)
-        Column(Modifier.fillMaxWidth().padding(if (LocalBigFishCompact.current) 14.dp else 18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        val compact = LocalBigFishCompact.current
+        Column(Modifier.fillMaxWidth().padding(if (compact) 11.dp else 18.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp), content = content)
+    }
+}
+
+/** Keep the dock's hit area separate while softening the end of a continuing list. */
+@Composable internal fun Modifier.studioScrollEdge(scroll: ScrollState): Modifier {
+    val surface = MaterialTheme.colorScheme.background
+    return drawWithCache {
+        val height = 14.dp.toPx().coerceAtMost(size.height)
+        val fade = Brush.verticalGradient(listOf(surface.copy(alpha = 0f), surface),
+            startY = size.height - height, endY = size.height)
+        onDrawWithContent {
+            drawContent()
+            if (scroll.canScrollForward && height > 0f) {
+                drawRect(fade, topLeft = Offset(0f, size.height - height),
+                    size = androidx.compose.ui.geometry.Size(size.width, height))
+            }
+        }
     }
 }

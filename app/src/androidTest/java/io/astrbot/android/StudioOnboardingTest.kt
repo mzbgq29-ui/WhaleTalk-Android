@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Rule
@@ -19,6 +20,12 @@ import java.io.File
 internal fun ComposeTestRule.managementTab() = onNode(
     hasText("管理") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
 )
+
+internal fun ComposeTestRule.assertDefaultShortcutsVisible() {
+    for (label in listOf("云端模型", "回复规则", "人设仓库", "插件")) {
+        onNodeWithText(label).assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(48.dp)
+    }
+}
 
 internal fun ComposeTestRule.captureStudioPreview(name: String) {
     if (InstrumentationRegistry.getArguments().getString("capture") != "true") return
@@ -136,19 +143,50 @@ class StudioOnboardingTest {
         visible("云端模型")
         rule.managementTab().assertIsSelected()
         screen("11-management")
-        rule.onNodeWithText("回复规则").performScrollTo().assertIsDisplayed().performClick()
+        rule.assertDefaultShortcutsVisible()
+        rule.onNodeWithText("回复规则").performClick()
         visible("允许谁聊天")
         screen("11a-rules")
         back()
         visible("人设仓库")
         rule.managementTab().assertIsSelected()
+        val compact = rule.activity.resources.configuration.let { it.screenWidthDp < 360 || it.fontScale > 1.25f || it.screenHeightDp < 520 }
+        if (compact) {
+            fun openSearch() {
+                rule.onNodeWithContentDescription("搜索设置和工具").assertIsDisplayed().performClick()
+                rule.onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()
+            }
+            rule.onNodeWithText("定时任务").performScrollTo().assertIsDisplayed()
+            openSearch()
+            rule.onNode(hasSetTextAction()).performTextInput("字号")
+            visible("外观与字号")
+            press("取消搜索")
+            rule.onNode(hasSetTextAction()).assertDoesNotExist()
+            rule.onNodeWithText("定时任务").assertIsDisplayed()
+            openSearch()
+            rule.onNodeWithText("思考引擎").assertExists()
+            rule.onNode(hasSetTextAction()).performTextInput("重连")
+            rule.onNode(hasSetTextAction()).performImeAction()
+            visible("后台运行")
+            back()
+            rule.onNode(hasSetTextAction()).assertDoesNotExist()
+            rule.managementTab().assertIsSelected()
+            openSearch()
+        }
         rule.onNode(hasSetTextAction()).performScrollTo().assertIsDisplayed().performTextInput("密钥")
         rule.onNode(hasSetTextAction()).performImeAction()
+        screen("11b-search")
         press("云端模型")
         visible("模型 API 填写教程")
         screen("12-model-form")
         rule.activityRule.scenario.recreate()
         visible("模型 API 填写教程")
         rule.onNodeWithText("鲸语  ·  新手引导").assertDoesNotExist()
+        back()
+        visible("搜索设置和工具")
+        rule.onNode(hasSetTextAction()).assertTextContains("密钥")
+        back()
+        visible("常用入口")
+        rule.managementTab().assertIsSelected()
     }
 }

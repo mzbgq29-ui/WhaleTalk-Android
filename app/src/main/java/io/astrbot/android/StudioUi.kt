@@ -27,6 +27,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -315,6 +317,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
     hint: String? = null,
     clearable: Boolean = false,
     search: Boolean = false,
+    focusOnOpen: Boolean = false,
     minimumLines: Int = if (multiline) 4 else 1,
     onDone: (() -> Unit)? = null,
 ) {
@@ -326,10 +329,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) reveal = false }
         lifecycle.addObserver(observer); onDispose { lifecycle.removeObserver(observer) }
     }
+    val requester = if (focusOnOpen) remember { FocusRequester() } else null
+    if (requester != null) LaunchedEffect(requester) { requester.requestFocus() }
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = if (requester == null) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().focusRequester(requester),
         label = { Text(label) },
         enabled = enabled,
         minLines = minimumLines,

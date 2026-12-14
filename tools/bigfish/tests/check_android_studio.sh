@@ -43,7 +43,7 @@ check_studio() {
 }
 check_layout() {
     check_studio "$1" StudioOnboardingTest 01-welcome 02-model 03-demo 04-qq 05-setup 06-home 07-settings 07a-advanced \
-        08-background 09-appearance 10-large-settings 11-management 11a-rules 12-model-form
+        08-background 09-appearance 10-large-settings 11-management 11a-rules 11b-search 12-model-form
     check_studio "$2" StudioUpgradeTest 13-configured-home 14-configured-management 15-configured-services \
         16-shortcuts 17-channel-interrupted 18-online-home
 }
