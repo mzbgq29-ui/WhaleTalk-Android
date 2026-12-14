@@ -1,5 +1,27 @@
 # 更新记录
 
+## v2.2.0（鲸语 WhaleTalk）
+
+Android 版本代码 100915，包名 dev.whaletalk.android。Windows 10/11 x64 同步更新至 2.2.0。本次功能改动集中在手机端。
+
+### 手机上手更简单
+
+- **第一次打开**。新装和升级用户都会看到一次四步引导。跟着鱼鱼试发「你好」是离线演示，不用填密钥。退出后可以接着看，完成后可在「设置」重看。已有配置会保留。
+- **三步开始聊天**。准备环境、连接云端模型、试发第一句话。真实试聊会使用模型额度。QQ 可以稍后接入，填写主人 QQ 后用另一个账号登录机器人。
+- **设置和工具都能搜索**。搜「字号」「密钥」「主人 QQ」或「掉线」直达相关页面。常用开关放在前面，高级管理默认收起。界面文字和聊天字号可以单独调大。
+
+### 手机启动更快
+
+- 首次配置默认人设时减少一次引擎重启。启动时按需加载部分模型依赖，同时等待引擎和 QQ 就绪。解压时一并核对运行包摘要，减少重复读取。
+- [云端 ARM64 对照测试](https://github.com/mzbgq29-ui/WhaleTalk-Android/actions/runs/49182498019) 使用同一份运行镜像和离线模型配置，各测 4 轮。与 v2.1.0 相比，首次配置时的引擎启动时间中位数从 6.79 秒降至 2.92 秒，常规启动从 2.91 秒降至 2.05 秒。计时到迁移通过且管理页面可访问为止，不含手机解压、PRoot、QQ 登录或联网模型响应。实际用时因设备而异。
+
+### 下载和升级
+
+- **Android 8.0 及以上 ARM64**。先导出备份并停止服务，再用 `arm64-v8a.apk` 覆盖安装。如果浏览器拦截，可下载 `arm64-v8a.zip` 解压安装。
+- **Windows 10/11 x64**。先备份并从托盘退出。安装版下载 `x64-setup.exe`。便携版把 `x64-portable.zip` 完整解压到新目录，启动前复制原来的整个 `data/` 文件夹，保留旧目录。Windows 文件没有 Authenticode 发布者签名，请核对同版 Windows SHA-256 清单。
+
+[手机上手](https://github.com/mzbgq29-ui/WhaleTalk-Android/blob/v2.2.0/docs/INSTALL.md) · [电脑上手](https://github.com/mzbgq29-ui/WhaleTalk-Android/blob/v2.2.0/docs/INSTALL-WINDOWS.md) · [常见问题](https://github.com/mzbgq29-ui/WhaleTalk-Android/blob/v2.2.0/docs/TROUBLESHOOTING.md)
+
 ## v2.1.0（鲸语 WhaleTalk）
 
 Android 版本代码 100914，包名 dev.whaletalk.android。Windows 10/11 x64 同步更新至 2.1.0。

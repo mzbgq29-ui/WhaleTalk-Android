@@ -48,6 +48,8 @@ def versions(root):
         require(code == 100913, "Unexpected Android 2.0 version code")
     if version == "2.1.0":
         require(code == 100914, "Unexpected Android 2.1 version code")
+    if version == "2.2.0":
+        require(code == 100915, "Unexpected Android 2.2 version code")
     desktop = root / "desktop"
     npm = read_json(desktop / "ui/package-lock.json")
     cargo = tomllib.loads((desktop / "Cargo.toml").read_text(encoding="utf-8"))
@@ -114,13 +116,17 @@ def validate_android(root, folder, files, version, code, results):
             "Missing old certificate, upgrade or native build check")
     with zipfile.ZipFile(folder / zipped) as archive:
         require(archive.namelist() == [apk] and archive_hash(archive, apk) == data["sha256"], "APK ZIP mismatch")
+    runtime = ["assets/runtime/" + name for name in ("whaletalk_chat.py", "initial_persona.py", "mobile_imports.py",
+                                                    "launch_astrbot.py", "bigfish_snowluma.py")]
     with zipfile.ZipFile(folder / apk) as archive:
-        relative = "assets/runtime/whaletalk_chat.py"
-        require(archive.read(relative) == (root / "app/src/main" / relative).read_bytes(), "Android guard mismatch")
+        for relative in runtime:
+            require(archive.read(relative) == (root / "app/src/main" / relative).read_bytes(),
+                    f"Android startup asset mismatch: {relative}")
     with zipfile.ZipFile(folder / source) as archive:
         require(archive.testzip() is None, "Source ZIP integrity failure")
         for relative in ["gradle.properties", "desktop/Cargo.lock", "docs/CHANGELOG.md", "tools/build_support/release_gate.py",
-                         "app/src/main/assets/runtime/whaletalk_chat.py", "desktop/ui/src/pages/Chat.tsx"]:
+                         "app/src/main/java/io/astrbot/android/StudioOnboarding.kt", "desktop/ui/src/pages/Chat.tsx",
+                         *("app/src/main/" + name for name in runtime)]:
             require(archive.read("BigFish-Android/" + relative) == (root / relative).read_bytes(),
                     f"Source ZIP mismatch: {relative}")
 

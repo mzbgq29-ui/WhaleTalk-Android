@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      PREVIOUS_TAG: v2.0.0
+      PREVIOUS_TAG: v2.1.0
     steps:
       - name: Free runner disk space
         run: |
