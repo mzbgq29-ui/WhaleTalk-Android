@@ -10,19 +10,36 @@ adb shell svc power stayon true
 adb shell settings put system screen_off_timeout 1800000
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
+pull_previews() {
+    local target=$1 attempt archive="$RUNNER_TEMP/studio-$1.tar"
+    # A short adb stream must not leave a half-extracted gallery in the report.
+    # shell -T keeps binary output intact and propagates the remote exit status.
+    for attempt in 1 2 3; do
+        if adb shell -T run-as "$package" tar cf - -C files ui-preview > "$archive" &&
+            tar tf "$archive" > /dev/null && tar xf "$archive" -C "reports/$target"; then
+            return 0
+        fi
+        echo "::warning::Could not copy $target screenshots on attempt $attempt"
+    done
+    return 1
+}
 check_studio() {
-    local name=$1 output="reports/studio-$1.txt"
+    local name=$1 output="reports/studio-$1.txt" preview
     adb shell pm clear "$package" | grep -q Success
     adb logcat -c
     adb shell am instrument -w -r -e capture true -e class io.astrbot.android.StudioOnboardingTest "$runner" | tee "$output"
     mkdir -p "reports/$name"
-    adb exec-out run-as "$package" tar cf - -C files ui-preview | tar xf - -C "reports/$name" || true
     if ! grep -Eq '^OK \([1-9][0-9]* tests?\)' "$output" || grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|shortMsg=' "$output"; then
         adb logcat -d -b crash > "reports/crash-$name.txt"
+        pull_previews "$name" || true
         grep -E 'Exception|AssertionError|[Ee]rror|OnboardingTest.kt' "$output" "reports/crash-$name.txt" | head -15 | cut -c1-360 | sed 's/^/::error title=Studio test::/' || true
         exit 1
     fi
-    test -s "reports/$name/ui-preview/12-model-form.png"
+    pull_previews "$name" || { echo "::error::Incomplete $name screenshot transfer"; exit 1; }
+    for preview in 01-welcome 02-model 03-demo 04-qq 05-setup 06-home 07-settings 07a-advanced \
+        08-background 09-appearance 10-large-settings 11-tools 12-model-form; do
+        test -s "reports/$name/ui-preview/$preview.png" || { echo "::error::Missing $name/$preview.png"; exit 1; }
+    done
 }
 adb shell wm size 1080x2280
 adb shell wm density 420
