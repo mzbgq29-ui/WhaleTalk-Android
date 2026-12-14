@@ -91,7 +91,7 @@ jobs:
           set -o pipefail
           root=desktop/target/windows-runtime
           "$root/runtime/python/python.exe" -I -B -X utf8 tools/bigfish/tests/check_chat_engine.py "$root/runtime/astrbot" "$root/manager/patches" 2>&1 | tee smoke.log || {
-            tail -22 smoke.log | cut -c1-400 | sed 's/^/::error title=Windows engine::/'
+            tail -10 smoke.log | cut -c1-400 | sed 's/^/::error title=Windows engine::/'
             exit 1
           }
       - name: Build Tauri NSIS release

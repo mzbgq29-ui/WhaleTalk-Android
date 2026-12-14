@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -491,13 +492,25 @@ async def verify():
     print("Pinned engine and synthetic QQ + WebChat streams verified")
 
 
-if __name__ == "__main__":
-    patches = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else ROOT / "app/src/main/assets/runtime"
-    sys.path[:0] = [str(Path(sys.argv[1]).resolve()), str(patches)]
-    with tempfile.TemporaryDirectory() as folder, asyncio.Runner() as runner:
-        os.environ["ASTRBOT_ROOT"] = str(Path(folder) / "astrbot")
+def run_engine_check(engine, patches, folder):
+    sys.path[:0] = [str(Path(engine).resolve()), str(Path(patches).resolve())]
+    os.environ["ASTRBOT_ROOT"] = str(Path(folder) / "astrbot")
+    with asyncio.Runner() as runner:
         # Windows creates its internal socketpair via loopback when the loop starts.
         # Block connections for the entire engine import, setup and synthetic conversation.
         runner.get_loop()
         with patch.object(socket.socket, "connect", side_effect=AssertionError("outbound connection")):
             runner.run(asyncio.wait_for(verify(), timeout=60))
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "--worker":
+        run_engine_check(*sys.argv[2:])
+    else:
+        # The engine keeps process-wide file handles, including SQLite and log files.
+        # Let Windows release them on worker exit before deleting the test directory.
+        patches = sys.argv[2] if len(sys.argv) > 2 else ROOT / "app/src/main/assets/runtime"
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", __file__,
+                                     "--worker", sys.argv[1], str(patches), folder], timeout=150)
+        sys.exit(result.returncode)
