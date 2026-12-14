@@ -56,7 +56,8 @@ with zipfile.ZipFile(apk) as archive:
     for filename in ("main.py", "bili.py", "douyin.py", "tasks.py", "letters.py", "metadata.yaml"):
         asset = f"assets/workbench/{filename}"
         assert archive.read(asset) == (root / "app/src/main" / asset).read_bytes(), asset
-    for filename in ("whaletalk_chat.py", "whaletalk_runtime_patches.py", "launch_astrbot.py"):
+    for filename in ("whaletalk_chat.py", "whaletalk_runtime_patches.py", "astrbot_instance.py",
+                     "initial_persona.py", "mobile_imports.py", "launch_astrbot.py"):
         asset = f"assets/runtime/{filename}"
         assert archive.read(asset) == (root / "app/src/main" / asset).read_bytes(), asset
     library=json.loads(archive.read("assets/bigfish/persona-library.json"))

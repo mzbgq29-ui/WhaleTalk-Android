@@ -16,7 +16,8 @@ internal class AstrBotStartup(private val context: Context) {
         nonce = null
         consumedRestart = null
         directory.mkdirs()
-        for (name in listOf("log_limits.py", "managed_restart.py", "whaletalk_runtime_patches.py", "whaletalk_chat.py", "astrbot_instance.py", "initial_persona.py", "launch_astrbot.py")) {
+        for (name in listOf("log_limits.py", "managed_restart.py", "whaletalk_runtime_patches.py", "whaletalk_chat.py",
+            "astrbot_instance.py", "initial_persona.py", "mobile_imports.py", "launch_astrbot.py")) {
             val content = context.assets.open("runtime/$name").use { it.readBytes() }
             val target = File(directory, name)
             if (!java.nio.file.Files.isSymbolicLink(target.toPath()) && !File(target.path + ".bak").exists() &&
