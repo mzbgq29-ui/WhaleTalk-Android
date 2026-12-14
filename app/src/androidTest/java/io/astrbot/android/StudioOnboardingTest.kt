@@ -142,6 +142,14 @@ class StudioOnboardingTest {
         visible("人设仓库")
         visible("云端模型")
         rule.managementTab().assertIsSelected()
+        val fullHeight = rule.onRoot().fetchSemanticsNode().boundsInRoot.height
+        fun awaitManagementViewport() {
+            // IME dismissal can finish after Compose becomes idle on adjustResize windows.
+            rule.waitUntil(15_000) {
+                rule.onRoot().fetchSemanticsNode().boundsInRoot.height >= fullHeight &&
+                    rule.managementTab().isDisplayed()
+            }
+        }
         screen("11-management")
         rule.assertDefaultShortcutsVisible()
         rule.onNodeWithText("回复规则").performClick()
@@ -162,6 +170,7 @@ class StudioOnboardingTest {
             visible("外观与字号")
             press("取消搜索")
             rule.onNode(hasSetTextAction()).assertDoesNotExist()
+            awaitManagementViewport()
             rule.onNodeWithText("定时任务").assertIsDisplayed()
             openSearch()
             rule.onNodeWithText("思考引擎").assertExists()
@@ -170,13 +179,21 @@ class StudioOnboardingTest {
             visible("后台运行")
             back()
             rule.onNode(hasSetTextAction()).assertDoesNotExist()
+            awaitManagementViewport()
             rule.managementTab().assertIsSelected()
             openSearch()
         }
         rule.onNode(hasSetTextAction()).performScrollTo().assertIsDisplayed().performTextInput("密钥")
+        rule.onNode(hasSetTextAction()).assertTextContains("密钥")
         rule.onNode(hasSetTextAction()).performImeAction()
+        awaitManagementViewport()
+        rule.onNode(hasSetTextAction()).assertTextContains("密钥")
+        rule.onNodeWithText("常用入口").assertDoesNotExist()
+        // The shortcut has the same title but only a search result has the section text.
+        val result = rule.onNode(hasText("云端模型") and hasText(StudioPage.MODEL.section))
+        result.assertIsDisplayed().assertHasClickAction()
         screen("11b-search")
-        press("云端模型")
+        result.performClick()
         visible("模型 API 填写教程")
         screen("12-model-form")
         rule.activityRule.scenario.recreate()

@@ -130,12 +130,14 @@ internal fun directoryMatches(input: String): List<StudioPage> {
     vm: StudioModel,
     state: ManagerState,
     command: (String, ServiceId?) -> Unit,
-    showSearch: Boolean,
+    query: String?,
+    onQueryChange: (String) -> Unit,
     closeSearch: (() -> Unit)?,
 ) {
-    // The short-lived compact search field owns its query. Closing it discards the query,
-    // while following a result keeps it in the tab's SaveableStateProvider.
-    if (showSearch && DirectorySearch(vm, closeSearch)) return
+    if (query != null) {
+        DirectorySearch(vm, query, onQueryChange, closeSearch)
+        if (query.isNotBlank()) return
+    }
     if (vm.page == TOOLS) {
         StudioManagementPanel(vm, state, command)
         ManagementDirectory(vm, compact = closeSearch != null)
@@ -161,16 +163,19 @@ internal fun directoryMatches(input: String): List<StudioPage> {
     }
 }
 
-@Composable private fun DirectorySearch(vm: StudioModel, closeSearch: (() -> Unit)?): Boolean {
-    var query by rememberSaveable { mutableStateOf("") }
+@Composable private fun DirectorySearch(
+    vm: StudioModel,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    closeSearch: (() -> Unit)?,
+) {
     val focus = LocalFocusManager.current
-    fun clear() { query = ""; focus.clearFocus() }
+    fun clear() { onQueryChange(""); focus.clearFocus() }
     BackHandler(enabled = closeSearch != null || query.isNotEmpty()) {
-        clear()
-        closeSearch?.invoke()
+        if (closeSearch != null) closeSearch() else clear()
     }
     val focusOnOpen = remember { closeSearch != null && query.isEmpty() }
-    StudioField(query, { query = it.take(80) }, "搜索设置和工具", search = true, clearable = true,
+    StudioField(query, { onQueryChange(it.take(80)) }, "搜索设置和工具", search = true, clearable = true,
         focusOnOpen = focusOnOpen, onDone = { focus.clearFocus() })
     val term = query.filterNot(Char::isWhitespace)
     if (term.isNotEmpty()) {
@@ -195,7 +200,6 @@ internal fun directoryMatches(input: String): List<StudioPage> {
             }
         }
     }
-    return term.isNotEmpty()
 }
 
 @Composable private fun ReplayTile(vm: StudioModel) {

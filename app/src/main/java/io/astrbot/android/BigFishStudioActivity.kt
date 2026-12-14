@@ -172,9 +172,17 @@ open class BigFishStudioActivity : ComponentActivity() {
         val dockInset = if (dockVisible) studioDockHeight() + 28.dp else 0.dp
         var hiddenError by remember(state.error, state.completedOperation) { mutableStateOf(false) }
         val directoryState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-        val compactManagement = vm.page == StudioPage.TOOLS &&
-            (LocalBigFishCompact.current || LocalConfiguration.current.screenWidthDp < 360)
-        var searchingManagement by rememberSaveable { mutableStateOf(false) }
+        // adjustResize changes the measured height when the IME opens. It must not
+        // switch the directory layout and remove the focused field mid-query.
+        val management = vm.page == StudioPage.TOOLS
+        val compactManagement = management && LocalConfiguration.current.let {
+            it.screenWidthDp < 360 || it.screenHeightDp < 520 || it.fontScale > 1.25f
+        }
+        // Each tab retains its search through a detail page and activity recreation.
+        // A null management query closes compact search. An empty query keeps it open.
+        var managementQuery by rememberSaveable { mutableStateOf<String?>(null) }
+        var settingsQuery by rememberSaveable { mutableStateOf("") }
+        val searchingManagement = managementQuery != null
         Box(Modifier.fillMaxSize()) {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
@@ -220,9 +228,9 @@ open class BigFishStudioActivity : ComponentActivity() {
                                 if (vm.page == StudioPage.TOOLS) {
                                     if (compactManagement) {
                                         if (searchingManagement) {
-                                            TextButton(onClick = { searchingManagement = false }) { Text("取消搜索") }
+                                            TextButton(onClick = { managementQuery = null }) { Text("取消搜索") }
                                         } else {
-                                            IconButton(onClick = { searchingManagement = true }) {
+                                            IconButton(onClick = { managementQuery = "" }) {
                                                 Icon(painterResource(R.drawable.ic_search), "搜索设置和工具")
                                             }
                                         }
@@ -324,8 +332,13 @@ open class BigFishStudioActivity : ComponentActivity() {
                                         StudioHome(vm, state, command)
                                         StudioHomeUpdateBanner()
                                     } else StudioDirectory(vm, state, command,
-                                        showSearch = !compactManagement || searchingManagement,
-                                        closeSearch = if (compactManagement) ({ searchingManagement = false }) else null,
+                                        query = when {
+                                            !management -> settingsQuery
+                                            compactManagement -> managementQuery
+                                            else -> managementQuery.orEmpty()
+                                        },
+                                        onQueryChange = { if (management) managementQuery = it else settingsQuery = it },
+                                        closeSearch = if (compactManagement) ({ managementQuery = null }) else null,
                                     )
                                 }
                             }
