@@ -87,22 +87,24 @@ def launch(arm, fresh=False):
         try:
             while timer()-begin < 90:
                 if proc.poll() is not None: raise RuntimeError('Engine exited ' + str(proc.returncode))
+                scheduled=timer()>=due
                 if record.exists():
                     rec=json.loads(record.read_text())
                     if rec['nonce']==nonce:
                         if rec['migration'] in ('failed','unsupported'): raise RuntimeError('Migration ' + rec['migration'])
-                        if rec['migration']=='passed' and rec['version']=='4.29.3' and (first is None or timer()>=due) and ready():
+                        if rec['migration']=='passed' and rec['version']=='4.29.3' and (first is None or scheduled) and ready():
                             if first is None:
                                 first=timer()
                                 if arm=='candidate':
-                                    assert len(rec['runtimePatches']['deferredImports'])==2, rec['runtimePatches']
+                                    # The third-party stage is loaded after the migration is recorded.
+                                    assert 'astrbot.core.provider.entities' in rec['runtimePatches']['deferredImports'], rec['runtimePatches']
                                     assert rec['runtimePatches']['chatGuard']=='installed'
-                            if timer()>=due:
+                            if scheduled:
                                 seen=timer()
                                 return dict(launch_ms=round((first-begin)*1000),policy_ms=round((seen-begin)*1000),
                                             preflight_ms=round((spawn-begin)*1000))
                 now=timer()
-                if now>=due:
+                if scheduled:
                     due=now+(5 if arm=='baseline' else .25 if now-spawn<30 else .5 if now-spawn<90 else 1)
                 time.sleep(.02)
             raise RuntimeError('Engine did not provide the dashboard and migration evidence within 90s')
@@ -137,6 +139,32 @@ def compare():
             stats={k:statistics.median(r[phase][k] for r in results if r['arm']==arm) for k in ('launch_ms','policy_ms','preflight_ms')}
             lines.append(f'{phase} {arm} {stats}')
     Path('/results/summary.txt').write_text('\n\n'.join(lines))
+
+    # Force late imports in a separate process so this doesn't change the launch measurements.
+    subprocess.run([python, '-B', '-c', '''
+import sys, typing
+sys.path[:0] = ['/opt/astrbot', '/candidate']
+import runtime_bootstrap
+runtime_bootstrap.initialize_runtime_bootstrap()
+import mobile_imports
+from astrbot import __version__
+finder = mobile_imports.install(__version__)
+from astrbot.core import core_lifecycle
+from astrbot.core.provider import entities
+from astrbot.core.pipeline.process_stage.method.agent_sub_stages import third_party
+assert set(finder.applied)==set(mobile_imports._HASHES) and finder not in sys.meta_path, finder.applied
+for package in ['google.genai', 'anthropic', 'dashscope']:
+    assert package not in sys.modules, package
+anno = typing.get_type_hints(entities.LLMResponse)['raw_completion']
+assert typing.get_type_hints(entities.LLMResponse.__init__)['raw_completion']==anno
+from google.genai.types import GenerateContentResponse
+from anthropic.types import Message
+assert entities.AnthropicMessage is Message and entities.GenerateContentResponse is GenerateContentResponse
+assert {Message, GenerateContentResponse}.issubset(typing.get_args(anno))
+from astrbot.core.agent.runners.dashscope.dashscope_agent_runner import DashscopeAgentRunner
+assert third_party.DashscopeAgentRunner is DashscopeAgentRunner
+print('Late imports and upstream annotation lookups passed')
+'''], env=dict(HOME='/persistent/home', LANG='C.UTF-8', ASTRBOT_ROOT='/persistent/astrbot'), check=True, timeout=75)
 
 try: compare()
 except Exception:

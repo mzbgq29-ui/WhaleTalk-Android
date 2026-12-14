@@ -45,7 +45,7 @@ def _adapt(name, source):
         source = source.replace('from anthropic.types import Message as AnthropicMessage', '')
         source = source.replace('from google.genai.types import GenerateContentResponse', '')
         for alias in exports:
-            source = source.replace(alias, '_sdk.' + alias)
+            source = source.replace('| ' + alias, '| _sdk.' + alias)
     else:
         path = 'astrbot.core.agent.runners.dashscope.dashscope_agent_runner'
         exports = {'DashscopeAgentRunner': (path, 'DashscopeAgentRunner')}
@@ -72,23 +72,26 @@ class _MobileImports:
     def find_spec(self, fullname, path=None, target=None):
         if fullname not in self.remaining:
             return None
-        self.remaining.remove(fullname)
         spec = PathFinder.find_spec(fullname, path, target)
-        expected = self.root.joinpath(*fullname.split('.')).with_suffix('.py')
-        if not spec or spec.origin != str(expected) or type(spec.loader) is not SourceFileLoader:
+        # If there is no path spec, allow the rest of the import chain to run untouched.
+        if spec is None:
             return None
-        try:
-            if expected.is_symlink() or expected.stat().st_size > 32 * 1024:
-                return None
-            data = expected.read_bytes()
-        except OSError:
-            return None
-        if hashlib.sha256(data).hexdigest() != _HASHES[fullname]:
-            return None
-        spec.loader = _InMemoryLoader(fullname, spec.origin, _adapt(fullname, data.decode('utf-8')))
-        self.applied.append(fullname)
+        self.remaining.remove(fullname)
         if not self.remaining:
             sys.meta_path.remove(self)
+        expected = self.root.joinpath(*fullname.split('.')).with_suffix('.py')
+        if spec.origin != str(expected) or type(spec.loader) is not SourceFileLoader:
+            return spec
+        try:
+            if expected.is_symlink() or expected.stat().st_size > 32 * 1024:
+                return spec
+            data = expected.read_bytes()
+        except OSError:
+            return spec
+        if hashlib.sha256(data).hexdigest() != _HASHES[fullname]:
+            return spec
+        spec.loader = _InMemoryLoader(fullname, spec.origin, _adapt(fullname, data.decode('utf-8')))
+        self.applied.append(fullname)
         return spec
 
 
