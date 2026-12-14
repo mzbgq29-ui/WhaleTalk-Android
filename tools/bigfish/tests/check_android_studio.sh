@@ -34,3 +34,7 @@ adb shell wm density 360
 adb shell settings put system font_scale 1.4
 adb shell cmd uimode night yes
 check_studio compact-dark
+adb shell pm clear "$package" | grep -q Success
+adb shell am instrument -w -r -e class io.astrbot.android.StudioUpgradeTest "$runner" | tee reports/studio-upgrade.txt
+grep -Eq '^OK \([1-9][0-9]* tests?\)' reports/studio-upgrade.txt
+! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|shortMsg=' reports/studio-upgrade.txt

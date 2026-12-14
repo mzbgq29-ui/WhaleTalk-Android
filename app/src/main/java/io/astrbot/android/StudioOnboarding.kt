@@ -101,8 +101,8 @@ private const val CURRENT = "guide_step"
                     }
                 }
                 Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp, Alignment.CenterVertically),
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(vertical = if (compact) 8.dp else 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 16.dp, Alignment.CenterVertically),
                 ) {
                     val title = when (step) {
                         0 -> "欢迎来到鲸语"
@@ -119,14 +119,25 @@ private const val CURRENT = "guide_step"
                     }
                     Text(title, Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
                         style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium)
-                    Text(when (step) {
+                    Text(if (compact) when (step) {
+                        0 -> "先在手机聊，QQ 可选。"
+                        1 -> "在「云端模型」填写三项。"
+                        2 -> "先点「运行」，再去「聊天」。"
+                        else -> "请用两个不同的账号。"
+                    } else when (step) {
                         0 -> "先在手机里聊天，之后可以接入 QQ。"
                         1 -> "准备好环境后，在「云端模型」填这三项。"
                         2 -> "从「运行」启动机器人，再点「聊天」发消息。"
                         else -> "接入 QQ 需要两个不同的账号。"
                     }, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
                     when (step) {
-                        0 -> StudioCard {
+                        0 -> if (compact) StudioCard {
+                            if (vm.configured || vm.pendingConfig) {
+                                Text("已有设置会保留。")
+                            } else Text("首次解压请预留 6 GB，保持应用在前台。")
+                            StudioInsetDivider()
+                            Text("在设置里搜「字号」或「密钥」，就能直达。")
+                        } else StudioCard {
                             if (vm.configured || vm.pendingConfig) {
                                 GuideItem(R.drawable.ic_backup, "已有设置会保留", "看完引导就能回到运行页。")
                             } else GuideItem(R.drawable.ic_home, "首次准备", "预留 6 GB，解压时留在应用内。")
@@ -134,22 +145,30 @@ private const val CURRENT = "guide_step"
                             GuideItem(R.drawable.ic_settings, "设置里可以搜索", "试试搜「字号」或「密钥」。")
                         }
                         1 -> {
-                            StudioCard {
+                            if (compact) StudioCard {
+                                GuideItem(R.drawable.ic_link, "API 地址")
+                                GuideItem(R.drawable.ic_visibility_off, "API Key")
+                                GuideItem(R.drawable.ic_ai, "模型名称")
+                            } else StudioCard {
                                 GuideItem(R.drawable.ic_link, "API 地址", "选服务商可自动填入。")
                                 GuideItem(R.drawable.ic_visibility_off, "API Key", "向服务商获取，妥善保管。")
                                 GuideItem(R.drawable.ic_ai, "模型名称", "从列表选择或手动填写。")
                             }
-                            Text("选「查看改动」再「现在应用」。测试和聊天会向服务商发送内容，可能产生费用。",
+                            Text(if (compact) "测试和聊天会发给服务商，可能收费。" else "选「查看改动」再「现在应用」。测试和聊天会向服务商发送内容，可能产生费用。",
                                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                         }
                         2 -> PracticeChat(tried)
                         else -> {
-                            StudioCard {
+                            if (compact) StudioCard {
+                                Text("在「云端模型」绑定常用的主人 QQ。")
+                                StudioInsetDivider()
+                                Text("在「QQ 登录」中登录机器人小号。")
+                            } else StudioCard {
                                 GuideItem(R.drawable.ic_persona, "主人 QQ", "在「云端模型」里填你日常使用的号码。")
                                 StudioInsetDivider(46.dp)
                                 GuideItem(R.drawable.ic_bot, "机器人 QQ", "在「QQ 登录」中用另一个账号登录。")
                             }
-                            Text("等 QQ 在线、消息通道连通后，用主人号私聊机器人。想让好友或群也能聊，就到「回复规则」添加号码。",
+                            Text(if (compact) "通道连通后，用主人号私聊小号。" else "等 QQ 在线、消息通道连通后，用主人号私聊机器人。想让好友或群也能聊，就到「回复规则」添加号码。",
                                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                         }
                     }
@@ -177,15 +196,17 @@ private const val CURRENT = "guide_step"
     }
 }
 
-@Composable private fun GuideItem(icon: Int, title: String, body: String) {
+@Composable private fun GuideItem(icon: Int, title: String, body: String = "") {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth().padding(vertical = if (body.isEmpty()) 0.dp else 4.dp),
+        verticalAlignment = if (body.isEmpty()) Alignment.CenterVertically else Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(36.dp).background(colors.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
             Icon(painterResource(icon), null, Modifier.size(21.dp), tint = colors.primary)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(body, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            if (body.isNotEmpty()) Text(body, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         }
     }
 }
