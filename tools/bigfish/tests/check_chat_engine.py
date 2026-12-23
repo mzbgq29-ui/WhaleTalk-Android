@@ -96,6 +96,88 @@ async def verify_material(context, cfg, request, qq, bot):
         await manager.terminate()
 
 
+async def verify_qq_socket(owner):
+    """Drive a real reverse OneBot socket and all nine pipeline stages in memory."""
+    from copy import deepcopy
+    from unittest.mock import Mock
+
+    from astrbot.core import astrbot_config, db_helper, sp
+    from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
+    from astrbot.core.conversation_mgr import ConversationManager
+    from astrbot.core.persona_mgr import PersonaManager
+    from astrbot.core.pipeline.context import PipelineContext
+    from astrbot.core.pipeline.scheduler import PipelineScheduler
+    from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_platform_adapter import AiocqhttpAdapter
+    from astrbot.core.provider.entities import LLMResponse, ProviderMeta
+    from astrbot.core.provider.manager import ProviderManager
+    from astrbot.core.provider.provider import Provider
+    from astrbot.core.star.context import Context
+    from astrbot.core.umop_config_router import UmopConfigRouter
+
+    bot_id = '3000000123'
+    cfg = deepcopy(dict(astrbot_config))
+    platform = dict(id='qq', type='aiocqhttp', enable=True, ws_reverse_host='127.0.0.1', ws_reverse_port=6199)
+    cfg.update(admins_id=[owner], platform=[platform], wake_prefix=['鲸语', '/'])
+    cfg['platform_settings'].update(enable_id_white_list=True, id_whitelist=[f'qq:FriendMessage:{owner}'],
+                                    wl_ignore_admin_on_friend=True, ignore_bot_self_message=True)
+    cfg['platform_settings']['segmented_reply'].update(enable=True, interval='0,0', only_llm_result=True)
+    cfg['agent_runner']['config']['model']['provider_id'] = 'bigfish-chat'
+    await db_helper.initialize()
+    await sp.initialize()
+    router = UmopConfigRouter(sp)
+    await router.initialize()
+    acm = AstrBotConfigManager(cfg, router, sp)
+    await acm.initialize()
+    personas = PersonaManager(db_helper, acm)
+    await personas.initialize()
+    providers = ProviderManager(acm, db_helper, personas)
+    provider = Mock(spec=Provider)
+    provider.provider_config = dict(id='bigfish-chat', type='openai_chat_completion', modalities=['text'])
+    provider.get_model.return_value = 'offline'
+    provider.meta.return_value = ProviderMeta('bigfish-chat', 'offline', 'openai_chat_completion')
+    provider.text_chat = AsyncMock(return_value=LLMResponse(role='assistant', completion_text='你好呀。'))
+    providers.inst_map['bigfish-chat'] = provider
+    providers.provider_insts.append(provider)
+    queue = asyncio.Queue()
+    adapter = AiocqhttpAdapter(platform, cfg['platform_settings'], queue)
+    context = Context(queue, cfg, db_helper, providers, NS(get_insts=lambda: [adapter]),
+                      ConversationManager(db_helper), None, personas, acm, None, None)
+    scheduler = PipelineScheduler(PipelineContext(cfg, NS(context=context), 'default'))
+    await scheduler.initialize()
+    headers = {'X-Client-Role': 'Universal', 'X-Self-ID': bot_id}
+    client = adapter.bot.server_app.test_client()
+    async with client.websocket('/ws', headers=headers) as ws:
+        async def inbound(mid, text, sender=owner):
+            await ws.send_json(dict(post_type='message', message_type='private', sub_type='friend',
+                                    self_id=int(bot_id), user_id=int(sender), message_id=mid,
+                                    sender=dict(user_id=int(sender), nickname='好友'), raw_message=text,
+                                    message=[dict(type='text', data=dict(text=text))]))
+            return await asyncio.wait_for(queue.get(), 4)
+
+        async def reply(event):
+            task = asyncio.create_task(scheduler.execute(event))
+            try:
+                action = await asyncio.wait_for(ws.receive_json(), 6)
+                await ws.send_json(dict(status='ok', retcode=0, echo=action['echo'], data={'message_id': 76}))
+                await asyncio.wait_for(task, 5)
+            finally:
+                if not task.done():
+                    task.cancel()
+                await task
+            params = action['params']
+            assert action['action'] == 'send_private_msg' and str(params['self_id']) == bot_id, action
+            assert str(params['user_id']) == owner, action
+            return ''.join(part['data']['text'] for part in params['message'] if part['type'] == 'text')
+
+        assert '书签' in await reply(await inbound(-128, '/鲸语 帮助'))
+        answer = await reply(await inbound(129, '你好'))
+        assert answer == '你好呀。', answer
+        await scheduler.execute(await inbound(129, '你好'))
+        await scheduler.execute(await inbound(130, '你好', '100009'))
+        provider.text_chat.assert_awaited_once()
+        print('Verified private QQ round trip through aiocqhttp, AstrBot, SQLite, model and receipt.')
+
+
 async def verify():
     import runtime_bootstrap
     runtime_bootstrap.initialize_runtime_bootstrap()
@@ -124,6 +206,7 @@ async def verify():
     storage = Path(os.environ["ASTRBOT_ROOT"]).parent / "manager"
     storage.mkdir(exist_ok=True)
     (storage / "bigfish-setup.json").write_text(json.dumps({"owner": owner}))
+    await verify_qq_socket(owner)
     cfg = {"dashboard": {"username": "test"}, "admins_id": [owner],
            "platform": [{"id": "qq", "type": "aiocqhttp", "enable": True}],
            "agent_runner": {"runner_type": "local", "config": {"model": {"provider_id": "bigfish-chat"}}}}
@@ -489,6 +572,9 @@ async def verify():
         await group_chat(126)
         assert len(group_calls) == 3, group_calls
     print(f"Verified {len(examples)} shared reply rules, isolated group profiles and session gates")
+    from astrbot.core import db_helper, sp
+    await sp.close()
+    await db_helper.engine.dispose()
     print("Pinned engine and synthetic QQ + WebChat streams verified")
 
 
