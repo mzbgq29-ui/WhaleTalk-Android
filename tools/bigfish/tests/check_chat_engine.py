@@ -147,14 +147,17 @@ async def verify_qq_socket(owner):
     headers = {'X-Client-Role': 'Universal', 'X-Self-ID': bot_id}
     client = adapter.bot.server_app.test_client()
     async with client.websocket('/ws', headers=headers) as ws:
-        async def inbound(mid, text, sender=owner):
-            await ws.send_json(dict(post_type='message', message_type='private', sub_type='friend',
+        async def inbound(mid, text, sender=owner, temp_group=None):
+            peer = dict(user_id=int(sender), nickname='好友')
+            if temp_group is not None:
+                peer['group_id'] = temp_group
+            await ws.send_json(dict(post_type='message', message_type='private', sub_type='group' if temp_group is not None else 'friend',
                                     self_id=int(bot_id), user_id=int(sender), message_id=mid,
-                                    sender=dict(user_id=int(sender), nickname='好友'), raw_message=text,
+                                    sender=peer, raw_message=text,
                                     message=[dict(type='text', data=dict(text=text))]))
             return await asyncio.wait_for(queue.get(), 4)
 
-        async def reply(event):
+        async def reply(event, temp_group=None):
             task = asyncio.create_task(scheduler.execute(event))
             try:
                 action = await asyncio.wait_for(ws.receive_json(), 6)
@@ -167,6 +170,7 @@ async def verify_qq_socket(owner):
             params = action['params']
             assert action['action'] == 'send_private_msg' and str(params['self_id']) == bot_id, action
             assert str(params['user_id']) == owner, action
+            assert params.get('group_id') == temp_group, action
             return ''.join(part['data']['text'] for part in params['message'] if part['type'] == 'text')
 
         assert '书签' in await reply(await inbound(-128, '/鲸语 帮助'))
@@ -175,7 +179,24 @@ async def verify_qq_socket(owner):
         await scheduler.execute(await inbound(129, '你好'))
         await scheduler.execute(await inbound(130, '你好', '100009'))
         provider.text_chat.assert_awaited_once()
-        print('Verified private QQ round trip through aiocqhttp, AstrBot, SQLite, model and receipt.')
+        print('Verified private QQ round trip through aiocqhttp, AstrBot, SQLite, model and receipt.', flush=True)
+
+        # A brief loss between model completion and dispatch must not consume the reply.
+        def disconnect(**kwargs):
+            clients = adapter.bot._wsr_api_clients
+            previous = clients.pop(bot_id)
+            asyncio.get_running_loop().call_later(0.2, clients.__setitem__, bot_id, previous)
+            return LLMResponse(role='assistant', completion_text='重新连上了。')
+
+        provider.text_chat.side_effect = disconnect
+        assert await reply(await inbound(131, '再问一次')) == '重新连上了。'
+        provider.text_chat.side_effect = None
+        assert provider.text_chat.await_count == 2
+        print('Same-account recovery before the first send verified.', flush=True)
+        assert await reply(await inbound(132, '你好', temp_group=200005), 200005) == '你好呀。'
+        assert await reply(await inbound(133, '你好')) == '你好呀。'
+        assert provider.text_chat.await_count == 4
+        print('Temporary chat reply returned only to the original QQ conversation.', flush=True)
 
 
 async def verify():
